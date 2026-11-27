@@ -1,1 +1,214 @@
-.admin-home-heading{margin:8px 0 20px}.admin-home-heading h1{font-size:clamp(24px,3vw,32px);line-height:1.2;margin:8px 0;color:var(--text-primary)}.admin-home-heading>p:last-child{color:var(--text-secondary);margin:0}.admin-home-actions{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;margin-bottom:20px}.admin-home-actions button{min-height:48px;text-align:left}.admin-suite-panel>summary{font-weight:600;min-height:44px;cursor:pointer;display:flex;align-items:center}.admin-suite-panel:not([open]){padding-block:8px}.admin-suite-panel[open]>.vv-suite-head{margin-top:16px}.dashboard-action-row{gap:8px!important}.vv-topbar .topbar-kicker,.vv-topbar .live-pill,.vv-topbar .topbar-quick-action{display:none}.vv-topbar #adminInfo{font-size:12px;margin:3px 0 0}
+#dashboardSection .admin-home-heading {
+  display:flex;
+  align-items:center;
+  gap:12px;
+  margin:0 0 18px;
+}
+
+#dashboardSection .admin-home-heading h1 {
+  margin:0;
+  color:var(--text-primary);
+  font-size:clamp(22px,3vw,28px);
+  font-weight:700;
+  line-height:1.2;
+}
+
+#dashboardSection .admin-home-heading .vv-workspace-mark {
+  width:44px;
+  height:44px;
+}
+
+.operations-priorities {
+  margin-bottom:14px;
+}
+
+.operations-priorities h2 {
+  margin:0 0 9px;
+  color:var(--text-primary);
+  font-size:16px;
+  font-weight:700;
+  line-height:1.35;
+}
+
+.operations-priority-grid {
+  display:grid;
+  grid-template-columns:repeat(auto-fit,minmax(min(100%,192px),1fr));
+  gap:10px;
+}
+
+.operations-priority {
+  display:grid;
+  grid-template-columns:minmax(0,1fr) auto;
+  align-items:center;
+  gap:2px 12px;
+  min-width:0;
+  min-height:72px;
+  padding:10px 14px;
+  background:var(--surface);
+  color:var(--text-primary);
+  border:1px solid var(--border);
+  border-radius:var(--radius);
+  text-align:left;
+  cursor:pointer;
+}
+
+.operations-priority:hover {
+  background:var(--surface-muted);
+  border-color:var(--control-border);
+}
+
+.operations-priority[data-operation-section="approvalsSection"][data-has-items="true"] {
+  border-inline-start:3px solid var(--primary) !important;
+  padding-inline-start:12px;
+}
+
+.operations-priority-label {
+  font-size:14px;
+  font-weight:700;
+}
+
+.operations-priority strong {
+  grid-column:2;
+  grid-row:1 / span 2;
+  justify-self:end;
+  color:var(--text-primary);
+  font-size:clamp(16px,2.3vw,24px);
+  font-variant-numeric:tabular-nums;
+  line-height:1.1;
+  overflow-wrap:anywhere;
+}
+
+.operations-priority:not([data-has-items="true"]) strong {
+  color:var(--text-secondary);
+}
+
+.operations-priority-link {
+  color:var(--primary);
+  font-size:13px;
+  font-weight:600;
+}
+
+.operations-priority:hover .operations-priority-link {
+  text-decoration:underline;
+}
+
+.operations-register-links {
+  display:flex;
+  flex-wrap:wrap;
+  gap:4px 14px;
+  margin:0 0 14px;
+}
+
+.operations-register-links button {
+  min-height:44px;
+  padding:0 4px;
+  border:0;
+  border-radius:4px;
+  background:none;
+  color:var(--primary);
+  font-size:14px;
+  font-weight:600;
+  cursor:pointer;
+}
+
+.operations-register-links button:hover {
+  text-decoration:underline;
+}
+
+#dashboardSection :is(.command-status-grid,.dashboard-kpis) {
+  gap:10px !important;
+}
+
+#dashboardSection .command-status-grid {
+  grid-template-columns:repeat(auto-fit,minmax(min(100%,240px),1fr)) !important;
+}
+
+#dashboardSection :is(.command-status-card,.dashboard-kpis .card,.command-insight-card,.admin-suite-panel),
+#dashboardSection :is(.command-status-card,.dashboard-kpis .card,.command-insight-card,.admin-suite-panel):hover {
+  box-shadow:none !important;
+}
+
+#dashboardSection :is(.command-status-card,.dashboard-kpis .card) {
+  min-height:0 !important;
+  padding:13px 15px !important;
+  border:1px solid var(--border) !important;
+  background:var(--surface) !important;
+  border-radius:var(--radius) !important;
+}
+
+#dashboardSection :is(.command-status-card,.dashboard-kpis .card)::before {
+  content:none !important;
+}
+
+#dashboardSection :is(.command-status-card,.dashboard-kpis .card) h3 {
+  margin:0 0 5px !important;
+  color:var(--text-primary) !important;
+  font-weight:700;
+  text-transform:none !important;
+}
+
+#dashboardSection :is(.command-status-card,.dashboard-kpis .card) span {
+  margin-top:4px !important;
+  color:var(--text-secondary) !important;
+  font-weight:500;
+}
+
+#dashboardSection :is(.command-status-card p,.dashboard-kpis strong,.command-insight-card strong) {
+  font-variant-numeric:tabular-nums;
+  overflow-wrap:anywhere;
+}
+
+#dashboardSection .dashboard-kpis .vv-summary-link {
+  min-height:44px;
+  padding:0;
+  border:0;
+  border-radius:4px;
+  background:transparent;
+  text-align:left;
+  text-decoration:underline;
+  text-underline-offset:.14em;
+}
+
+#dashboardSection .command-insight-card {
+  min-height:86px;
+  border-radius:var(--radius);
+  padding:12px 14px;
+  gap:4px;
+}
+
+#dashboardSection .command-insight-card:hover {
+  transform:none;
+}
+
+#dashboardSection .command-insight-card::after {
+  content:none;
+}
+
+#dashboardSection .command-insight-card :is(span,small) {
+  color:var(--text-secondary);
+  font-size:13px;
+  font-weight:600;
+  text-transform:none;
+}
+
+.admin-suite-panel>summary {
+  display:list-item;
+  list-style-position:inside;
+  min-height:44px;
+  align-content:center;
+  font-size:14px;
+  font-weight:600;
+  cursor:pointer;
+}
+
+#dashboardSection .admin-suite-panel:not([open]) { padding-block:4px !important; }
+.admin-suite-panel[open]>.vv-suite-head { margin-top:12px; }
+.vv-topbar :is(.topbar-kicker,.live-pill,.topbar-quick-action) { display:none; }
+.vv-topbar #adminInfo { margin:3px 0 0; font-size:12px; }
+
+@media (max-width:560px) {
+  #dashboardSection .admin-home-heading { margin-bottom:14px; }
+  .operations-priority-grid { grid-template-columns:1fr; gap:7px; }
+  .operations-priority { min-height:59px; }
+  .operations-register-links { gap:0 10px; }
+}

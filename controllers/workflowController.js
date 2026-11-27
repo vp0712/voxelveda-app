@@ -3,6 +3,7 @@ const {
   actionWorkflow,
   cancelWorkflow,
   createDefinition,
+  countPendingInbox,
   getInstance,
   listDefinitions,
   listInbox,
@@ -39,7 +40,13 @@ exports.start = async (req, res) => {
 };
 
 exports.inbox = async (req, res) => {
-  try { return res.json({ items: await listInbox(req.user.id, { status: String(req.query.status || 'PENDING').toUpperCase() }) }); }
+  try {
+    if (req.query.summary === '1') {
+      const userId = Number(req.user.id);
+      return res.json({ user_id: userId, pending_total: await countPendingInbox(userId) });
+    }
+    return res.json({ items: await listInbox(req.user.id, { status: String(req.query.status || 'PENDING').toUpperCase() }) });
+  }
   catch (error) { return respondError(res, error); }
 };
 

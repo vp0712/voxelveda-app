@@ -2,17 +2,23 @@
   'use strict';
   const $=id=>document.getElementById(id);
   const escape=value=>String(value??'').replace(/[&<>"']/g,char=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[char]));
-  const labels={NOT_STARTED:'Not started',WORKING:'Working',ON_BREAK:'On break',COMPLETED:'Completed',REVIEW_REQUIRED:'Review required'};
+  const labels={NOT_STARTED:'Not checked in',WORKING:'Working',ON_BREAK:'On break',COMPLETED:'Checked out',REVIEW_REQUIRED:'Review required'};
   const actionLabels={CHECK_IN:'Check in',CHECK_OUT:'Check out',BREAK_START:'Start break',BREAK_END:'End break'};
   let identity=null,today=null,loading=null,homeFailed=false,overlayKind=null,overlayReturn=null,submitBusy=false,serverOffset=0;
   let pending=null,history=[],corrections=[],historyScope='own',historyMeta={},correctionMeta={},historyStatus='ALL',sessionStatus='ALL',historySearch='',historyFrom='',historyTo='',historyUserId='',historySequence=0;
   let authEpoch=0,identityPromise=null,identityFingerprint='',applyingVerifiedProfile=false,boundaryTimer=null;
+  let approvalRequest=null;
   const requests=new Set(),resultLeases=new WeakMap();
   let liveTimer=null,reconcileTimer=null,clockAnchor=null,stateEpoch=0;
   function stopClock(){clearInterval(liveTimer);clearTimeout(reconcileTimer);liveTimer=null;reconcileTimer=null;clockAnchor=null;}
   function adoptState(data){stopClock();today=data;stateEpoch++;clockAnchor={mono:performance.now(),wall:Date.now()};const at=instant(data.server_time);if(at)serverOffset=at.getTime()-Date.now();if(!document.hidden){liveTimer=setInterval(tick,1000);reconcileTimer=setTimeout(()=>{void refresh();},60000);}}
   function tick(){if(!today||!clockAnchor||document.hidden||homeFailed)return;try{account();}catch{boundary();return;}const elapsed=performance.now()-clockAnchor.mono;const clockDiscontinuity=Math.abs(Date.now()-clockAnchor.wall-elapsed)>2500;if(clockDiscontinuity||elapsed>90000){stopClock();setText('staffHomeWorkedDetail','Rechecking the server clock…');void refresh();return;}renderClock(elapsed);}
-  function renderClock(elapsed=0){if(!today)return;const value=window.VoxelAttendanceClock.project(today,elapsed),active=today.active_attendance;setText('staffHomeWorked',value.overnight?value.active==null?'Requires review':duration(value.active):value.worked==null?'Unavailable':duration(value.worked));setText('staffHomeWorkedLabel',value.overnight?'Active overnight session':'Worked today');if(active){const seconds=value.activeMilliseconds==null?null:Math.floor(value.activeMilliseconds/1000);const live=seconds==null?'Time requires review':`${duration(Math.floor(seconds/60))} ${String(seconds%60).padStart(2,'0')}s`;setText('staffHomeWorkedDetail',`Active session: ${live}${active.on_break?' · Unpaid break in progress':' · Provisional until checkout'}${value.overnight?' · Allocated to '+dateOnly(active.allocated_work_date)+' · Today: '+duration(value.worked):' · Verified completed: '+duration(today.summary.worked_minutes)}`);}if(value.breakElapsed!=null)setText('staffHomeBreak',`${duration(Math.floor(value.breakElapsed/60))} ${String(value.breakElapsed%60).padStart(2,'0')}s on break`);else if(today.summary.break_recording_status!=='NOT_RECORDED')setText('staffHomeBreak',duration(value.breakMinutes));}
+  function renderClock(elapsed=0){if(!today)return;const value=window.VoxelAttendanceClock.project(today,elapsed),active=today.active_attendance;setText('staffHomeWorked',value.overnight?value.active==null?'Requires review':duration(value.active):value.worked==null?'Unavailable':duration(value.worked));setText('staffHomeWorkedLabel',value.overnight?'Active overnight session':'Worked today');if(active){const seconds=value.activeMilliseconds==null?null:Math.floor(value.activeMilliseconds/1000);const live=seconds==null?'Time requires review':`${duration(Math.floor(seconds/60))} ${String(seconds%60).padStart(2,'0')}s`;setText('staffHomeWorkedDetail',`Active session: ${live}${active.on_break?' · Unpaid break in progress':' · Provisional until checkout'}${value.overnight?' · Allocated to '+dateOnly(active.allocated_work_date)+' · Today: '+duration(value.worked):' · Verified completed: '+duration(today.summary.worked_minutes)}`);}
+    setText('staffHomeBreakLabel',value.breakElapsed!=null?'Current break':'Breaks today');
+    if(value.breakElapsed!=null)setText('staffHomeBreak',`${duration(Math.floor(value.breakElapsed/60))} ${String(value.breakElapsed%60).padStart(2,'0')}s`);
+    else if(today.summary.break_recording_status==='NOT_RECORDED'||value.breakMinutes==null)setText('staffHomeBreak','Not recorded');
+    else setText('staffHomeBreak',duration(value.breakMinutes)+(today.summary.break_recording_status==='PARTIALLY_RECORDED'?' recorded':''));
+  }
   const pendingStorage='voxelveda:attendance-pending';
   function fingerprint(){try{const user=JSON.parse(localStorage.getItem('user')||'{}');return String(localStorage.getItem('token')||'')+':'+String(user.id||'');}catch{return '';}}
   function authHeaders(){const supplied=window.VoxelAvatar?.authHeaders?.()||window.authHeaders?.()||{};const headers={...supplied,Accept:'application/json'};if(headers.Authorization?.trim()==='Bearer')delete headers.Authorization;return headers;}
@@ -25,14 +31,20 @@
   function clearPrivateView(){
     window.clearStaffTimesheetPrivateView?.();
     stopClock();historySequence++;today=null;history=[];corrections=[];historyMeta={};correctionMeta={};historyScope='own';historyStatus='ALL';sessionStatus='ALL';historySearch='';historyFrom='';historyTo='';historyUserId='';serverOffset=0;submitBusy=false;pending=null;
+    approvalRequest=null;
     window.VoxelOverlay?.closeAll?.();closeOverlay();window.closeStaffNotificationPanel?.();window.toggleMobileMenu?.(false);clearError();
     document.querySelectorAll('[data-avatar-self]').forEach(target=>{target.dataset.avatarName='';});
     ['staffHomeWorked','staffHomeBreak','staffHomeSessions','staffHomeFirstCheckIn','staffHomeLastCheckOut','weekHoursCount','staffHomeWeekHours'].forEach(id=>setText(id,'—'));
     ['staffHomeGreeting','staffProfileMenuName','sidebarStaffName','sidebarProfileName','profileName','profileFullName'].forEach(id=>setText(id,'Verifying account...'));
     ['sidebarProfileUsername','sidebarProfileRole','profileUsername','profileEmail','profileRole','profileRoleBadge','staffInfo','staffHomeAttendanceNote'].forEach(id=>setText(id,''));
     setText('staffHomeTeam','Verifying your workspace...');setText('staffHomeStatus','Checking...');setText('staffHomeDate','Checking workplace time...');setText('staffHomeWorkedDetail','Loading your attendance record');
+    $('staffHomeStatus')?.removeAttribute('data-state');
+    setText('staffHomeBreakLabel','Breaks today');
     if($('staffHomeTimeline'))$('staffHomeTimeline').innerHTML='<li class="staff-home-empty">Loading your sessions...</li>';
     setText('staffHomeNextShift','Loading your next shift...');setText('staffHomeTasks','Loading assigned work...');
+    setText('staffHomeApprovalSummary','Checking your approvals…');
+    if($('staffHomeApprovals'))$('staffHomeApprovals').hidden=true;
+    if($('staffRoleWork'))$('staffRoleWork').hidden=true;
     if($('staffAttendanceBody'))$('staffAttendanceBody').replaceChildren();renderActions();
   }
   function boundary({refreshAgain=true}={}){
@@ -77,7 +89,7 @@
   function allowed(action){return Boolean(today&&Array.isArray(today.allowed_actions)&&today.allowed_actions.includes(action));}
   function activeId(){return today?.active_attendance?.id??null;}
   function correctionAccess(scope){return scope==='own'||scope==='team'&&Boolean((window.hasPermission?.('EDIT_TEAM_TIMESHEET')||window.hasPermission?.('APPROVE_TEAM_TIMESHEET'))||window.hasPermission?.('EDIT_ATTENDANCE')||(window.hasPermission?.('EDIT_ALL_TIMESHEETS')||window.hasPermission?.('APPROVE_ALL_TIMESHEETS')))||scope==='all'&&Boolean(window.hasPermission?.('EDIT_ATTENDANCE')||(window.hasPermission?.('EDIT_ALL_TIMESHEETS')||window.hasPermission?.('APPROVE_ALL_TIMESHEETS')));}
-  function showError(message){stopClock();homeFailed=true;setText('staffHomeStatus','Attendance unavailable');setText('staffHomeWorked','—');setText('staffHomeWorkedDetail','Retry to confirm attendance. Saved records have not changed.');setText('staffHomeErrorText',message);if($('staffHomeError'))$('staffHomeError').hidden=false;renderActions();}
+  function showError(message){stopClock();homeFailed=true;setText('staffHomeStatus','Attendance unavailable');$('staffHomeStatus')?.removeAttribute('data-state');setText('staffHomeWorked','—');setText('staffHomeWorkedDetail','Retry to confirm attendance. Saved records have not changed.');setText('staffHomeErrorText',message);if($('staffHomeError'))$('staffHomeError').hidden=false;renderActions();}
   function clearError(){homeFailed=false;if($('staffHomeError'))$('staffHomeError').hidden=true;}
   async function api(url,options={}){
     const lease=account(),controller=new AbortController(),timeout=setTimeout(()=>controller.abort(),options.method&&options.method!=='GET'?20000:12000);requests.add(controller);
@@ -118,12 +130,45 @@
     const breakAction=allowed('BREAK_END')?'BREAK_END':allowed('BREAK_START')?'BREAK_START':null;secondary.hidden=!breakAction;secondary.dataset.attendanceAction=breakAction||'';secondary.textContent=breakAction?actionLabels[breakAction]:'';secondary.disabled=submitBusy||homeFailed||!breakAction||Boolean(pending);
     if(pending){primary.textContent='Check pending attendance';primary.disabled=submitBusy;primary.dataset.attendanceAction='RECONCILE';secondary.hidden=true;}
   }
+  function renderTaskPreview(tasks,total,workDate){
+    const panel=$('staffHomeTasks');
+    panel.classList.toggle('staff-home-empty',!tasks.length);
+    if(!tasks.length){panel.textContent='No open assigned tasks.';return;}
+    const count=Number.isSafeInteger(total)?`<p class="staff-home-next-detail">${total} open ${total===1?'task':'tasks'}</p>`:'';
+    const items=tasks.slice(0,3).map(task=>{
+      const due=String(task.due_date||'').slice(0,10);
+      const overdue=due&&workDate&&due<workDate;
+      const status=overdue?'Overdue':String(task.status||'').replaceAll('_',' ');
+      const detail=[status,due?`Due ${dateOnly(due)}`:''].filter(Boolean).join(' · ');
+      return `<li class="staff-home-task"><strong>${escape(task.title)}</strong>${detail?`<small${overdue?' data-overdue':''}>${escape(detail)}</small>`:''}</li>`;
+    });
+    panel.innerHTML=`${count}<ul class="staff-home-task-list">${items.join('')}</ul>`;
+  }
+  function refreshApprovalSummary(lease){
+    const panel=$('staffHomeApprovals'), summary=$('staffHomeApprovalSummary');
+    if(!panel||!summary)return;
+    panel.hidden=!window.hasPermission?.('VIEW_APPROVALS');
+    if(panel.hidden||approvalRequest)return;
+    const request=api('/api/workflows/my-approvals?summary=1');
+    approvalRequest=request;
+    request.then(data=>{
+      assertCurrent(lease);
+      if(String(data.user_id)!==lease.id)throw new Error('Approval account could not be verified');
+      const count=data.pending_total;
+      if(!Number.isSafeInteger(count)||count<0)throw new Error('Approval count unavailable');
+      const message=count?`${count} ${count===1?'approval':'approvals'} waiting for you.`:'No approvals waiting for you.';
+      if(summary.textContent!==message)summary.textContent=message;
+    }).catch(error=>{
+      if(!current(lease))return;
+      if([401,403].includes(error.status)){panel.hidden=true;return;}
+      setText('staffHomeApprovalSummary','Approval count unavailable. Open approvals to retry.');
+    }).finally(()=>{if(approvalRequest===request)approvalRequest=null;});
+  }
   function renderToday(){
     if(!today)return;const summary=today.summary||{};
     setText('staffHomeStatus',labels[today.status]||'Needs review');$('staffHomeStatus')?.setAttribute('data-state',today.status||'REVIEW_REQUIRED');
     setText('staffHomeWorked',duration(minutes(summary.worked_minutes)+minutes(summary.live_worked_minutes)));
-    const breakTotal=minutes(summary.recorded_break_minutes)+minutes(summary.live_break_minutes);
-    setText('staffHomeBreak',summary.break_recording_status==='NOT_RECORDED'?'Not recorded':summary.break_recording_status==='PARTIALLY_RECORDED'?`${duration(breakTotal)} recorded`:duration(breakTotal));setText('staffHomeSessions',summary.session_count??today.sessions?.length??0);
+    setText('staffHomeSessions',summary.session_count??today.sessions?.length??0);
     setText('staffHomeWorkedDetail',today.active_attendance&&today.active_attendance.live_worked_minutes==null?'Live session time requires review and is excluded from the verified total.':today.active_attendance?.overnight?`Active overnight session: ${duration(today.active_attendance.live_worked_minutes)} worked · allocated to ${dateOnly(today.active_attendance.allocated_work_date)}`:today.active_attendance?'Recorded sessions plus the current live session':'Recorded completed sessions');
     const retained=(today.sessions||[]).filter(row=>!['CANCELLED','REJECTED','DUPLICATE','DELETED'].includes(String(row.attendance_status||'').toUpperCase()));
     const unknownStart=retained.some(row=>row.clock_in_saved_text&&!instant(row.clock_in)||row.verification_status==='REVIEW_REQUIRED'&&Boolean(row.clock_in));
@@ -136,7 +181,7 @@
     $('staffHomeTimeline').innerHTML=events.length?events.map(event=>`<li><div>${escape(({CHECK_IN:'Checked in',CHECK_OUT:'Checked out',BREAK_START:'Break started',BREAK_END:'Break ended',CLOCK_IN:'Checked in',CLOCK_OUT:'Checked out'})[event.type]||String(event.type||'Attendance recorded').replaceAll('_',' ').toLowerCase())}${({REVIEW_REQUIRED:'Requires review',DUPLICATE:'Duplicate; excluded from worked hours',NO_WORK:'No verified worked time'})[event.verification_status]?`<small>${escape(({REVIEW_REQUIRED:'Requires review',DUPLICATE:'Duplicate; excluded from worked hours',NO_WORK:'No verified worked time'})[event.verification_status])}</small>`:''}</div><time>${escape(formatInstant(event.at,{day:undefined,month:undefined}))}</time></li>`).join(''):'<li class="staff-home-empty">No attendance recorded today.</li>';
     const shift=today.next_roster;
     $('staffHomeNextShift').classList.toggle('staff-home-empty',!shift);$('staffHomeNextShift').innerHTML=shift?`<div class="staff-home-next-date">${escape(dateOnly(shift.shift_date||shift.work_date))}</div><p class="staff-home-next-detail">${escape(String(shift.start_time||'').slice(0,5))}–${escape(String(shift.end_time||'').slice(0,5))} · ${escape(today.company_timezone)}</p>${shift.location||shift.site_name?`<p class="staff-home-next-detail">${escape(shift.location||shift.site_name)}</p>`:''}${shift.role_notes||shift.notes?`<p class="staff-home-next-detail">${escape(shift.role_notes||shift.notes)}</p>`:''}`:'No upcoming shift is assigned.';
-    const tasks=today.tasks||[];$('staffHomeTasks').classList.toggle('staff-home-empty',!tasks.length);$('staffHomeTasks').innerHTML=tasks.length?tasks.slice(0,4).map(task=>`<button type="button" class="staff-home-task" data-staff-home-section="tasksSection"><strong>${escape(task.title)}</strong><small>${escape(String(task.status||'').replaceAll('_',' '))}${task.due_date?` · Due ${escape(dateOnly(task.due_date))}`:''}</small></button>`).join(''):'No assigned tasks need attention.';
+    renderTaskPreview(today.tasks||[],today.tasks_total,today.work_date);
     $('staffHomeAttendance')?.setAttribute('aria-busy','false');renderClock();greeting();renderActions();
   }
   async function refresh(){
@@ -145,7 +190,26 @@
     promise=(async()=>{
       let lease;
       try{
-        if(!await verifyIdentity())return null;lease=account();const readEpoch=stateEpoch;
+        if(!await verifyIdentity())return null;lease=account();refreshApprovalSummary(lease);
+        const canClock=Boolean(window.hasPermission?.('VIEW_ATTENDANCE'));
+        $('staffHomeAttendance').hidden=!canClock;
+        document.querySelector('.staff-home-timeline-card').hidden=!canClock;
+        if(!canClock){
+          setText('staffHomeDate','');
+          if(window.hasPermission?.('tasks')){
+            try {
+              const data=await api('/api/tasks/my');
+              assertResult(data);
+              if(!Array.isArray(data.tasks)||data.tasks.some(task=>String(task.assigned_to)!==lease.id))throw new Error('Assigned tasks could not be verified');
+              const tasks=data.tasks.filter(task=>!['done','completed','cancelled','canceled'].includes(String(task.status).toLowerCase()));
+              renderTaskPreview(tasks,tasks.length);
+            } catch(error) {
+              if(current(lease))setText('staffHomeTasks','Assigned tasks unavailable. Open Tasks to retry.');
+            }
+          }
+          return null;
+        }
+        const readEpoch=stateEpoch;
         const [dailyResult,weekResult]=await Promise.allSettled([api('/api/attendance/today'),api('/api/attendance/week')]);assertCurrent(lease);if(dailyResult.status!=='fulfilled')throw dailyResult.reason;const data=dailyResult.value;assertResult(data);
         const week=weekResult.status==='fulfilled'?weekResult.value:null;if(week){assertResult(week);if(week.timesheet?.user_id!=null&&String(week.timesheet.user_id)!==lease.id)ownerFailure('The weekly timesheet owner did not match your verified account.');}else if(weekResult.reason?.staleAccount)throw weekResult.reason;
         if(!data.summary||!Array.isArray(data.allowed_actions)||!Array.isArray(data.sessions))throw new Error('Your attendance view is updating. Refresh shortly or contact your supervisor. No attendance has been changed.');
@@ -329,10 +393,10 @@
     hydratePending();greeting();renderRoleWork(user);renderActions();$('staffHomeAccountOnly').hidden=window.hasPermission?.('attendance')!==false;
   }
   function renderRoleWork(user){
-    let panel=$('staffRoleWork');if(!panel){panel=document.createElement('section');panel.id='staffRoleWork';panel.className='staff-role-work';$('staffHomeError').after(panel);}
+    let panel=$('staffRoleWork');if(!panel){panel=document.createElement('section');panel.id='staffRoleWork';panel.className='staff-role-work';document.querySelector('.staff-home-work-grid').after(panel);}
     const roles={
-      manager:['Team work',[['Team attendance','VIEW_TEAM_TIMESHEET','timesheetSection'],['Approvals','VIEW_APPROVALS','approvalsSection'],['Tasks','tasks','tasksSection'],['Procurement','VIEW_PROCUREMENT','procurementSection']]],
-      supervisor:['Team work',[['Team attendance','VIEW_TEAM_TIMESHEET','timesheetSection'],['Approvals','VIEW_APPROVALS','approvalsSection'],['Tasks','tasks','tasksSection'],['Quality','VIEW_QMS','formsSection']]],
+      manager:['Team work',[['Team attendance','VIEW_TEAM_TIMESHEET','timesheetSection'],['Procurement','VIEW_PROCUREMENT','procurementSection']]],
+      supervisor:['Team work',[['Team attendance','VIEW_TEAM_TIMESHEET','timesheetSection'],['Quality','VIEW_QMS','formsSection']]],
       hr:['People & roster',[['Staff documents','VIEW_STAFF_HR','formsSection'],['Attendance review','EDIT_ALL_TIMESHEETS','timesheetSection'],['Roster','VIEW_ATTENDANCE','rosterSection'],['Documents','VIEW_COMPLIANCE','formsSection']]],
       production:['Production work',[['Assigned jobs & stages','tasks','tasksSection'],['Materials','VIEW_INVENTORY','rawMaterialSection'],['Quality records','VIEW_QMS','formsSection']]],
       sales:['Customer work',[['RFQs & quotations','VIEW_RFQS','staffRfqSection'],['Customers','VIEW_CUSTOMERS','staffCustomerSection'],['Meetings','VIEW_MEETINGS','meetingsSection']]]

@@ -1,5 +1,15 @@
 # Current task
 
+## Operations Hub review and refinement · 27 November 2026
+
+- Coordinator `/root` owns integration in `codex/operations-hub-focus`, based on live web revision `0789e82898a84ae6b7d946e9c79a9a1ed8b370f4`.
+- `vv-ui` refined register, profile, notification and QR presentation; `vv-mobile` implemented the staff home; `backend-restore` implemented the scoped approvals aggregate; `vv-reviewer` checked account ownership, live break labelling and priority-card visibility. The coordinator applied the review fixes.
+- Local browser evidence is in `/workspace/vv-operations-hub-evidence`. The 390px and 1440px dashboard comparisons use the same authenticated synthetic identity and fixture records. Chromium verified the notification panel, profile focus return, approval dialog, successful and empty approval states, and failed-count handling at both widths.
+- The local Chromium gates passed 210 sidebar cases, 36 companion cases, 28 chart comparisons and 70 populated internal page cases. The staff, invoice folders, procurement import and action dialog browser gates passed. UTC and Melbourne production-style suite runs passed all 105 scripts.
+- Production remains on the baseline revision. This change was verified with synthetic records, browser camera fixtures and an isolated workspace. Authenticated production and physical-device journeys remain unverified.
+
+## Team setup history
+
 Set up the attached Voxel Veda AI development team in the actual application
 repository, retain the project's instructions, verify installed roles/plugins and
 perform parallel specialist inspection with honest runtime-discovery evidence.

@@ -34,6 +34,7 @@ let staffLoadState='idle',staffLoadSequence=0;
 let attendanceCache = [];
 let announcementCache = [];
 let taskCache = [];
+let operationsApprovalRequest;
 let meetingCache = [];
 let rosterCache = [];
 let staffMessageCache = [];
@@ -1012,6 +1013,7 @@ function setupNavigation() {
       trackAdminNavigation(btn.dataset.section);
       requestAnimationFrame(()=>window.VoxelCharts?.resize());
 
+      if (btn.dataset.section === 'dashboardSection') loadOperationsApprovals();
       if (btn.dataset.section === 'customerSection') loadCustomers();
       if (btn.dataset.section === 'supplierSection') loadSuppliers();
       if (btn.dataset.section === 'expenseSection') loadExpenses();
@@ -1045,6 +1047,16 @@ function goSection(sectionId) {
     return;
   }
   btn.click();
+}
+
+function openOperationsSection(sectionId) {
+  if (!canAccessAdminSection(sectionId)) return;
+  goSection(sectionId);
+  const heading = document.querySelector('#' + sectionId + ':not(.hidden-section) h2');
+  if (heading) {
+    heading.tabIndex = -1;
+    heading.focus();
+  }
 }
 
 function openAdminViewFromUrl() {
@@ -1541,6 +1553,33 @@ function canAccessAdminSection(sectionId) {
   return (ADMIN_SECTION_ACCESS[sectionId] || []).some((permission) => hasCurrentPermission(permission));
 }
 
+function showOperationsCount(id, count) {
+  const value = document.getElementById(id);
+  if (!value) return;
+  const available = Number.isSafeInteger(count) && count >= 0;
+  const display = available ? count.toLocaleString() : 'Unavailable';
+  if (value.textContent !== display) value.textContent = display;
+  value.closest('.operations-priority').dataset.hasItems = String(available && count > 0);
+}
+
+function loadOperationsApprovals() {
+  if (!hasCurrentPermission('approvals') || operationsApprovalRequest) return;
+  const userId = currentUser.id;
+  const setCount = (count) => {
+    if (currentUser.id === userId && !redirectingToLogin) showOperationsCount('operationsApprovalCount', count);
+  };
+  operationsApprovalRequest = fetch('/api/workflows/my-approvals?summary=1', {
+    headers: authHeaders(),
+    cache: 'no-store',
+    signal: AbortSignal.timeout(10000)
+  }).then(async (response) => {
+    const data = await safeJson(response);
+    setCount(response.ok && data.user_id === Number(userId) ? data.pending_total : null);
+  })
+    .catch(() => setCount(null))
+    .finally(() => { operationsApprovalRequest = null; });
+}
+
 function requestedAdminSection() {
   const view = new URLSearchParams(window.location.search).get('view');
   const sections = {
@@ -1568,6 +1607,12 @@ function configureRestrictedWorkspaceView() {
   document.querySelectorAll('[data-permission="MANAGE_TRASH"]').forEach((element) => {
     element.classList.toggle('hidden-section', !hasCurrentPermission('MANAGE_TRASH'));
   });
+  const priorities = document.getElementById('operationsPriorities');
+  if (priorities) {
+    const attendance = priorities.querySelector('[data-operation-section="attendanceSection"]');
+    attendance.classList.toggle('hidden-section', !canAccessAdminSection('attendanceSection') || !hasCurrentPermission('attendance_input'));
+    priorities.hidden = !priorities.querySelector('.operations-priority:not(.hidden-section)');
+  }
   document.querySelectorAll('.page-section').forEach((section) => {
     section.classList.toggle('hidden-section', !canAccessAdminSection(section.id));
   });
@@ -4607,17 +4652,20 @@ async function loadTasks() {
 
   const res = await fetch('/api/tasks', {
     headers: { Authorization: `Bearer ${token}` }
-  });
+  }).catch(() => null);
 
-  const data = await safeJson(res);
+  const data = res ? await safeJson(res) : {};
 
-  if (!res.ok) {
+  if (!res?.ok || !Array.isArray(data.tasks)) {
+    showOperationsCount('operationsTaskCount', null);
     tbody.innerHTML = `<tr><td colspan="7">Failed to load tasks</td></tr>`;
     return;
   }
 
-  const tasks = chronologicalRows(data.tasks || []);
+  const tasks = chronologicalRows(data.tasks);
   taskCache = tasks;
+  const closedStatuses = ['done', 'completed', 'cancelled', 'canceled'];
+  showOperationsCount('operationsTaskCount', tasks.filter(task => !closedStatuses.includes(String(task.status).toLowerCase())).length);
 
   renderRegisterPage({
     key: 'tasks',
@@ -6888,17 +6936,19 @@ async function loadAttendance() {
 
   const res = await fetch('/api/attendance/all', {
     headers: { Authorization: `Bearer ${token}` }
-  });
+  }).catch(() => null);
 
-  const data = await safeJson(res);
+  const data = res ? await safeJson(res) : {};
 
-  if (!res.ok) {
+  if (!res?.ok || !Array.isArray(data.attendance)) {
+    showOperationsCount('operationsClockCount', null);
     tbody.innerHTML = `<tr><td colspan="6">Failed to load attendance</td></tr>`;
     return;
   }
 
   if (/^Australia\//.test(String(data.company_timezone || ''))) attendanceCompanyTimezone = data.company_timezone;
-  const rows = chronologicalRows(data.attendance || []);
+  const rows = chronologicalRows(data.attendance);
+  showOperationsCount('operationsClockCount', rows.filter(row => row.clock_in && !row.clock_out).length);
   notifyAttendanceChanges(rows);
   attendanceCache = rows;
 
@@ -7610,6 +7660,10 @@ async function bootAdminDashboard() {
     installMobileShellControls();
     normalizeActionButtons();
     setupNavigation();
+    document.getElementById('operationsPriorities')?.addEventListener('click', (event) => {
+      const button = event.target.closest('[data-operation-section]');
+      if (button) openOperationsSection(button.dataset.operationSection);
+    });
     startResponsiveTableObserver();
 
     const user = await loadMe();

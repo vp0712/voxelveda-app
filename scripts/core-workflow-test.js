@@ -242,8 +242,52 @@ async function routePermissions() {
     }
   }
 }
+async function pendingApprovalSummary() {
+  const records = Array.from({length:250}, (_,index) => ({id:index+1,user_id:4,module:'HR',assignment_status:'PENDING',status:'PENDING',definition_id:1,step_definition_id:1,step_order:2,current_step_order:2,requester_id:9,allow_self_approval:0,title:'Private fixture approval'}));
+  const base = records[0];
+  records.push(
+    {...base,id:251,user_id:8},
+    ...['APPROVED','REJECTED','CANCELLED','BLOCKED_ASSIGNMENT'].map((status,index)=>({...base,id:260+index,status})),
+    ...['FINANCE','banking','ERP','PERSONAL_FINANCE'].map((module,index)=>({...base,id:270+index,module})),
+    {...base,id:280,assignment_status:'APPROVED'},
+    {...base,id:281,step_order:1},
+    {...base,id:282,step_definition_id:2},
+    {...base,id:283,requester_id:4},
+    {...base,id:284,requester_id:4,allow_self_approval:1}
+  );
+  const queries=[];let schemaCalls=0,aggregateOverride;
+  const db={async query(sql,params){
+    const text=sql.replace(/\s+/g,' ').trim();queries.push({sql:text,params:plain(params)});
+    const retained=records.filter(row=>!['FINANCE','BANKING','ERP','PERSONAL_FINANCE'].includes(row.module.toUpperCase())&&row.user_id===params[0]);
+    if (/^SELECT COUNT\(\*\) AS pending_total/.test(text)) {
+      assert.match(text,/UPPER\(i\.module\) NOT IN \('FINANCE','BANKING','ERP','PERSONAL_FINANCE'\)/);assert.match(text,/a\.assignee_user_id = \?/);
+      assert.match(text,/a\.status = 'PENDING' AND i\.status = 'PENDING'/);assert.match(text,/s\.definition_id = i\.definition_id AND s\.step_order = i\.current_step_order/);assert.match(text,/i\.requester_id <> a\.assignee_user_id/);assert.doesNotMatch(text,/LIMIT|payload|title|summary|requester_email/i);assert.deepEqual(plain(params),[4]);
+      const pending=retained.filter(row=>row.assignment_status==='PENDING'&&row.status==='PENDING'&&row.step_definition_id===row.definition_id&&row.step_order===row.current_step_order&&(row.allow_self_approval||row.requester_id!==row.user_id));
+      return [[{pending_total:aggregateOverride===undefined?String(pending.length):aggregateOverride}]];
+    }
+    assert.match(text,/LIMIT 200$/);
+    return [retained.filter(row=>params.slice(1).includes(row.assignment_status)).slice(0,200).map(row=>({...row,assignment_id:row.id}))];
+  }};
+  const workflow=isolated('services/workflowService.js',{'../config/db':db,'./authorizationService':require('../services/authorizationService'),'./auditService':{},'./notificationService':{},'./workflowSchema':{async ensureWorkflowSchema(){schemaCalls++;}}});
+  const controller=isolated('controllers/workflowController.js',{'../services/workflowService':workflow});
+  const req=query=>({...request({},query),user:{id:4,role:'viewer',permissions:['VIEW_APPROVALS'],permission_boundary:['VIEW_APPROVALS']}});
+  let res=response();await controller.inbox(req({summary:'1',status:'ALL',user_id:8}),res);
+  assert.equal(res.statusCode,200);assert.deepEqual(res.body,{user_id:4,pending_total:251},'Count exceeds inbox cap and excludes foreign, retired, final, blocked, stale-step and prohibited-self assignments');
+  assert.equal(schemaCalls,0,'Summary reads cannot initialize a schema or write records');
+  assert.equal(queries.length,1);assert.deepEqual(queries[0].params,[4],'Only the authenticated assignee may scope the aggregate');
+  for(const query of [{},{summary:'0'},{summary:'true'},{summary:['1']},{status:'ALL'}]){res=response();await controller.inbox(req(query),res);assert.equal(res.statusCode,200);assert.deepEqual(Object.keys(res.body),['items']);assert.equal(res.body.items.length,200,'Existing capped inbox shape/status handling is preserved');}
+  aggregateOverride=0;res=response();await controller.inbox(req({summary:'1'}),res);assert.deepEqual(res.body,{user_id:4,pending_total:0});
+  for(const invalid of [null,'',' ',false,[],{},'not-a-count',-1,'9007199254740992']){aggregateOverride=invalid;res=response();await controller.inbox(req({summary:'1'}),res);assert.equal(res.statusCode,500);assert.equal(res.body.code,'WORKFLOW_SUMMARY_INVALID');assert.equal(Object.hasOwn(res.body,'pending_total'),false,'An unavailable count must not become a false zero');}
+  await assert.rejects(()=>workflow.countPendingInbox(undefined),error=>error.code==='WORKFLOW_AUTHENTICATION_REQUIRED');
+  const handlers=new Map(),router={};for(const method of ['get','post'])router[method]=(route,...chain)=>handlers.set(`${method} ${route}`,chain);
+  isolated('routes/workflowRoutes.js',{express:{Router:()=>router},'../controllers/workflowController':controller,'../middleware/authorizationMiddleware':{requireAnyPermission},'../middleware/requestContractMiddleware':{bodyContract:()=>()=>{}},'../middleware/stepUpMiddleware':()=>()=>{}});
+  const chain=handlers.get('get /my-approvals');
+  for(const user of [undefined,{id:4,role:'viewer'},{id:4,role:'admin',permission_boundary:['VIEW_DASHBOARD']}]){let called=false;const denied=response();chain[0]({user},denied,()=>called=true);assert.equal(called,false);assert([401,403].includes(denied.statusCode));}
+  let called=false;chain[0](req({summary:'1'}),response(),()=>called=true);assert.equal(called,true);assert.equal(chain.at(-1),controller.inbox);
+  assert(queries.every(({sql})=>/^SELECT /.test(sql)),'The summary/inbox regression performs no source, notification or schema writes');
+}
 async function run() {
-  await stockSafety(); await validationAndLists(); await routePermissions();
+  await stockSafety(); await validationAndLists(); await routePermissions(); await pendingApprovalSummary();
   console.log('Core workflow tests passed: bounded validation, atomic stock edit/issue/correction/void, rollback, safe retries, preserved movement history, material quantity audit, meeting attendee scope, bound search/pagination and original route permissions.');
 }
 run().catch((error) => { console.error(error); process.exitCode = 1; });
