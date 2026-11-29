@@ -8,8 +8,8 @@ on:
         type: choice
         options: [csr, certificate]
       team_id:
-        description: Existing Apple Developer Team ID
-        required: true
+        description: Existing Apple Developer Team ID, required for the certificate phase
+        required: false
         type: string
       certificate_base64:
         description: Base64 of the public Apple Distribution CER, certificate phase only
@@ -41,7 +41,9 @@ jobs:
             echo '::error::The repository-scoped IOS_SIGNING_SETUP_TOKEN is required.'
             exit 1
           fi
-          [[ "$TEAM_ID" =~ ^[A-Z0-9]{10}$ ]]
+          if [[ "$PHASE" == certificate || -n "$TEAM_ID" ]]; then
+            [[ "$TEAM_ID" =~ ^[A-Z0-9]{10}$ ]]
+          fi
           gh api --silent "repos/$GITHUB_REPOSITORY/actions/secrets/public-key"
           key_dir=$(mktemp -d "$RUNNER_TEMP/voxel-ios-signing.XXXXXX")
           trap 'rm -rf "$key_dir"' EXIT
@@ -60,7 +62,7 @@ jobs:
             gh secret set IOS_SIGNING_CSR_BACKUP --repo "$GITHUB_REPOSITORY" < "$key_dir/backup.json"
           else
             printf '%s' "$IOS_CSR_SESSION" > "$key_dir/backup.json"
-            jq -e --arg team "$TEAM_ID" '.team==$team' "$key_dir/backup.json" >/dev/null
+            jq -e --arg team "$TEAM_ID" '.team=="" or $team=="" or .team==$team' "$key_dir/backup.json" >/dev/null
             jq -erj '.key' "$key_dir/backup.json" > "$key_dir/distribution.key"
             jq -er '.password' "$key_dir/backup.json" > "$key_dir/password"
           fi
