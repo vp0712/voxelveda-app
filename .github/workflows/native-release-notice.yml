@@ -1,47 +1,108 @@
-name: Verify store availability and record update notice
+name: Prepare the Voxel Veda Apple distribution credential
 on:
-  schedule:
-    - cron: '19 */4 * * *'
   workflow_dispatch:
     inputs:
-      platform:
+      phase:
+        description: Generate a public CSR or assemble the distribution PKCS12
         required: true
         type: choice
-        options: [android, ios]
-      version:
-        description: Android Play version code or iOS App Store version
+        options: [csr, certificate]
+      team_id:
+        description: Existing Apple Developer Team ID
         required: true
+        type: string
+      certificate_base64:
+        description: Base64 of the public Apple Distribution CER, certificate phase only
+        required: false
         type: string
 permissions:
   contents: read
 concurrency:
-  group: voxel-veda-native-release-notices
+  group: voxel-veda-ios-signing-setup
   cancel-in-progress: false
 jobs:
-  verify-and-record:
-    if: github.ref_name == 'main'
+  configure-signing:
+    if: github.repository == 'vp0712/voxelveda-app' && github.ref == 'refs/heads/ops/ios-signing-setup-20261129'
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 6
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '22'
-      - name: Verify current production storefront and notify eligible installations
+      - name: Prepare or assemble the existing-team distribution key
+        shell: bash
         env:
-          VV_PLATFORM: ${{ inputs.platform }}
-          VV_VERSION: ${{ inputs.version }}
-          DEVICE_RELEASE_WEBHOOK_SECRET: ${{ secrets.DEVICE_RELEASE_WEBHOOK_SECRET }}
-          DEVICE_RELEASE_PLAY_READER_JSON: ${{ secrets.DEVICE_RELEASE_PLAY_READER_JSON }}
-          DEVICE_PUSH_APPLE_STORE_ID: ${{ vars.DEVICE_PUSH_APPLE_STORE_ID }}
+          GH_TOKEN: ${{ secrets.IOS_SIGNING_SETUP_TOKEN }}
+          IOS_CSR_SESSION: ${{ secrets.IOS_SIGNING_CSR_BACKUP }}
+          PHASE: ${{ inputs.phase }}
+          TEAM_ID: ${{ inputs.team_id }}
+          CERTIFICATE_BASE64: ${{ inputs.certificate_base64 }}
         run: |
-          if [ -n "$VV_PLATFORM" ]; then
-            node scripts/publish-device-release-notice.js "$VV_PLATFORM" "$VV_VERSION"
-          else
-            if [ -n "$DEVICE_RELEASE_PLAY_READER_JSON" ]; then
-              node scripts/publish-device-release-notice.js android
-            fi
-            if [ -n "$DEVICE_PUSH_APPLE_STORE_ID" ]; then
-              node scripts/publish-device-release-notice.js ios
-            fi
+          set -euo pipefail
+          umask 077
+          if [[ -z "$GH_TOKEN" ]]; then
+            echo '::error::The repository-scoped IOS_SIGNING_SETUP_TOKEN is required.'
+            exit 1
           fi
+          [[ "$TEAM_ID" =~ ^[A-Z0-9]{10}$ ]]
+          gh api --silent "repos/$GITHUB_REPOSITORY/actions/secrets/public-key"
+          key_dir=$(mktemp -d "$RUNNER_TEMP/voxel-ios-signing.XXXXXX")
+          trap 'rm -rf "$key_dir"' EXIT
+          if [[ -z "$IOS_CSR_SESSION" ]]; then
+            [[ "$PHASE" == csr ]]
+            existing=$(gh secret list --repo "$GITHUB_REPOSITORY" --json name --jq '.[].name')
+            if grep -Eq '^(IOS_SIGNING_CSR_BACKUP|IOS_DISTRIBUTION_P12_BASE64|IOS_DISTRIBUTION_P12_PASSWORD)$' <<< "$existing"; then
+              echo '::error::Existing iOS signing material requires review before replacement.'
+              exit 1
+            fi
+            openssl rand -hex 32 > "$key_dir/password"
+            openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 -aes-256-cbc \
+              -pass "file:$key_dir/password" -out "$key_dir/distribution.key" 2>/dev/null
+            jq -n --arg team "$TEAM_ID" --rawfile key "$key_dir/distribution.key" --rawfile password "$key_dir/password" \
+              '{team:$team,key:$key,password:($password|rtrimstr("\n"))}' > "$key_dir/backup.json"
+            gh secret set IOS_SIGNING_CSR_BACKUP --repo "$GITHUB_REPOSITORY" < "$key_dir/backup.json"
+          else
+            printf '%s' "$IOS_CSR_SESSION" > "$key_dir/backup.json"
+            jq -e --arg team "$TEAM_ID" '.team==$team' "$key_dir/backup.json" >/dev/null
+            jq -erj '.key' "$key_dir/backup.json" > "$key_dir/distribution.key"
+            jq -er '.password' "$key_dir/backup.json" > "$key_dir/password"
+          fi
+          if [[ "$PHASE" == csr ]]; then
+            install -d -m 700 "$RUNNER_TEMP/voxel-ios-public-csr"
+            openssl req -new -sha256 -key "$key_dir/distribution.key" -passin "file:$key_dir/password" \
+              -subj '/CN=Voxel Veda Apple Distribution/O=Voxel Veda Pty Ltd/C=AU' \
+              -out "$RUNNER_TEMP/voxel-ios-public-csr/voxel-veda-distribution.certSigningRequest"
+            openssl req -in "$RUNNER_TEMP/voxel-ios-public-csr/voxel-veda-distribution.certSigningRequest" -verify -noout
+            exit 0
+          fi
+          [[ "$PHASE" == certificate && -n "$CERTIFICATE_BASE64" && ${#CERTIFICATE_BASE64} -le 16000 ]]
+          printf '%s' "$CERTIFICATE_BASE64" | base64 --decode > "$key_dir/distribution.cer"
+          if ! openssl x509 -inform DER -in "$key_dir/distribution.cer" -out "$key_dir/distribution.pem" 2>/dev/null; then
+            openssl x509 -in "$key_dir/distribution.cer" -out "$key_dir/distribution.pem"
+          fi
+          openssl x509 -in "$key_dir/distribution.pem" -checkend 86400 -noout
+          subject=$(openssl x509 -in "$key_dir/distribution.pem" -noout -subject -nameopt RFC2253)
+          issuer=$(openssl x509 -in "$key_dir/distribution.pem" -noout -issuer -nameopt RFC2253)
+          grep -Eq "(=|,)OU=$TEAM_ID(,|$)" <<< "$subject"
+          grep -q 'CN=Apple Distribution:' <<< "$subject"
+          grep -q 'CN=Apple Worldwide Developer Relations Certification Authority' <<< "$issuer"
+          openssl x509 -in "$key_dir/distribution.pem" -pubkey -noout > "$key_dir/certificate-public.pem"
+          openssl pkey -in "$key_dir/distribution.key" -passin "file:$key_dir/password" -pubout > "$key_dir/key-public.pem"
+          cmp "$key_dir/certificate-public.pem" "$key_dir/key-public.pem"
+          cp "$key_dir/password" "$key_dir/export-password"
+          openssl pkcs12 -export -inkey "$key_dir/distribution.key" -passin "file:$key_dir/password" \
+            -in "$key_dir/distribution.pem" -name "Voxel Veda Apple Distribution" \
+            -passout "file:$key_dir/export-password" -out "$key_dir/distribution.p12"
+          base64 -w0 "$key_dir/distribution.p12" | gh secret set IOS_DISTRIBUTION_P12_BASE64 --repo "$GITHUB_REPOSITORY"
+          jq -erj '.password' "$key_dir/backup.json" | gh secret set IOS_DISTRIBUTION_P12_PASSWORD --repo "$GITHUB_REPOSITORY"
+          openssl x509 -in "$key_dir/distribution.pem" -noout -fingerprint -sha256
+      - name: Retain the public Apple certificate signing request
+        if: inputs.phase == 'csr'
+        uses: actions/upload-artifact@v4
+        with:
+          name: voxel-veda-apple-distribution-csr
+          path: ${{ runner.temp }}/voxel-ios-public-csr/voxel-veda-distribution.certSigningRequest
+          if-no-files-found: error
+          retention-days: 14
+      - name: Remove the temporary setup token after installing the signing bindings
+        if: inputs.phase == 'certificate'
+        env:
+          GH_TOKEN: ${{ secrets.IOS_SIGNING_SETUP_TOKEN }}
+        run: gh secret delete IOS_SIGNING_SETUP_TOKEN --repo "$GITHUB_REPOSITORY"
