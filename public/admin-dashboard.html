@@ -135,27 +135,41 @@
 
       <!-- OVERVIEW -->
       <section id="dashboardSection" class="page-section">
-        <div class="admin-home-heading vv-workspace-hero">
-          <img class="vv-workspace-mark" src="/logo.png" alt="Voxel Veda" width="58" height="58">
-          <div><h1>Operations home</h1><p>Review today’s work, attendance and business records.</p></div>
+        <div class="admin-home-heading">
+          <img class="vv-workspace-mark" src="/logo.png" alt="Voxel Veda" width="44" height="44">
+          <h1>Operations home</h1>
         </div>
-        <div class="admin-home-actions">
-          <button class="secondary-btn" data-permission="attendance" onclick="goSection('attendanceSection')">Attendance & exceptions</button>
-          <button class="secondary-btn" data-permission="approvals" onclick="goSection('approvalsSection')">Approvals</button>
-          <button class="secondary-btn" data-permission="tasks" onclick="goSection('taskSection')">Tasks</button>
-          <button class="secondary-btn" data-permission="staff" onclick="goSection('staffSection')">Staff & access</button>
-        </div>
-        <div class="dashboard-action-row">
-          <button class="quick-pill command-pill" data-workspace-section="invoiceSection" onclick="return goSection('invoiceSection')"><span>01</span>Invoices</button>
-          <button class="quick-pill command-pill" data-workspace-section="rfqSection" onclick="return goSection('rfqSection')"><span>02</span>RFQs</button>
-          <button class="quick-pill command-pill" data-workspace-section="stockSection" onclick="return goSection('stockSection')"><span>03</span>Stock</button>
-          <button class="quick-pill command-pill" data-workspace-section="rawMaterialSection" onclick="return goSection('rawMaterialSection')"><span>04</span>Raw Material</button>
-          <button class="quick-pill command-pill" data-workspace-section="customerSection" onclick="return goSection('customerSection')"><span>05</span>Customers</button>
-          <button class="quick-pill command-pill" data-workspace-section="supplierSection" onclick="return goSection('supplierSection')"><span>06</span>Suppliers</button>
-          <button class="quick-pill command-pill" data-workspace-section="expenseSection" onclick="return goSection('expenseSection')"><span>07</span>Expenses</button>
-          <button class="quick-pill command-pill" data-workspace-section="competitorSection" onclick="return goSection('competitorSection')"><span>08</span>Competitors</button>
-        </div>
-
+        <section id="operationsPriorities" class="operations-priorities" aria-labelledby="operationsPrioritiesTitle" hidden>
+          <h2 id="operationsPrioritiesTitle">Work overview</h2>
+          <div class="operations-priority-grid">
+            <button type="button" class="operations-priority" data-operation-section="approvalsSection" data-permission="approvals">
+              <span class="operations-priority-label">Pending approvals</span>
+              <strong id="operationsApprovalCount" aria-live="polite">Loading…</strong>
+              <span class="operations-priority-link">View approvals</span>
+            </button>
+            <button type="button" class="operations-priority" data-operation-section="taskSection" data-permission="tasks">
+              <span class="operations-priority-label">Outstanding tasks</span>
+              <strong id="operationsTaskCount" aria-live="polite">Loading…</strong>
+              <span class="operations-priority-link">View tasks</span>
+            </button>
+            <button type="button" class="operations-priority" data-operation-section="attendanceSection" data-permission="attendance_input">
+              <span class="operations-priority-label">Open clock-ins</span>
+              <strong id="operationsClockCount" aria-live="polite">Loading…</strong>
+              <span class="operations-priority-link">View attendance</span>
+            </button>
+          </div>
+        </section>
+        <nav class="operations-register-links" aria-label="Quick access to registers">
+          <button type="button" data-workspace-section="invoiceSection" onclick="return goSection('invoiceSection')">Invoices</button>
+          <button type="button" data-workspace-section="rfqSection" onclick="return goSection('rfqSection')">RFQs</button>
+          <button type="button" data-workspace-section="stockSection" onclick="return goSection('stockSection')">Stock</button>
+          <button type="button" data-workspace-section="rawMaterialSection" onclick="return goSection('rawMaterialSection')">Raw materials</button>
+          <button type="button" data-workspace-section="customerSection" onclick="return goSection('customerSection')">Customers</button>
+          <button type="button" data-workspace-section="supplierSection" onclick="return goSection('supplierSection')">Suppliers</button>
+          <button type="button" data-workspace-section="expenseSection" onclick="return goSection('expenseSection')">Expenses</button>
+          <button type="button" data-workspace-section="competitorSection" onclick="return goSection('competitorSection')">Competitors</button>
+          <button type="button" data-workspace-section="staffSection" onclick="return goSection('staffSection')">Staff &amp; access</button>
+        </nav>
 
         <details class="vv-suite-panel admin-suite-panel"><summary>More operational tools</summary>
           <div class="vv-suite-head">
@@ -183,18 +197,13 @@
           <div class="card command-status-card">
             <h3>RFQs</h3>
             <p id="rfqStatus">Loading...</p>
-            <span id="homeRfqSignal">Quote pipeline scanning</span>
+            <span id="homeRfqSignal">RFQ status</span>
           </div>
 
           <div class="card command-status-card">
             <h3>Invoices</h3>
             <p id="invoiceStatus">Loading...</p>
-            <span id="homeInvoiceSignal">Payment register syncing</span>
-          </div>
-
-          <div class="card command-status-card pipeline-card">
-            <h3>Pipeline</h3>
-            <p>RFQ &rarr; Approval &rarr; Invoice &rarr; Payment</p>
+            <span id="homeInvoiceSignal">Invoice status</span>
           </div>
         </div>
 
@@ -238,17 +247,17 @@
             <small>Recorded entries this FY</small>
           </button>
           <button type="button" class="command-insight-card" onclick="return goSection('stockSection')">
-            <span>Inventory Pulse</span>
+            <span>Stock value</span>
             <strong id="homeInventoryPulse">Loading…</strong>
             <small>Finished stock worth</small>
           </button>
           <button type="button" class="command-insight-card danger-signal" onclick="return goSection('expenseSection')">
-            <span>Supplier Risk</span>
-            <strong id="homeSupplierRisk">$0.00</strong>
-            <small id="homeSupplierRiskNote">Pending payable pressure</small>
+            <span>Outstanding supplier bills</span>
+            <strong id="homeSupplierRisk">Loading…</strong>
+            <small id="homeSupplierRiskNote">Unpaid bills</small>
           </button>
           <button type="button" class="command-insight-card" onclick="return goSection('complianceSection')">
-            <span>Compliance Vault</span>
+            <span>Compliance</span>
             <strong>Forms</strong>
             <small>Licences, records and company documents</small>
           </button>

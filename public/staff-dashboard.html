@@ -228,25 +228,27 @@
 
       <!-- DASHBOARD -->
       <section id="dashboardSection" class="page-section staff-home-section">
-        <div class="staff-home-greeting vv-workspace-hero">
-          <div><p id="staffHomeDate" class="staff-home-eyebrow">Checking workplace time...</p><h1 id="staffHomeGreeting">Welcome</h1><p id="staffHomeTeam">Loading your workspace...</p></div>
+        <div class="staff-home-greeting">
+          <div><h1 id="staffHomeGreeting">Welcome</h1><p id="staffHomeTeam">Loading your workspace…</p><p id="staffHomeDate" class="staff-home-eyebrow">Checking workplace time…</p></div>
           <button type="button" class="staff-icon-button" id="staffHomeRefresh" aria-label="Refresh home"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 7v5h-5M4 17v-5h5M18.5 7A8 8 0 0 0 5 6M5.5 17A8 8 0 0 0 19 18"/></svg></button>
         </div>
         <div id="staffHomeError" class="staff-home-feedback" role="status" hidden><span id="staffHomeErrorText"></span><button type="button" id="staffHomeRetry">Retry</button></div>
-        <div id="staffHomeAttendance" class="staff-home-attendance permission-attendance hidden-section" aria-busy="true">
-          <div class="staff-home-card-heading"><div><p class="staff-home-eyebrow">Today</p><h2>Your attendance</h2></div><span id="staffHomeStatus" class="staff-home-status">Checking...</span></div>
-          <div class="staff-home-worked"><strong id="staffHomeWorked">—</strong><span id="staffHomeWorkedLabel">Worked today</span><small id="staffHomeWorkedDetail">Waiting for your attendance record</small></div>
-          <div class="staff-home-shift-actions"><button id="staffHomePrimaryAction" class="primary-btn" type="button" disabled>Checking attendance...</button><button id="staffHomeBreakAction" class="secondary-btn" type="button" hidden>Take a break</button></div>
-          <div class="staff-home-totals"><div><span>Breaks today</span><strong id="staffHomeBreak">—</strong></div><div><span>Sessions</span><strong id="staffHomeSessions">—</strong></div><div><span>This week</span><strong id="staffHomeWeekHours">—</strong><small id="staffWeekSignal">Recorded hours</small></div></div>
+        <section id="staffHomeAttendance" class="staff-home-attendance permission-attendance hidden-section" aria-labelledby="staffHomeAttendanceTitle" aria-busy="true">
+          <div class="staff-home-card-heading"><h2 id="staffHomeAttendanceTitle"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>Attendance</h2><span id="staffHomeStatus" class="staff-home-status" role="status">Checking…</span></div>
+          <div class="staff-home-clock">
+            <div class="staff-home-worked"><span id="staffHomeWorkedLabel">Worked today</span><strong id="staffHomeWorked">—</strong><small id="staffHomeWorkedDetail">Waiting for your attendance record</small></div>
+            <div class="staff-home-shift-actions"><button id="staffHomePrimaryAction" class="primary-btn" type="button" disabled>Checking attendance…</button><button id="staffHomeBreakAction" class="secondary-btn" type="button" hidden>Take a break</button></div>
+          </div>
+          <div class="staff-home-totals"><div><span id="staffHomeBreakLabel">Breaks today</span><strong id="staffHomeBreak">—</strong></div><div><span>Sessions</span><strong id="staffHomeSessions">—</strong></div><div><span>This week</span><strong id="staffHomeWeekHours">—</strong><small id="staffWeekSignal">Recorded hours</small></div></div>
           <div class="staff-home-session-boundaries"><div><span>First check-in</span><strong id="staffHomeFirstCheckIn">—</strong></div><div><span id="staffHomeLastCheckOutLabel">Latest check-out</span><strong id="staffHomeLastCheckOut">—</strong></div></div>
-          <div class="staff-home-card-heading staff-home-timeline-heading"><h3>Today’s timeline</h3><button type="button" id="staffHomeHistory" class="staff-text-button">History & corrections</button></div>
-          <ol id="staffHomeTimeline" class="staff-home-timeline"><li class="staff-home-empty">Loading today’s sessions...</li></ol>
           <p id="staffHomeAttendanceNote" class="staff-home-muted"></p>
-        </div>
+        </section>
         <div class="staff-home-work-grid">
-          <section class="staff-home-card permission-roster hidden-section"><div class="staff-home-card-heading"><h2>Next shift</h2><button class="staff-text-button" type="button" data-staff-home-section="rosterSection">My shifts</button></div><div id="staffHomeNextShift" class="staff-home-empty">Loading your next shift...</div></section>
-          <section class="staff-home-card permission-tasks hidden-section"><div class="staff-home-card-heading"><h2>Assigned tasks</h2><button class="staff-text-button" type="button" data-staff-home-section="tasksSection">View all</button></div><div id="staffHomeTasks" class="staff-home-empty">Loading assigned work...</div></section>
+          <section class="staff-home-card permission-roster hidden-section"><div class="staff-home-card-heading"><h2>Next shift</h2><button class="staff-text-button" type="button" data-staff-home-section="rosterSection">My shifts</button></div><div id="staffHomeNextShift" class="staff-home-empty">Loading your next shift…</div></section>
+          <section class="staff-home-card permission-tasks hidden-section"><div class="staff-home-card-heading"><h2>Assigned tasks</h2><a class="staff-text-button" href="/tasks">View tasks</a></div><div id="staffHomeTasks" class="staff-home-empty">Loading assigned work…</div></section>
+          <section id="staffHomeApprovals" class="staff-home-card" hidden><div class="staff-home-card-heading"><h2>Approvals</h2><a class="staff-text-button" href="/approvals">View approvals</a></div><p id="staffHomeApprovalSummary" class="staff-home-empty" role="status">Checking your approvals…</p></section>
         </div>
+        <section class="staff-home-card staff-home-timeline-card permission-attendance hidden-section"><div class="staff-home-card-heading staff-home-timeline-heading"><h2>Today’s timeline</h2><button type="button" id="staffHomeHistory" class="staff-text-button">History &amp; corrections</button></div><ol id="staffHomeTimeline" class="staff-home-timeline"><li class="staff-home-empty">Loading today’s sessions…</li></ol></section>
         <div id="staffHomeAccountOnly" class="staff-home-card" hidden><h2>Your account</h2><p>Your account’s permitted work sections appear in the menu.</p><button class="secondary-btn" type="button" data-staff-home-section="profileSection">Open my profile</button></div>
         <div id="announcementPanel" class="card announcement-panel hidden-section"><div class="section-head"><div><h2>Company updates</h2><p>Announcements for your account</p></div><button class="secondary-btn" type="button" onclick="return loadAnnouncements()">Refresh</button></div><div id="announcementList" class="card-list"><div class="empty-state">Loading announcements...</div></div></div>
         <div class="staff-visually-hidden" aria-hidden="true"><span id="weekHoursCount"></span><span id="taskAlertDueCount"></span><span id="taskAlertOverdueCount"></span><span id="todayTaskCount"></span><span id="overdueTaskCount"></span><span id="staffHomeNextShiftDate"></span><span id="staffHomeNextShiftTime"></span><p id="attendanceStatus"></p><button id="clockInBtn" type="button" tabindex="-1"></button><button id="clockOutBtn" type="button" tabindex="-1"></button></div>

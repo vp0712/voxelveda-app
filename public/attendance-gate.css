@@ -6,3 +6,18 @@ body.attendance-gate-page #vvGlobalBrandPresence{display:none!important}
 @media(max-height:600px) and (orientation:landscape){.attendance-gate{display:grid;grid-template-columns:1fr 1fr;gap:8px 22px;width:min(100%,800px)}.gate-code{grid-column:2;grid-row:1/7;width:min(100%,320px)}.gate-heading{align-self:end}.gate-instruction{margin:8px auto}.gate-status{margin-top:4px}.gate-hint{margin:0}}
 
 .attendance-admin-gate{max-width:560px;margin:0 auto;padding:20px;text-align:center}.attendance-admin-gate h3{font-size:22px;margin:0 0 8px}.gate-settings{margin-top:24px;text-align:left;border-top:1px solid #a9bbd2;padding:16px 0}.gate-settings summary{cursor:pointer;min-height:44px}.gate-settings a{display:block;margin-top:12px}
+
+.attendance-gate .gate-status {
+  padding:10px 12px;
+  border-block:1px solid var(--border);
+  color:var(--text-secondary);
+  gap:6px 18px;
+}
+.attendance-gate #terminalCountdown {
+  color:var(--text-primary);
+  font-variant-numeric:tabular-nums;
+}
+.attendance-gate .gate-status > span { overflow-wrap:anywhere; }
+.attendance-gate button { border-color:var(--control-border); }
+.attendance-gate button:hover { background:var(--surface-muted); }
+.gate-settings summary { align-content:center; }

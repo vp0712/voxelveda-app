@@ -267,6 +267,11 @@ async function makeServer(publicDirectory, photo, configure) {
     return res.json({ correction, existing: false });
   });
   app.get('/api/roster/my', (_req, res) => res.json({ roster: [], shifts: [] }));
+  app.get('/api/workflows/my-approvals', (req, res) => {
+    if (!require('../services/authorizationService').hasPermission(req.user,'VIEW_APPROVALS')) return res.sendStatus(403);
+    if (req.query.summary === '1') return res.json({user_id:Number(req.user.id),pending_total:0});
+    return res.json({items:[]});
+  });
   app.get('/api/tasks/my', (_req, res) => res.json({ tasks: [] }));
   app.get('/api/tasks/announcements/my', (_req, res) => res.json({ announcements: [] }));
   app.get('/api/tasks/workhub', (_req, res) => res.json({ leave_requests: [], availability: [], documents: [], forms: [], messages: [] }));
@@ -601,7 +606,30 @@ async function verifyRoleHomes(browser,fixture){
   const results=[];
   for(const id of [9402,9404,9405,9406,9407,9408]){
     Object.assign(fixture.state,resetState());const context=await browser.newContext({viewport:{width:390,height:844}});context.setDefaultTimeout(12000);await context.addCookies([{name:'vv_session',value:userSession(id),url:fixture.origin,httpOnly:true,sameSite:'Lax'}]);
-    try{const page=await context.newPage();await page.goto(fixture.origin+'/portal/staff',{waitUntil:'networkidle'});await page.waitForFunction(expected=>window.VoxelStaffHome?.state?.profile?.id===expected,id);const role=identities.get(id).role,labels=await page.locator('#staffRoleWork button').allTextContents();if(role==='staff')assert.equal(await page.locator('#staffRoleWork').isVisible(),false);else assert.ok(labels.length>0,role+' must have a focused permitted home');assert.equal(await page.locator('button:has-text("Create kiosk link")').count(),0);await page.screenshot({path:path.join(output,'after-role-'+role+'-phone.png'),fullPage:true});results.push({role,labels,ownAttendanceUser:id,managementGateNotExposed:true});}
+    try{
+      const requestOffset=requests.length;
+      const page=await context.newPage();
+      await page.goto(fixture.origin+'/portal/staff',{waitUntil:'networkidle'});
+      const {user}=await (await context.request.get(fixture.origin+'/api/auth/me')).json();
+      const permissions=user.effective_permissions;
+      const canAttend=permissions.includes('VIEW_ATTENDANCE');
+      if(canAttend) await page.waitForFunction(expected=>window.VoxelStaffHome?.state?.profile?.id===expected,id);
+      else {
+        assert.equal(await page.locator('#staffHomeAttendance').isVisible(),false);
+        assert(!requests.slice(requestOffset).some(({path})=>path==='/api/attendance/today'),'A role without clock permission must not fetch today’s attendance.');
+      }
+      if(permissions.includes('VIEW_APPROVALS')) {
+        await page.getByText('No approvals waiting for you.',{exact:true}).waitFor();
+      } else {
+        assert.equal(await page.locator('#staffHomeApprovals').isVisible(),false);
+      }
+      const role=identities.get(id).role,labels=await page.locator('#staffRoleWork button').allTextContents();
+      if(role==='staff')assert.equal(await page.locator('#staffRoleWork').isVisible(),false);
+      else assert.ok(labels.length>0,role+' must have a focused permitted home');
+      assert.equal(await page.locator('button:has-text("Create kiosk link")').count(),0);
+      await page.screenshot({path:path.join(output,'after-role-'+role+'-phone.png'),fullPage:true});
+      results.push({role,labels,ownAttendanceUser:canAttend?id:null,managementGateNotExposed:true});
+    }
     finally{await context.close();}
   }
   return results;

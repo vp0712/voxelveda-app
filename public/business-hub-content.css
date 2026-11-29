@@ -1,22 +1,23 @@
-/* Business Hub content, 29 October 2026. The retained rail and approved home
-   charts deliberately have no selectors in this layer. Existing page gutters,
-   permissions, chart frames and navigation state remain owned by their pages. */
+/* Shared presentation for registers, account pages and their work controls. */
 body[data-vv-theme="navy-blue"] :is(.page-section:not(#dashboardSection),.hub-companion-content) {
-  --hub-content-radius:8px;
+  --hub-content-radius:12px;
   --hub-content-space:16px;
-  --hub-content-control-radius:6px;
+  --hub-content-control-radius:8px;
 }
-body[data-vv-theme="navy-blue"] .page-section:not(#dashboardSection)>.section-head {
-  align-items:flex-start;
+body[data-vv-theme="navy-blue"] .page-section:not(#dashboardSection)>:is(.section-head,.invoice-register-header) {
+  display:flex;
+  align-items:flex-end;
+  justify-content:space-between;
   flex-wrap:wrap;
   gap:16px;
-  padding:18px 20px;
-  margin-bottom:18px;
-  border:1px solid var(--border);
-  background:var(--surface);
-  border-radius:var(--hub-content-radius);
+  padding:4px 0 16px;
+  margin-bottom:20px;
+  border:0;
+  border-bottom:1px solid var(--border);
+  border-radius:0 !important;
+  background:transparent;
 }
-body[data-vv-theme="navy-blue"] :is(.page-section:not(#dashboardSection),.hub-companion-content) :is(.section-head,.panelHead,.hub-content-page-heading) :is(h1,h2,h3) {
+body[data-vv-theme="navy-blue"] :is(.page-section:not(#dashboardSection),.hub-companion-content) :is(.section-head,.invoice-register-header,.panelHead,.hub-content-page-heading) :is(h1,h2,h3) {
   margin-block:0 6px;
   color:var(--text-primary);
   font-weight:650;
@@ -34,7 +35,15 @@ body[data-vv-theme="navy-blue"] :is(.page-section:not(#dashboardSection),.hub-co
   border:1px solid var(--border);
   border-radius:var(--hub-content-radius);
   background:var(--surface);
-  box-shadow:0 2px 8px rgb(9 19 31 / .025);
+  box-shadow:none;
+}
+body[data-vv-theme="navy-blue"] .page-section:not(#dashboardSection)>:is(.section-head,.invoice-register-header) h2 {
+  font-size:clamp(1.35rem, 1.2rem + .45vw, 1.7rem) !important;
+}
+body[data-vv-theme="navy-blue"] .page-section:not(#dashboardSection) .card>.section-head {
+  padding:0 0 12px;
+  border-bottom:1px solid var(--border);
+  background:transparent;
 }
 body[data-vv-theme="navy-blue"] :is(.page-section:not(#dashboardSection),.hub-companion-content) :is(.form-grid,.procurement-form-grid,.formGrid) {
   align-items:start;
@@ -83,23 +92,29 @@ body[data-vv-theme="navy-blue"] :is(.page-section:not(#dashboardSection),.hub-co
 body[data-vv-theme="navy-blue"] :is(.page-section:not(#dashboardSection),.hub-companion-content) :is(.register-control-panel,.quality-register-filters,.procurement-filters) {
   border:1px solid var(--border);
   border-radius:var(--hub-content-radius);
-  background:var(--surface-muted);
-  padding:16px;
+  background:var(--surface);
+  padding:var(--hub-content-space);
 }
 body[data-vv-theme="navy-blue"] :is(.page-section:not(#dashboardSection),.hub-companion-content) :is(.register-control-actions,.quality-register-footer,.procurement-register-pagination,.career-pagination) {
   align-items:center;
   gap:10px;
 }
 body[data-vv-theme="navy-blue"] :is(.page-section:not(#dashboardSection),.hub-companion-content) :is(.table-wrap,.table-wrapper,.quality-table-wrap,.procurement-table-wrap) {
+  min-width:0;
+  max-width:100%;
+  overflow-x:auto;
   border-radius:var(--hub-content-radius);
   overscroll-behavior-inline:contain;
 }
-body[data-vv-theme="navy-blue"] :is(.page-section:not(#dashboardSection),.hub-companion-content) table :is(th,td) { padding:12px 14px;line-height:1.55; }
+body[data-vv-theme="navy-blue"] :is(.page-section:not(#dashboardSection),.hub-companion-content) table :is(th,td) { padding:11px 14px;line-height:1.5; }
 body[data-vv-theme="navy-blue"] :is(.page-section:not(#dashboardSection),.hub-companion-content) table th {
-  font-size:12px;
+  font-size:.8125rem;
   font-weight:650;
   color:var(--text-secondary);
   background:var(--surface-muted);
+}
+body[data-vv-theme="navy-blue"] :is(.page-section:not(#dashboardSection),.hub-companion-content) :is(.table-wrap,.table-wrapper,.quality-table-wrap,.procurement-table-wrap) :focus-visible {
+  outline-offset:-2px !important;
 }
 body[data-vv-theme="navy-blue"] :is(.page-section:not(#dashboardSection),.hub-companion-content) :is(.primary-btn,.secondary-btn,.danger-btn,.small-btn,.btn,.button,.hub-content-controls button) {
   min-height:44px;
@@ -109,6 +124,96 @@ body[data-vv-theme="navy-blue"] :is(.page-section:not(#dashboardSection),.hub-co
   line-height:1.45;
   white-space:normal;
   overflow-wrap:anywhere;
+}
+
+body[data-vv-theme="navy-blue"] .page-section:not(#dashboardSection) :is(.workflow-tabs,.timesheet-workflow-tabs) {
+  display:flex;
+  flex-wrap:wrap;
+  gap:6px;
+  max-inline-size:100%;
+  padding:0;
+  border:0;
+  background:transparent;
+}
+body[data-vv-theme="navy-blue"] .page-section:not(#dashboardSection) :is(.workflow-tabs,.timesheet-workflow-tabs,.procurement-tabs) button {
+  min-block-size:44px;
+  padding-inline:12px;
+  border:1px solid transparent;
+  border-radius:var(--hub-content-control-radius);
+  background:transparent;
+  color:var(--text-secondary);
+  font-weight:600;
+  line-height:1.3;
+}
+body[data-vv-theme="navy-blue"] .page-section:not(#dashboardSection) :is(.workflow-tabs,.timesheet-workflow-tabs,.procurement-tabs) button:hover {
+  background:var(--surface-muted);
+  color:var(--text-primary);
+}
+body[data-vv-theme="navy-blue"] .page-section:not(#dashboardSection) :is(.workflow-tabs,.timesheet-workflow-tabs,.procurement-tabs) button:is(.active,[aria-selected="true"]) {
+  border-color:var(--border);
+  background:var(--surface-muted);
+  color:var(--primary);
+}
+body[data-vv-theme="navy-blue"] .page-section:not(#dashboardSection) :is(.workflow-summary,.procurement-summary) article,
+body[data-vv-theme="navy-blue"] .page-section:not(#dashboardSection) :is(.workflow-item,.procurement-record,.timesheet-group) {
+  min-inline-size:0;
+  border-radius:var(--hub-content-radius);
+  background:var(--surface);
+  box-shadow:none;
+  overflow-wrap:anywhere;
+}
+body[data-vv-theme="navy-blue"] .page-section:not(#dashboardSection) .workflow-item:not(.is-overdue) {
+  border-inline-start:1px solid var(--border);
+}
+body[data-vv-theme="navy-blue"] .page-section:not(#dashboardSection) :is(.workflow-summary,.procurement-summary) strong {
+  font-variant-numeric:tabular-nums;
+}
+body[data-vv-theme="navy-blue"] .page-section:not(#dashboardSection) :is(.status-badge,.timesheet-status-chip,.workflow-status,.procurement-status,.email-state-chip,.badge) {
+  max-inline-size:100%;
+  border-radius:6px !important;
+  font-size:.8125rem !important;
+  line-height:1.35;
+  white-space:normal;
+  overflow-wrap:anywhere;
+}
+body[data-vv-theme="navy-blue"] .page-section:not(#dashboardSection) .badge.active-badge {
+  background:var(--surface-muted) !important;
+  color:var(--primary) !important;
+}
+body[data-vv-theme="navy-blue"] .page-section#staffSection .admin-workhub-card {
+  min-height:84px !important;
+  border:1px solid var(--border) !important;
+  border-radius:var(--hub-content-radius) !important;
+  background:var(--surface) !important;
+  box-shadow:none !important;
+  overflow-wrap:anywhere;
+}
+body[data-vv-theme="navy-blue"] .page-section#staffSection .admin-workhub-card:hover {
+  background:var(--surface-muted) !important;
+  transform:none;
+}
+body[data-vv-theme="navy-blue"] .page-section#staffSection .admin-workhub-card strong {
+  background:transparent !important;
+  font-size:1.15rem !important;
+  font-variant-numeric:tabular-nums;
+}
+body[data-vv-theme="navy-blue"] .page-section:not(#dashboardSection) :is(.register-pagination,.workflow-item-actions,.procurement-actions,.weekly-review-pagination) {
+  min-inline-size:0;
+  flex-wrap:wrap;
+  gap:8px;
+}
+body[data-vv-theme="navy-blue"] .page-section:not(#dashboardSection) :is(.empty-state,.procurement-empty,.procurement-busy) {
+  border-color:var(--border);
+  background:var(--surface-muted);
+  color:var(--text-secondary);
+  overflow-wrap:anywhere;
+}
+body[data-vv-theme="navy-blue"] .page-section:not(#dashboardSection) .attendance-admin-gate {
+  width:min(100%, 35rem);
+  padding:clamp(14px, 3vw, 24px);
+}
+body[data-vv-theme="navy-blue"] .page-section:not(#dashboardSection) .gate-settings {
+  border-color:var(--border);
 }
 body[data-vv-theme="navy-blue"] .hub-companion-content .hub-content-controls { align-items:end; }
 body[data-vv-theme="navy-blue"] .hub-companion-content .hub-content-field { flex:1 1 180px; }
@@ -134,11 +239,29 @@ body[data-vv-theme="navy-blue"] .hub-companion-content #sessions>article :is(p,s
 body[data-vv-theme="navy-blue"] .hub-companion-content #sessions>article button { margin-top:12px; }
 body[data-vv-theme="navy-blue"] .hub-companion-content .hub-security-status:empty { display:none; }
 body[data-vv-theme="navy-blue"] .hub-companion-content .hub-security-status:not(:empty) { padding:14px 16px;border-inline-start:3px solid currentColor;border-radius:6px;background:var(--surface-muted);line-height:1.6;overflow-wrap:anywhere; }
-body[data-vv-theme="navy-blue"] .hub-companion-content.shell .card { border-radius:8px;box-shadow:none; }
+body[data-vv-theme="navy-blue"] .hub-companion-content.shell .card { border-radius:var(--hub-content-radius);box-shadow:none; }
+body[data-vv-theme="navy-blue"] .hub-companion-content.shell .photoCard { background:var(--surface); }
 body[data-vv-theme="navy-blue"] .hub-companion-content.shell :is(.field label,.roleBadge) { font-weight:600; }
 body[data-vv-theme="navy-blue"] .hub-companion-content.shell :is(.completion,.securityNote) { border-radius:8px;background:var(--surface-muted); }
 body[data-vv-theme="navy-blue"] .hub-companion-content.shell .meta { gap:16px; }
 body[data-vv-theme="navy-blue"] .hub-companion-content.shell .meta strong { overflow-wrap:anywhere;line-height:1.5; }
+body[data-vv-theme="navy-blue"] .page-section#profileSection .staff-profile-shell :is(.staff-profile-hero,.profile-block) {
+  border-color:var(--border) !important;
+  border-radius:var(--hub-content-radius) !important;
+  background:var(--surface) !important;
+  box-shadow:none !important;
+}
+body[data-vv-theme="navy-blue"] .page-section#profileSection .staff-profile-hero :is(h2,.staff-role-pill) {
+  color:var(--text-primary) !important;
+}
+body[data-vv-theme="navy-blue"] .page-section#profileSection .staff-profile-hero .staff-role-pill {
+  border:1px solid var(--border);
+  background:var(--surface-muted);
+}
+body[data-vv-theme="navy-blue"] .page-section#profileSection .profile-row>* {
+  min-inline-size:0;
+  overflow-wrap:anywhere;
+}
 body[data-vv-theme="navy-blue"] .hub-companion-content .hub-record-view { font:inherit; }
 body[data-vv-theme="navy-blue"] .hub-companion-content .hub-record-heading { display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:12px;margin:8px 0 18px; }
 body[data-vv-theme="navy-blue"] .hub-companion-content .hub-record-heading h3 { margin:0;font-size:20px;line-height:1.4;overflow-wrap:anywhere; }
@@ -164,6 +287,8 @@ body[data-vv-theme="navy-blue"] .hub-companion-content .hub-record-error { paddi
   body[data-vv-theme="navy-blue"] .hub-companion-content .hub-content-page-heading.hub-companion-header>button:not(.hub-companion-toggle) { grid-column:2;grid-row:auto;max-width:100%; }
 }
 @media(max-width:760px) {
+  body[data-vv-theme="navy-blue"] .page-section:not(#dashboardSection)>:is(.section-head,.invoice-register-header) { padding-block:2px 12px; }
+  body[data-vv-theme="navy-blue"] .page-section:not(#dashboardSection) .workflow-toolbar { flex-wrap:wrap; }
   body[data-vv-theme="navy-blue"] :is(.page-section:not(#dashboardSection),.hub-companion-content) :is(.form-field,.form-grid>label,.procurement-form-grid>label,.formGrid .field,.hub-content-field) :is(input:not([type="checkbox"]):not([type="radio"]):not([type="hidden"]),select,textarea),
   body[data-vv-theme="navy-blue"] .hub-companion-content .hub-security-card input { font-size:16px; }
   body[data-vv-theme="navy-blue"] .hub-companion-content .hub-security-card { padding:16px; }

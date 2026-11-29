@@ -9,6 +9,7 @@ const ACTIVE_STATUSES = ['PENDING', 'BLOCKED_ASSIGNMENT'];
 const ACTIONS = new Set(['APPROVE', 'REJECT', 'REQUEST_CHANGES']);
 const APPROVER_TYPES = new Set(['USER', 'ROLE', 'PERMISSION', 'MANAGER']);
 const APPROVAL_MODES = new Set(['ANY', 'ALL']);
+const INBOX_SCOPE_SQL = "UPPER(i.module) NOT IN ('FINANCE','BANKING','ERP','PERSONAL_FINANCE') AND a.assignee_user_id = ?";
 const MODULE_SUBMIT_PERMISSIONS = Object.freeze({
   PROCUREMENT: ['VIEW_PROCUREMENT'],
   EXPENSE: ['VIEW_FINANCE'],
@@ -374,11 +375,38 @@ async function listInbox(userId, { status = 'PENDING' } = {}) {
      JOIN workflow_definitions d ON d.id = i.definition_id
      JOIN workflow_steps s ON s.id = a.step_id
      LEFT JOIN users u ON u.id = i.requester_id
-     WHERE UPPER(i.module) NOT IN ('FINANCE','BANKING','ERP','PERSONAL_FINANCE') AND a.assignee_user_id = ? AND a.status IN (${placeholders})
+     WHERE ${INBOX_SCOPE_SQL} AND a.status IN (${placeholders})
      ORDER BY CASE WHEN a.due_at IS NULL THEN 1 ELSE 0 END, a.due_at, a.assigned_at DESC LIMIT 200`,
     [userId, ...statuses]
   );
   return items;
+}
+
+async function countPendingInbox(userId) {
+  const assigneeId = Number(userId);
+  if (!Number.isSafeInteger(assigneeId) || assigneeId < 1) {
+    throw new WorkflowError('Authentication is required', 'WORKFLOW_AUTHENTICATION_REQUIRED', 401);
+  }
+  // Startup owns schema preparation. This dashboard read returns one aggregate
+  // and never loads approval details or invokes schema/notification writes.
+  const [[row]] = await pool.query(
+    `SELECT COUNT(*) AS pending_total
+     FROM workflow_assignments a
+     JOIN workflow_instances i ON i.id = a.instance_id
+     JOIN workflow_definitions d ON d.id = i.definition_id
+     JOIN workflow_steps s ON s.id = a.step_id
+     WHERE ${INBOX_SCOPE_SQL}
+       AND a.status = 'PENDING' AND i.status = 'PENDING'
+       AND s.definition_id = i.definition_id AND s.step_order = i.current_step_order
+       AND (COALESCE(d.allow_self_approval, 0) <> 0 OR i.requester_id <> a.assignee_user_id)`,
+    [assigneeId]
+  );
+  const rawCount = row?.pending_total;
+  const count = Number(rawCount);
+  if (!['number','string'].includes(typeof rawCount) || typeof rawCount === 'string' && !/^\d+$/.test(rawCount) || !Number.isSafeInteger(count) || count < 0) {
+    throw new WorkflowError('The pending approval count is unavailable', 'WORKFLOW_SUMMARY_INVALID', 500);
+  }
+  return count;
 }
 
 async function listRequests(userId) {
@@ -641,6 +669,7 @@ module.exports = {
   actionWorkflow,
   cancelWorkflow,
   createDefinition,
+  countPendingInbox,
   getInstance,
   listDefinitions,
   listInbox,
