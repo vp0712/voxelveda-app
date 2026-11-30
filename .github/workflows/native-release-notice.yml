@@ -6,7 +6,7 @@ on:
         description: Generate a CSR, assemble the distribution PKCS12, verify signing and optionally deliver a checked iOS IPA
         required: true
         type: choice
-        options: [csr, certificate, profile-check, p12-check, archive-preflight, upload-preflight, upload]
+        options: [csr, certificate, profile-check, p12-check, archive-preflight, upload-preflight, upload, asc-status]
       team_id:
         description: Existing Apple Developer Team ID, required for the certificate phase
         required: false
@@ -845,5 +845,238 @@ jobs:
         with:
           name: ios-delivery-outcome-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/voxel-ios-submit-evidence/result.json
+          if-no-files-found: ignore
+          retention-days: 30
+# Append under jobs; add `asc-status` to the existing dispatch phase choices.
+# GET-only schemas: https://developer.apple.com/documentation/appstoreconnectapi/get-v1-builds
+# https://developer.apple.com/documentation/appstoreconnectapi/get-v1-builds-_id_-buildbetadetail
+# No group/tester changes, invitations, upload, release or notification requests.
+  inspect-ios-processing:
+    name: Inspect iOS 1.1.0 (3) processing only
+    if: github.event_name == 'workflow_dispatch' && github.repository == 'vp0712/voxelveda-app' && github.ref == 'refs/heads/ops/ios-signing-setup-20261129' && inputs.phase == 'asc-status'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Read the exact app, build processing and existing VV group association
+        env:
+          IOS_ASC_API_KEY_ID: ${{ secrets.IOS_ASC_API_KEY_ID }}
+          IOS_ASC_API_ISSUER_ID: ${{ secrets.IOS_ASC_API_ISSUER_ID }}
+          IOS_ASC_API_PRIVATE_KEY_BASE64: ${{ secrets.IOS_ASC_API_PRIVATE_KEY_BASE64 }}
+        run: |
+          set -euo pipefail
+          umask 077
+          python3 <<'PY'
+          import base64,datetime,json,os,pathlib,re,subprocess,tempfile,time,urllib.error,urllib.parse,urllib.request
+
+          APP_ID='6822991795'
+          BUNDLE='com.voxelveda.app'
+          VERSION='1.1.0'
+          BUILD='3'
+          API='https://api.appstoreconnect.apple.com'
+          P256_ORDER=int('ffffffff00000000ffffffffffffffffbce6faada7179e84f3b9cac2fc632551',16)
+
+          def b64url(value):
+              return base64.urlsafe_b64encode(value).rstrip(b'=').decode('ascii')
+
+          def jose_signature(der):
+              # OpenSSL returns ASN.1 DER ECDSA; ES256 JWT requires 32-byte R || S.
+              if len(der)<8 or der[0]!=0x30 or der[1]!=len(der)-2 or der[1]>=128:
+                  raise ValueError('Invalid DER signature sequence')
+              offset=2
+              values=[]
+              for _ in range(2):
+                  if offset+2>len(der) or der[offset]!=2: raise ValueError('Invalid DER signature integer')
+                  size=der[offset+1];offset+=2
+                  raw=der[offset:offset+size];offset+=size
+                  if not 1<=size<=33 or len(raw)!=size or raw[0]&0x80: raise ValueError('Invalid positive signature integer')
+                  if size>1 and raw[0]==0 and raw[1]<128: raise ValueError('Noncanonical DER integer')
+                  value=int.from_bytes(raw,'big')
+                  if not 0<value<P256_ORDER: raise ValueError('Signature integer outside P-256')
+                  values.append(value.to_bytes(32,'big'))
+              if offset!=len(der): raise ValueError('Unexpected DER suffix')
+              return b''.join(values)
+
+          def team_jwt(key_file,key_id,issuer,now=None):
+              now=int(time.time()) if now is None else int(now)
+              header={'alg':'ES256','kid':key_id,'typ':'JWT'}
+              payload={'iss':issuer,'iat':now,'exp':now+300,'aud':'appstoreconnect-v1'}
+              encode=lambda value:b64url(json.dumps(value,separators=(',',':'),sort_keys=True).encode())
+              unsigned=(encode(header)+'.'+encode(payload)).encode('ascii')
+              result=subprocess.run(['openssl','dgst','-sha256','-sign',str(key_file)],input=unsigned,capture_output=True)
+              if result.returncode: raise ValueError('Unable to sign the App Store Connect token')
+              return unsigned.decode()+'.'+b64url(jose_signature(result.stdout))
+
+          class StatusError(Exception):
+              def __init__(self,code,http_status=None,provider_codes=None):
+                  self.code,self.http_status,self.provider_codes=code,http_status,provider_codes or []
+
+          class NoRedirect(urllib.request.HTTPRedirectHandler):
+              def redirect_request(self,req,fp,code,msg,headers,newurl): return None
+
+          def query_url(path,parameters=None):
+              return API+path+('?' + urllib.parse.urlencode(parameters) if parameters else '')
+
+          def safe_url(url):
+              parts=urllib.parse.urlsplit(url)
+              allowed=r'/v1/(?:apps/6822991795|builds|builds/[A-Za-z0-9-]{1,100}(?:/buildBetaDetail)?|preReleaseVersions/[A-Za-z0-9-]{1,100})'
+              if parts.scheme!='https' or parts.netloc!='api.appstoreconnect.apple.com' or parts.fragment or not re.fullmatch(allowed,parts.path):
+                  raise StatusError('UNEXPECTED_API_URL')
+              if 'tester' in urllib.parse.unquote(parts.query).lower(): raise StatusError('TESTER_DATA_REQUEST_FORBIDDEN')
+              return url
+
+          def provider_codes(data):
+              return [item['code'] for item in data.get('errors',[]) if isinstance(item,dict) and
+                      isinstance(item.get('code'),str) and re.fullmatch(r'[A-Z0-9_.:-]{1,100}',item['code'])]
+
+          def error_summary(error):
+              return {'code':error.code,'httpStatus':error.http_status,'providerCodes':error.provider_codes}
+
+          def enum(value):
+              return value if isinstance(value,str) and re.fullmatch(r'[A-Z][A-Z0-9_]{0,99}',value) else None
+
+          env=os.environ
+          output=pathlib.Path(env['RUNNER_TEMP'])/'voxel-ios-processing-evidence'
+          output.mkdir(mode=0o700,exist_ok=True)
+          report={'appId':APP_ID,'bundleId':BUNDLE,'marketingVersion':VERSION,'buildNumber':BUILD,
+                  'status':'not-queried','appIdentityVerified':False,'processingState':None,'processingValid':False,
+                  'internalBuildState':None,'externalBuildState':None,'assignedToExistingVVGroup':None,'vvGroupIsInternal':None,
+                  'testFlightGroupAvailabilityVerified':False,'testerAvailabilityVerified':False,'physicalInstallVerified':False,
+                  'physicalPushReceiptVerified':False,'mutationsPerformed':False,'history':[]}
+          deadline=time.monotonic()+100
+          def save():
+              report['observedAt']=datetime.datetime.now(datetime.timezone.utc).isoformat()
+              (output/'processing.json').write_text(json.dumps(report,indent=2)+'\n')
+          save()
+          failed=False
+          try:
+              key_id=env.get('IOS_ASC_API_KEY_ID','')
+              issuer=env.get('IOS_ASC_API_ISSUER_ID','')
+              if not re.fullmatch(r'[A-Z0-9]{10}',key_id) or not re.fullmatch(r'[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}',issuer):
+                  raise StatusError('APP_STORE_CONNECT_TEAM_KEY_BINDINGS_INVALID')
+              encoded=''.join(env.get('IOS_ASC_API_PRIVATE_KEY_BASE64','').split())
+              if not 0<len(encoded)<32768: raise StatusError('APP_STORE_CONNECT_PRIVATE_KEY_BINDING_INVALID')
+              try: key_bytes=base64.b64decode(encoded,validate=True)
+              except Exception: raise StatusError('APP_STORE_CONNECT_PRIVATE_KEY_BASE64_INVALID')
+              if not key_bytes.startswith(b'-----BEGIN PRIVATE KEY-----') or len(key_bytes)>16384:
+                  raise StatusError('APP_STORE_CONNECT_PRIVATE_KEY_FORMAT_INVALID')
+              with tempfile.TemporaryDirectory(prefix='voxel-asc-status-',dir=env['RUNNER_TEMP']) as folder:
+                  private=pathlib.Path(folder)/'AuthKey.p8'
+                  private.write_bytes(key_bytes);private.chmod(0o600)
+                  token=team_jwt(private,key_id,issuer)
+                  opener=urllib.request.build_opener(NoRedirect())
+                  def get(url):
+                      remaining=deadline-time.monotonic()
+                      if remaining<=0: raise StatusError('STATUS_TIME_BUDGET_EXHAUSTED')
+                      request=urllib.request.Request(safe_url(url),method='GET',headers={'Authorization':'Bearer '+token,'Accept':'application/json'})
+                      try:
+                          with opener.open(request,timeout=min(15,remaining)) as response:
+                              body=response.read(2*1024*1024+1)
+                              if len(body)>2*1024*1024: raise StatusError('API_RESPONSE_TOO_LARGE')
+                              return json.loads(body)
+                      except urllib.error.HTTPError as error:
+                          try: codes=provider_codes(json.loads(error.read(65536)))
+                          except Exception: codes=[]
+                          raise StatusError('APP_STORE_CONNECT_HTTP_ERROR',error.code,codes)
+                      except StatusError: raise
+                      except Exception: raise StatusError('APP_STORE_CONNECT_NETWORK_OR_JSON_ERROR')
+
+                  app=get(query_url('/v1/apps/'+APP_ID,{'fields[apps]':'bundleId'})).get('data',{})
+                  if app.get('id')!=APP_ID or app.get('type')!='apps' or app.get('attributes',{}).get('bundleId')!=BUNDLE:
+                      raise StatusError('APP_ID_AND_BUNDLE_MISMATCH')
+                  report['appIdentityVerified']=True
+                  def exact_build():
+                      url=query_url('/v1/builds',{'filter[app]':APP_ID,'filter[version]':BUILD,'include':'app,preReleaseVersion',
+                          'fields[builds]':'version,uploadedDate,expired,processingState,app,preReleaseVersion',
+                          'fields[apps]':'bundleId','fields[preReleaseVersions]':'version,platform','limit':'200'})
+                      matches={};seen=set()
+                      while url:
+                          if url in seen or len(seen)>=10: raise StatusError('INCOMPLETE_BUILD_PAGINATION')
+                          seen.add(url);page=get(url)
+                          included={(item.get('type'),item.get('id')):item for item in page.get('included',[])}
+                          for build in page.get('data',[]):
+                              attrs=build.get('attributes',{});relations=build.get('relationships',{})
+                              if attrs.get('version')!=BUILD: continue
+                              app_ref=relations.get('app',{}).get('data') or {}
+                              pre_ref=relations.get('preReleaseVersion',{}).get('data') or {}
+                              if app_ref.get('id')!=APP_ID or app_ref.get('type')!='apps' or pre_ref.get('type')!='preReleaseVersions':
+                                  raise StatusError('BUILD_RELATIONSHIP_IDENTITY_UNAVAILABLE')
+                              pre_id=pre_ref.get('id','')
+                              if not re.fullmatch(r'[A-Za-z0-9-]{1,100}',pre_id): raise StatusError('PRERELEASE_ID_INVALID')
+                              pre=included.get(('preReleaseVersions',pre_id))
+                              if pre is None: pre=get(query_url('/v1/preReleaseVersions/'+pre_id,{'fields[preReleaseVersions]':'version,platform'})).get('data',{})
+                              if pre.get('attributes',{}).get('version')==VERSION and pre.get('attributes',{}).get('platform')=='IOS':
+                                  if not re.fullmatch(r'[A-Za-z0-9-]{1,100}',build.get('id','')): raise StatusError('BUILD_ID_INVALID')
+                                  matches[build['id']]=build
+                          url=page.get('links',{}).get('next')
+                      if len(matches)>1: raise StatusError('AMBIGUOUS_EXACT_BUILD')
+                      return next(iter(matches.values()),None)
+
+                  selected=None
+                  while time.monotonic()<deadline:
+                      try: selected=exact_build()
+                      except StatusError as error:
+                          if error.code=='STATUS_TIME_BUDGET_EXHAUSTED': break
+                          raise
+                      state=enum((selected or {}).get('attributes',{}).get('processingState'))
+                      report['history'].append({'observedAt':datetime.datetime.now(datetime.timezone.utc).isoformat(),'processingState':state,'buildVisible':selected is not None})
+                      report.update(processingState=state,processingValid=state=='VALID',status='not-yet-visible' if selected is None else 'processing')
+                      if selected:
+                          report.update(buildId=selected['id'],expired=selected.get('attributes',{}).get('expired'))
+                          if state in ['VALID','FAILED','INVALID']:
+                              report['status']='processing-'+state.lower();break
+                      save()
+                      remaining=deadline-time.monotonic()
+                      if remaining>0: time.sleep(min(8,remaining))
+                  if selected and time.monotonic()<deadline:
+                      build_id=selected['id']
+                      try:
+                          detail=get(query_url('/v1/builds/'+build_id+'/buildBetaDetail',{'fields[buildBetaDetails]':'internalBuildState,externalBuildState'})).get('data',{})
+                          attributes=detail.get('attributes',{})
+                          report.update(internalBuildState=enum(attributes.get('internalBuildState')),externalBuildState=enum(attributes.get('externalBuildState')))
+                      except StatusError as error: report['betaDetailLookup']=error_summary(error)
+                      if time.monotonic()<deadline:
+                          try:
+                              page=get(query_url('/v1/builds/'+build_id,{'include':'betaGroups','fields[builds]':'betaGroups','fields[betaGroups]':'name,isInternalGroup'}))
+                              data=page.get('data',{})
+                              if data.get('id')!=build_id or data.get('type')!='builds': raise StatusError('BETA_GROUP_BUILD_IDENTITY_MISMATCH')
+                              relation=data.get('relationships',{}).get('betaGroups',{})
+                              refs=relation.get('data')
+                              included={item.get('id'):item.get('attributes',{}) for item in page.get('included',[]) if item.get('type')=='betaGroups'}
+                              if not isinstance(refs,list): raise StatusError('BETA_GROUP_ASSOCIATION_INCOMPLETE')
+                              ids=[item.get('id') for item in refs if item.get('type')=='betaGroups']
+                              vv=[included[value] for value in ids if included.get(value,{}).get('name')=='VV']
+                              if vv:
+                                  report['assignedToExistingVVGroup']=True
+                                  report['vvGroupIsInternal']=vv[0].get('isInternalGroup') if isinstance(vv[0].get('isInternalGroup'),bool) else None
+                              elif not ids: report['assignedToExistingVVGroup']=False
+                              else:
+                                  total=relation.get('meta',{}).get('paging',{}).get('total')
+                                  if isinstance(total,int) and total==len(ids) and all(value in included for value in ids) and not relation.get('links',{}).get('next'):
+                                      report['assignedToExistingVVGroup']=False
+                                  else: raise StatusError('BETA_GROUP_ASSOCIATION_INCOMPLETE')
+                              report['betaGroupLookup']={'status':'read-only-checked','otherGroupNamesAndIdsEmitted':False}
+                          except StatusError as error: report['betaGroupLookup']=error_summary(error)
+                  report['pollingWindowSeconds']=100
+          except StatusError as error:
+              report.update(status='lookup-failed',error=error_summary(error));failed=True
+          except Exception:
+              report.update(status='lookup-failed',error={'code':'LOCAL_STATUS_CHECK_FAILED'});failed=True
+          finally:
+              save()
+          print(json.dumps(report,indent=2))
+          print('Processing VALID and a VV group association do not prove a tester can install, that a TestFlight invitation exists, or that a device received a push. No mutation was requested.')
+          if failed: raise SystemExit(1)
+          PY
+      - name: Preserve credential-free processing evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ios-asc-processing-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/voxel-ios-processing-evidence/processing.json
           if-no-files-found: ignore
           retention-days: 30
