@@ -923,7 +923,7 @@ jobs:
 
           def safe_url(url):
               parts=urllib.parse.urlsplit(url)
-              allowed=r'/v1/(?:apps/6822991795|builds|builds/[A-Za-z0-9-]{1,100}(?:/buildBetaDetail)?|preReleaseVersions/[A-Za-z0-9-]{1,100})'
+              allowed=r'/v1/(?:apps/6822991795|betaGroups|builds|builds/[A-Za-z0-9-]{1,100}(?:/buildBetaDetail)?|preReleaseVersions/[A-Za-z0-9-]{1,100})'
               if parts.scheme!='https' or parts.netloc!='api.appstoreconnect.apple.com' or parts.fragment or not re.fullmatch(allowed,parts.path):
                   raise StatusError('UNEXPECTED_API_URL')
               if 'tester' in urllib.parse.unquote(parts.query).lower(): raise StatusError('TESTER_DATA_REQUEST_FORBIDDEN')
@@ -1061,6 +1061,18 @@ jobs:
                                   else: raise StatusError('BETA_GROUP_ASSOCIATION_INCOMPLETE')
                               report['betaGroupLookup']={'status':'read-only-checked','otherGroupNamesAndIdsEmitted':False}
                           except StatusError as error: report['betaGroupLookup']=error_summary(error)
+                  try:
+                      groups=get(query_url('/v1/betaGroups',{'filter[app]':APP_ID,'filter[name]':'VV',
+                          'fields[betaGroups]':'name,isInternalGroup,hasAccessToAllBuilds','limit':'25'}))
+                      matched=[group.get('attributes',{}) for group in groups.get('data',[])
+                               if group.get('type')=='betaGroups' and group.get('attributes',{}).get('name')=='VV']
+                      if len(matched)!=1 or groups.get('links',{}).get('next'):
+                          raise StatusError('VV_GROUP_MISSING_OR_AMBIGUOUS')
+                      settings=matched[0]
+                      for field,attribute in [('vvGroupIsInternal','isInternalGroup'),('vvHasAccessToAllBuilds','hasAccessToAllBuilds')]:
+                          value=settings.get(attribute)
+                          report[field]=value if isinstance(value,bool) else None
+                  except StatusError as error: report['vvGroupSettingsLookup']=error_summary(error)
                   report['pollingWindowSeconds']=100
           except StatusError as error:
               report.update(status='lookup-failed',error=error_summary(error));failed=True
