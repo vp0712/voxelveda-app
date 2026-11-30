@@ -5,6 +5,7 @@ const auth = require('../middleware/auth');
 const { publicReadiness } = require('../services/runtimeState');
 const service = require('../services/deviceNoticeService');
 const { configured } = require('../services/devicePushTransport');
+const { hasPermission } = require('../services/authorizationService');
 const { normalizeDestination, platforms, releaseRecord, verifyProducer, updateApplies, sha } = require('../services/deviceNoticePolicy');
 
 const router = express.Router();
@@ -17,6 +18,7 @@ const state = device => ({ release_opt_in: Boolean(device?.release_opt_in), regi
   keep_team_after_logout: Boolean(device?.retain_after_logout) });
 const validVersion = value => typeof value === 'string' && /^\d{1,10}(\.\d{1,5}){0,3}$/.test(value);
 const pushAvailable = platform => process.env.DEVICE_PUSH_WORKER_ENABLED === 'true' && configured(platform);
+const attendancePushAvailable = platform => ['ios','android'].includes(platform) && pushAvailable(platform);
 
 router.use((_req,res,next) => { res.set('Cache-Control','private, no-store'); next(); });
 router.get('/configuration', endpoint(async (req,res) => {
@@ -25,7 +27,8 @@ router.get('/configuration', endpoint(async (req,res) => {
   const latest = await service.latestRelease(platform);
   const applicable = latest && (platform === 'web' || !validVersion(req.query.installed_version) ||
     updateApplies(platform, req.query.installed_version, latest.version));
-  res.json({ push_available: pushAvailable(platform), vapid_public_key: platform === 'web' && pushAvailable(platform) ? process.env.DEVICE_PUSH_VAPID_PUBLIC_KEY : null,
+  res.json({ push_available: pushAvailable(platform), attendance_push_available: attendancePushAvailable(platform),
+    vapid_public_key: platform === 'web' && pushAvailable(platform) ? process.env.DEVICE_PUSH_VAPID_PUBLIC_KEY : null,
     latest_release: applicable ? { ...latest, platform } : null });
 }));
 router.use('/installation', (req,res,next) => {
@@ -75,6 +78,26 @@ function browserSession(req,res,next) {
   }
   next();
 }
+function attendanceEligible(user) {
+  return hasPermission({ ...user, temporary_permissions: [], break_glass_permissions: [] }, 'VIEW_ATTENDANCE');
+}
+router.get('/installation/attendance', auth, browserSession, endpoint(async (req,res) => {
+  const eligible = attendanceEligible(req.user);
+  res.json({ eligible, enabled: eligible && await service.attendanceStatus(req.deviceKey, req) });
+}));
+router.put('/installation/attendance', auth, browserSession, endpoint(async (req,res) => {
+  if (!attendanceEligible(req.user)) return res.status(403).json({ message:'Attendance access is required.' });
+  if (req.body?.enabled !== true) return res.status(422).json({ message:'Confirm attendance push on this device.' });
+  const device = await service.findDevice(req.deviceKey);
+  if (!device?.destination_hash) return res.status(409).json({ message:'Allow notifications on this phone first.' });
+  if (!attendancePushAvailable(device.platform)) return res.status(503).json({ message:'Attendance push is unavailable on this device.' });
+  if (!(await service.bindAttendance(req.deviceKey, req))) return res.status(409).json({ message:'Sign in again to enable attendance push on this phone.' });
+  res.json({ eligible: true, enabled: true });
+}));
+router.delete('/installation/attendance', auth, browserSession, endpoint(async (req,res) => {
+  if (!(await service.unlinkAttendance(req.deviceKey, req))) return res.status(409).json({ message:'Sign in again to manage attendance push on this phone.' });
+  res.json({ eligible: attendanceEligible(req.user), enabled: false });
+}));
 router.post('/installation/account', auth, browserSession, endpoint(async (req,res) => {
   await service.reconcileBinding(req.deviceKey, req.user.id);
   const eligible = service.activeAuthorization(req);

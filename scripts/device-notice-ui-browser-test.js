@@ -50,17 +50,52 @@ async function main() {
   fs.mkdirSync(output, { recursive:true });
   let latest = null;
   let optedIn = false;
+  let attendanceAvailable = false;
+  const enrollment = { enabled:false, owner:null, destination:null, revision:null, team:false, calls:[] };
+  const installation = () => ({ registered:Boolean(enrollment.destination), release_opt_in:optedIn, team_linked:enrollment.team,
+    destination_revision:enrollment.revision, keep_team_after_logout:false });
+  const clearUnused = () => { if (!optedIn && !enrollment.team && !enrollment.enabled) { enrollment.destination=null; enrollment.revision=null; } };
   const read = new Set();
   const fixture = await fixtures.makeServer(publicDirectory, fs.readFileSync(path.join(publicDirectory, 'logo.png')), (app, { auth, brand, identities }) => {
     identities.set(owner.id, owner);
     app.get('/login', (_req, res) => res.type('html').send(brand.injectGlobalBrand(fs.readFileSync(path.join(publicDirectory, 'login.html'), 'utf8'))));
-    app.get('/api/device-notices/configuration', (_req, res) => res.json({ push_available:false, latest_release:latest }));
-    app.get('/api/device-notices/installation', (_req, res) => res.json({ registered:optedIn, release_opt_in:optedIn }));
+    app.get('/api/device-notices/configuration', (req, res) => res.json({ push_available:false,
+      attendance_push_available:attendanceAvailable && ['ios','android'].includes(req.query.platform), latest_release:latest }));
+    app.get('/api/device-notices/installation', (_req, res) => res.json(installation()));
+    app.put('/api/device-notices/installation', (req, res) => {
+      enrollment.calls.push({method:'PUT',path:'destination',body:req.body});
+      enrollment.destination=req.body.destination;enrollment.revision=createHash('sha256').update(JSON.stringify(req.body.destination)).digest('hex');
+      if(req.body.release_opt_in===true)optedIn=true;
+      res.json(installation());
+    });
+    app.patch('/api/device-notices/installation/destination', (req, res) => {
+      enrollment.calls.push({method:'PATCH',path:'destination',body:req.body});
+      if(req.body.revision!==enrollment.revision)return res.status(409).json(installation());
+      enrollment.destination=req.body.destination;enrollment.revision=req.body.destination?createHash('sha256').update(JSON.stringify(req.body.destination)).digest('hex'):null;
+      res.json(installation());
+    });
     app.delete('/api/device-notices/installation/releases', (_req, res) => {
       optedIn = false;
-      res.json({ registered:false, release_opt_in:false });
+      clearUnused();res.json(installation());
     });
-    app.post('/api/device-notices/installation/account', auth, (_req, res) => res.json({ eligible:false, registered:false }));
+    app.post('/api/device-notices/installation/account', auth, (_req, res) => res.json({ eligible:false,...installation() }));
+    app.delete('/api/device-notices/installation/team', (_req, res) => {
+      enrollment.team=false;clearUnused();res.json(installation());
+    });
+    app.get('/api/device-notices/installation/attendance', auth, (req, res) => {
+      enrollment.calls.push({method:'GET',path:'attendance',actor:req.user.id});
+      res.json({enabled:enrollment.enabled && enrollment.owner===req.user.id,eligible:true});
+    });
+    app.put('/api/device-notices/installation/attendance', auth, (req, res) => {
+      enrollment.calls.push({method:'PUT',path:'attendance',actor:req.user.id,body:req.body});
+      if(req.body.enabled!==true || !enrollment.destination)return res.sendStatus(422);
+      enrollment.enabled=true;enrollment.owner=req.user.id;res.json({enabled:true,eligible:true});
+    });
+    app.delete('/api/device-notices/installation/attendance', auth, (req, res) => {
+      enrollment.calls.push({method:'DELETE',path:'attendance',actor:req.user.id});
+      if(enrollment.owner===req.user.id){enrollment.enabled=false;enrollment.owner=null;clearUnused();}
+      res.json({enabled:false,eligible:true});
+    });
     app.use('/api/ai-team', auth);
     const unread = () => events.filter(event => !event.is_read && !read.has(event.id)).length;
     app.get('/api/ai-team/status', (req, res) => res.json(req.user.id === owner.id ? { eligible:true, unread:unread(), in_app_enabled:true, push_enabled:false } : { eligible:false }));
@@ -93,6 +128,66 @@ async function main() {
       assert.equal(optedIn,false,'A signed-out installation can unsubscribe when the push provider is unavailable');
     });
     latest = null;
+    attendanceAvailable = true;
+    for(const nativePlatform of ['ios','android']){
+      Object.assign(enrollment,{enabled:false,owner:null,destination:null,revision:null,team:false,calls:[]});optedIn=false;
+      await view(browser,fixture,{width:390,height:844},nativePlatform==='ios'?'light':'dark',9401,async page=>{
+        await page.addInitScript(platform=>{
+          const proof=window.__attendanceNative={requests:0,registrations:0,unregistrations:0,permission:'granted',
+            token:platform==='ios'?'ab'.repeat(32):'synthetic-native-token-'+'x'.repeat(80)};
+          window.VVNativeDevicePush={available:true,info:async()=>({platform,version:'2.9.0',build:50,pushConfigured:true}),
+            permission:async()=>proof.permission,request:async()=>{proof.requests++;return proof.permission;},
+            register:async()=>{proof.registrations++;return {token:proof.token};},unregister:async()=>{proof.unregistrations++;},
+            onTap:listener=>{proof.tap=listener;},onToken:listener=>{proof.rotate=listener;}};
+        },nativePlatform);
+        await page.goto(fixture.origin+'/profile');
+        await page.getByRole('button',{name:'Enable attendance alerts',exact:true}).waitFor();
+        assert.equal(await page.getByRole('button',{name:'Enable release notifications',exact:true}).count(),0,'Attendance opt-in does not depend on the release worker being available.');
+        assert.deepEqual(await page.evaluate(()=>({requests:window.__attendanceNative.requests,registrations:window.__attendanceNative.registrations})),{requests:0,registrations:0},'Showing settings never prompts or registers without consent.');
+        await page.getByRole('button',{name:'Enable attendance alerts',exact:true}).click();
+        await page.getByRole('button',{name:'Turn off attendance alerts',exact:true}).waitFor();
+        assert.equal(enrollment.enabled,true);assert.equal(enrollment.owner,9401);assert.equal(optedIn,false);assert.equal(enrollment.team,false);
+        const mutations=enrollment.calls.filter(call=>call.method==='PUT');
+        assert.deepEqual(mutations.map(call=>call.path),['destination','attendance']);
+        assert.equal(Object.hasOwn(mutations[0].body,'release_opt_in'),false,'Saving an attendance destination never opts into releases.');
+        assert.deepEqual(mutations[1].body,{enabled:true});
+        assert.deepEqual(await page.evaluate(()=>({requests:window.__attendanceNative.requests,registrations:window.__attendanceNative.registrations})),{requests:1,registrations:1});
+        const rotation=page.waitForResponse(response=>new URL(response.url()).pathname==='/api/device-notices/installation/destination' && response.request().method()==='PATCH');
+        await page.evaluate(platform=>{window.__attendanceNative.token=platform==='ios'?'cd'.repeat(32):'synthetic-rotated-token-'+'y'.repeat(80);window.__attendanceNative.rotate();},nativePlatform);
+        assert.equal((await rotation).status(),200);
+        await page.waitForFunction(()=>window.__attendanceNative.registrations===2);
+        assert.equal(enrollment.destination.token,nativePlatform==='ios'?'cd'.repeat(32):'synthetic-rotated-token-'+'y'.repeat(80));
+        assert.equal(await page.evaluate(()=>window.__attendanceNative.requests),1,'Attendance-only rotation uses existing OS permission without prompting again.');
+        assert.equal(enrollment.enabled,true);assert.equal(optedIn,false);assert.equal(enrollment.team,false);
+        await page.reload();await page.getByRole('button',{name:'Turn off attendance alerts',exact:true}).waitFor();
+        assert.equal(enrollment.calls.filter(call=>call.method==='PUT' && call.path==='attendance').length,1,'Refresh preserves consent without reenrolling.');
+        assert.equal(await page.evaluate(()=>window.__attendanceNative.requests),0,'An enrolled reload does not ask permission again.');
+        if(nativePlatform==='ios')optedIn=true;else enrollment.team=true;
+        await page.evaluate(()=>document.dispatchEvent(new Event('visibilitychange')));
+        await page.getByRole('button',{name:nativePlatform==='ios'?'Turn off release notifications':'Unlink AI Team alerts',exact:true}).waitFor();
+        await page.getByRole('button',{name:'Turn off attendance alerts',exact:true}).click();
+        await page.getByRole('button',{name:'Enable attendance alerts',exact:true}).waitFor();
+        assert.equal(enrollment.enabled,false);assert(enrollment.destination,'Other consent keeps the shared native registration.');
+        assert.equal(await page.evaluate(()=>window.__attendanceNative.unregistrations),0);
+        await page.getByRole('button',{name:nativePlatform==='ios'?'Turn off release notifications':'Unlink AI Team alerts',exact:true}).click();
+        await page.waitForFunction(()=>window.__attendanceNative.unregistrations===1);
+        assert.equal(enrollment.destination,null,'The final explicit opt-out releases the unused destination.');
+        await page.goto(fixture.origin+'/portal/staff');await page.locator('#staffHomeGreeting').waitFor();
+        const before=page.url();
+        await page.evaluate(()=>window.__attendanceNative.tap({kind:'attendance',tapped:true}));
+        await page.getByRole('dialog',{name:'Notifications',exact:true}).waitFor();
+        assert.equal(page.url(),before,'A warm generic attendance tap opens the existing signed-in bell without navigation.');
+        await page.keyboard.press('Escape');
+        await page.screenshot({path:path.join(output,'attendance-native-'+nativePlatform+'-settings.png'),animations:'disabled'});
+      });
+    }
+    await view(browser,fixture,{width:390,height:844},'light',null,async page=>{
+      const before=enrollment.calls.length;
+      await page.addInitScript(()=>{window.VVNativeDevicePush={available:true,info:async()=>({platform:'ios',version:'2.9.0',pushConfigured:true}),onTap(){},onToken(){}};});
+      await page.goto(fixture.origin+'/login');await page.getByRole('heading',{name:'Device notifications'}).waitFor();
+      assert.equal(await page.getByRole('heading',{name:'Attendance alerts'}).count(),0);
+      assert.equal(enrollment.calls.length,before,'A signed-out native installation cannot query private attendance consent.');
+    });
     await view(browser, fixture, {width:390,height:844}, 'light', 9401, async page => {
       await page.goto(fixture.origin + '/portal/staff');
       await page.locator('#staffHomeGreeting').waitFor();
@@ -124,7 +219,7 @@ async function main() {
         await trigger.getByText('1', {exact:true}).waitFor();
       });
     }
-    console.log(`Device notices browser passed signed-out release fallback, staff scope, and two responsive AI Team feed/detail journeys. Screenshots: ${output}`);
+    console.log(`Device notices browser passed signed-out release fallback, staff scope, separate iOS/Android-emulated attendance consent and token rotation, registration retention, generic warm attendance taps, and two responsive AI Team feed/detail journeys. Native OS delivery is not verified. Screenshots: ${output}`);
   } finally {
     await browser?.close();
     await new Promise(resolve => { fixture.server.close(resolve); fixture.server.closeAllConnections?.(); });

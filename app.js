@@ -81,7 +81,10 @@ function portalPath(user){
  if(['super_admin','admin','finance_admin','finance_user','accountant'].includes(role))return '/admin';
  return '/portal/'+(['hr','manager','supervisor','sales','production','staff'].includes(role)?role:'staff');
 }
-app.get('/dashboard',noIndex,pageAuth(),(req,res)=>res.redirect(302,portalPath(req.user)+(req.query.team_activity==='1'?'?team_activity=1':'')));
+app.get('/dashboard',noIndex,pageAuth(),(req,res)=>{
+ const query=['team_activity','attendance_alert'].filter(name=>req.query?.[name]==='1').map(name=>`${name}=1`).join('&');
+ return res.redirect(302,portalPath(req.user)+(query?'?'+query:''));
+});
 app.get('/profile',noIndex,pageAuth(),sendPage('profile.html'));
 app.get('/document/view',noIndex,pageAuth(),sendPage('document-view.html'));
 app.get('/account',noIndex,pageAuth(),sendPage('workspace.html'));

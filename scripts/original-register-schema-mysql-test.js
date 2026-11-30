@@ -63,8 +63,8 @@ async function main() {
   assert.equal(results.reduce((sum, value) => sum + value.skipped, 0), RETAINED_MIGRATIONS.length * 2);
   await assertOriginalRegisterSchemas(pool);
   const registeredMigrations = discoverMigrations(RETAINED_MIGRATIONS_DIR);
-  const migration = registeredMigrations[0], latestMigration = '20261123_device_notices';
-  assert.equal(RETAINED_MIGRATIONS.length,7,'This release contains exactly the seven reviewed additive migrations.');
+  const migration = registeredMigrations[0], latestMigration = '20261130_attendance_device_notices';
+  assert.equal(RETAINED_MIGRATIONS.length,8,'This release contains exactly the eight reviewed additive migrations.');
   assert.equal(RETAINED_MIGRATIONS.at(-1),latestMigration);
   assert(results.every(result=>result.schema_version===latestMigration),'Every concurrent runner reports the actual latest applied schema.');
   const [allLedger]=await pool.query('SELECT migration_id,checksum_sha256,status,applied_at,started_at,updated_at FROM schema_migrations ORDER BY migration_id');
@@ -131,10 +131,39 @@ async function main() {
   assert.equal(digest((await pool.query('SELECT * FROM bank_accounts'))[0]), archived, 'No retired table or historical record is changed');
   const [tables] = await pool.query('SELECT table_name AS table_name FROM information_schema.tables WHERE table_schema=DATABASE()');
   const weeklyTables = ['weekly_timesheet_deliveries','weekly_timesheet_delivery_versions'];
-  const noticeTables = ['ai_team_events','ai_team_recipients','ai_team_preferences','notice_installations','notice_releases','notice_deliveries'];
+  const noticeTables = ['ai_team_events','ai_team_recipients','ai_team_preferences','notice_installations','notice_releases','notice_deliveries','notice_attendance_bindings','notice_attendance_deliveries'];
   const expectedTables = [...Object.keys(TABLES), 'timesheet_pdf_snapshots', 'manual_report_snapshots', 'timesheet_edit_receipts', 'schema_migrations', 'bank_accounts', ...weeklyTables, ...noticeTables].sort();
   assert.deepEqual(tables.map(table => table.table_name).sort(), expectedTables,
     'Only the exact retained tables and reviewed additive notice tables exist.');
+  const [bindingColumns] = await pool.query("SELECT column_name AS name,data_type AS type,is_nullable AS nullable,character_set_name AS charset FROM information_schema.columns WHERE table_schema=DATABASE() AND table_name='notice_attendance_bindings' ORDER BY ordinal_position");
+  assert.deepEqual(bindingColumns.map(column => column.name), ['installation_id','binding_id','user_id','session_id','session_version','notification_floor_id','opted_in_at']);
+  assert.deepEqual(bindingColumns.map(column => column.type), ['char','char','int','char','int','bigint','datetime']);
+  assert(bindingColumns.every(column => column.nullable === 'NO'), 'Native attendance consent always records an explicit account, session, generation and source boundary.');
+  for (const name of ['installation_id','binding_id','session_id']) assert.equal(bindingColumns.find(column => column.name === name).charset, 'ascii');
+  const [bindingPrimary] = await pool.query("SELECT column_name AS name FROM information_schema.statistics WHERE table_schema=DATABASE() AND table_name='notice_attendance_bindings' AND index_name='PRIMARY' ORDER BY seq_in_index");
+  assert.deepEqual(bindingPrimary.map(column => column.name), ['installation_id'], 'One installation cannot retain two attendance account bindings.');
+  const [bindingGeneration] = await pool.query("SELECT column_name AS name,non_unique AS non_unique FROM information_schema.statistics WHERE table_schema=DATABASE() AND table_name='notice_attendance_bindings' AND index_name='notice_attendance_binding' ORDER BY seq_in_index");
+  assert.deepEqual(bindingGeneration.map(column => column.name), ['binding_id']); assert(bindingGeneration.every(column => Number(column.non_unique) === 0));
+  const [attendanceQueueColumns] = await pool.query("SELECT column_name AS name,data_type AS type FROM information_schema.columns WHERE table_schema=DATABASE() AND table_name='notice_attendance_deliveries' ORDER BY ordinal_position");
+  assert.deepEqual(attendanceQueueColumns.map(column => column.name), ['installation_id','notification_id','binding_id','status','attempts','next_attempt_at','claim_id','claim_at','provider_code']);
+  assert.deepEqual(attendanceQueueColumns.map(column => column.type), ['char','bigint','char','enum','int','datetime','char','datetime','varchar'], 'Push delivery persists metadata without duplicating private attendance, tokens or message bodies.');
+  const [attendanceQueuePrimary] = await pool.query("SELECT column_name AS name FROM information_schema.statistics WHERE table_schema=DATABASE() AND table_name='notice_attendance_deliveries' AND index_name='PRIMARY' ORDER BY seq_in_index");
+  assert.deepEqual(attendanceQueuePrimary.map(column => column.name), ['installation_id','notification_id'], 'Concurrent workers cannot create duplicate device/notification deliveries.');
+  const installationId = crypto.randomUUID(), bindingId = crypto.randomUUID(), bindingSessionId = crypto.randomUUID();
+  await pool.query("INSERT INTO notice_installations(id,secret_hash,platform,release_opt_in) VALUES(?,?,'android',0)", [installationId, '9'.repeat(64)]);
+  await pool.query('INSERT INTO notice_attendance_bindings(installation_id,binding_id,user_id,session_id,session_version,notification_floor_id) VALUES(?,?,?,?,1,9000)', [installationId,bindingId,901,bindingSessionId]);
+  await pool.query("INSERT INTO notice_attendance_deliveries(installation_id,notification_id,binding_id,status,attempts,provider_code) VALUES(?,9001,?,'accepted',1,'FIXTURE_ACCEPTED')", [installationId,bindingId]);
+  const [[originalBinding]] = await pool.query('SELECT * FROM notice_attendance_bindings WHERE installation_id=?', [installationId]);
+  const [[originalAttendanceDelivery]] = await pool.query('SELECT * FROM notice_attendance_deliveries WHERE installation_id=? AND notification_id=9001', [installationId]);
+  await assert.rejects(pool.query('INSERT INTO notice_attendance_bindings(installation_id,binding_id,user_id,session_id,session_version) VALUES(?,?,?,?,2)', [installationId,crypto.randomUUID(),902,crypto.randomUUID()]), error => error.code === 'ER_DUP_ENTRY', 'A duplicate installation cannot overwrite the original consent or source floor.');
+  await assert.rejects(pool.query("INSERT INTO notice_attendance_deliveries(installation_id,notification_id,binding_id,status) VALUES(?,9001,?,'queued')", [installationId,crypto.randomUUID()]), error => error.code === 'ER_DUP_ENTRY', 'A duplicate queue identity cannot replace prior provider acceptance.');
+  const attendanceRestart = await runRetainedMigrations({ pool, logger: { info() {} } });
+  assert.equal(attendanceRestart.applied, 0); assert.equal(attendanceRestart.skipped, 8); assert.equal(attendanceRestart.schema_version, latestMigration);
+  const reopenedAttendance = await pool.getConnection();
+  try {
+    assert.equal(digest((await reopenedAttendance.query('SELECT * FROM notice_attendance_bindings WHERE installation_id=?', [installationId]))[0][0]), digest(originalBinding), 'Restart preserves exact consent identity, staff/session, source floor and opt-in time.');
+    assert.equal(digest((await reopenedAttendance.query('SELECT * FROM notice_attendance_deliveries WHERE installation_id=? AND notification_id=9001', [installationId]))[0][0]), digest(originalAttendanceDelivery), 'Restart preserves the accepted outcome instead of resetting it for resend.');
+  } finally { reopenedAttendance.release(); }
   const [receiptColumns]=await pool.query("SELECT column_name AS column_name,data_type AS data_type,is_nullable AS is_nullable,character_maximum_length AS max_length,character_set_name AS character_set_name,collation_name AS collation_name FROM information_schema.columns WHERE table_schema=DATABASE() AND table_name='timesheet_edit_receipts' ORDER BY ordinal_position");
   assert.deepEqual(receiptColumns.map(column=>column.column_name),['timesheet_id','request_id','payload_sha256','response_json','version_no','created_by','created_at'],'The receipt stores only its reviewed durable request/result/version/actor metadata.');
   assert(receiptColumns.every(column=>column.is_nullable==='NO'&&!/blob|binary/.test(column.data_type)),'Receipt fields are required metadata, without document BLOB storage.');
@@ -150,7 +179,7 @@ async function main() {
   await pool.query('INSERT INTO timesheet_edit_receipts(timesheet_id,request_id,payload_sha256,response_json,version_no,created_by) VALUES(?,?,?,?,?,?)',[901,requestId,payloadHash,receiptBody,2,904]);
   const [[originalReceipt]]=await pool.query('SELECT * FROM timesheet_edit_receipts WHERE timesheet_id=? AND request_id=?',[901,requestId]);
   await assert.rejects(pool.query('INSERT INTO timesheet_edit_receipts(timesheet_id,request_id,payload_sha256,response_json,version_no,created_by) VALUES(?,?,?,?,?,?)',[901,requestId,'f'.repeat(64),'changed result must not overwrite',3,905]),error=>error.code==='ER_DUP_ENTRY','Concurrent/replayed request identities cannot create a second receipt or overwrite the first result.');
-  const receiptRestart=await runRetainedMigrations({pool,logger:{info(){}}});assert.equal(receiptRestart.applied,0);assert.equal(receiptRestart.skipped,7);assert.equal(receiptRestart.schema_version,latestMigration);
+  const receiptRestart=await runRetainedMigrations({pool,logger:{info(){}}});assert.equal(receiptRestart.applied,0);assert.equal(receiptRestart.skipped,8);assert.equal(receiptRestart.schema_version,latestMigration);
   const reopenedReceipt=await pool.getConnection();
   try{const [[preservedReceipt]]=await reopenedReceipt.query('SELECT * FROM timesheet_edit_receipts WHERE timesheet_id=? AND request_id=?',[901,requestId]);assert.equal(digest(preservedReceipt),digest(originalReceipt),'Fresh/upgrade schema restarts preserve exact receipt identity, payload hash, result bytes, actor, version and creation time.');assert.equal(preservedReceipt.response_json,receiptBody);}finally{reopenedReceipt.release();}
   const [unchangedLedger]=await pool.query('SELECT migration_id,checksum_sha256,status,applied_at,started_at,updated_at FROM schema_migrations ORDER BY migration_id');assert.equal(digest(unchangedLedger),ledgerDigest,'Applied migration checksums and timestamps survive repeat startup unchanged.');

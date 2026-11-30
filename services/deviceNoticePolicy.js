@@ -70,6 +70,7 @@ function updateApplies(platform, installed, release) {
 
 function noticePayload(kind, id) {
   if (kind === 'team') return { kind, title: 'Voxel Veda', body: 'Voxel Veda activity is ready', tag: 'vv-team-' + id };
+  if (kind === 'attendance') return { kind, title: 'Voxel Veda', body: 'Attendance activity', tag: 'vv-attendance-' + id };
   return { kind: 'release', title: 'Voxel Veda', body: 'An app update is available', tag: 'vv-release-' + id };
 }
 
