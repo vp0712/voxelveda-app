@@ -226,6 +226,39 @@ async function testAttendanceDeviceNotices() {
   assert.equal(deadCalls, 1); assert.equal((await queue(retry, deadNotice)).status, 'failed');
   assert.equal((await notices.findDevice(retry.credential)).destination_hash, null, 'A proven dead token is disabled without claiming delivery.');
   assert.equal(await notices.attendanceStatus(retry.credential, retry.req), false);
+
+  const resumed = await native(staff, 'ios');
+  const installed = { headers: { 'x-vv-installation': resumed.credential.id, 'x-vv-installation-key': resumed.secret } };
+  assert.equal(await notices.bindAttendance(resumed.credential, resumed.req), true);
+  const [[consent]] = await pool.query('SELECT binding_id,opted_in_at FROM notice_attendance_bindings WHERE installation_id=?', [resumed.credential.id]);
+  await pool.query('UPDATE auth_sessions SET expires_at=NOW()-INTERVAL 1 SECOND WHERE id=?', [resumed.req.session.id]);
+  const duringExpiry = await emit();
+  await notices.dispatchDeviceNotices(nativeEnv, accept);
+  assert.equal(await queue(resumed, duringExpiry), undefined, 'An expired session receives no attendance push.');
+  const current = await session(staff);
+  await notices.onSignIn({ headers: { ...installed.headers, 'x-vv-installation-key': 'A'.repeat(43) } }, staff.id, current.session.id);
+  assert.equal(await notices.attendanceStatus(resumed.credential, current), false, 'A different installation secret cannot follow a prior opt-in.');
+  await notices.onSignIn(installed, staff.id, current.session.id);
+  assert.equal(await notices.attendanceStatus(resumed.credential, current), true, 'Full sign-in restores the same person’s explicit consent on the original phone.');
+  const [[restored]] = await pool.query('SELECT binding_id,opted_in_at,notification_floor_id FROM notice_attendance_bindings WHERE installation_id=?', [resumed.credential.id]);
+  assert.notEqual(restored.binding_id, consent.binding_id);
+  assert.deepEqual(restored.opted_in_at, consent.opted_in_at);
+  assert.ok(Number(restored.notification_floor_id)>=duringExpiry);
+  const afterSignIn = await emit();
+  await notices.dispatchDeviceNotices(nativeEnv, accept);
+  assert.equal((await queue(resumed, afterSignIn)).status, 'accepted');
+  assert.equal(await queue(resumed, duringExpiry), undefined, 'Sign-in does not replay activity from the expired-session gap.');
+  await pool.query("UPDATE auth_sessions SET revoked_at=NOW(),revoke_reason='LOGOUT' WHERE id=?", [resumed.req.session.id]);
+  await notices.onLogout({ ...resumed.req, ...installed });
+  assert.equal(await notices.attendanceStatus(resumed.credential, current), false, 'An explicit logout on the phone clears consent even if another sign-in refreshed the binding first.');
+
+  const invalidated = await native(staff, 'ios');
+  const invalidatedHeaders = { headers: { 'x-vv-installation': invalidated.credential.id, 'x-vv-installation-key': invalidated.secret } };
+  assert.equal(await notices.bindAttendance(invalidated.credential, invalidated.req), true);
+  await pool.query("UPDATE auth_sessions SET revoked_at=NOW(),revoke_reason='REVOKED' WHERE id=?", [invalidated.req.session.id]);
+  const afterRevocation = await session(staff);
+  await notices.onSignIn(invalidatedHeaders, staff.id, afterRevocation.session.id);
+  assert.equal(await notices.attendanceStatus(invalidated.credential, afterRevocation), false, 'A revoked session cannot carry its consent to a new authentication.');
 }
 
 async function main() {

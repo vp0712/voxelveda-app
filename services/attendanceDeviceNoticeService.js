@@ -27,14 +27,16 @@ function validKey(key) {
   return Boolean(typeof key?.id === 'string' && /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(key.id) &&
     typeof key.hash === 'string' && /^[a-f0-9]{64}$/.test(key.hash));
 }
-function interactive(req) {
+function signedInIdentity(req) {
   return Boolean(Number.isSafeInteger(Number(req?.user?.id)) && Number(req.user.id)>0 &&
     typeof req.session?.id === 'string' && req.session.id.length>0 && req.session.id.length<=36 &&
-    req.authType!=='api_token' && !req.securityContext?.impersonation && !req.securityContext?.breakGlass &&
-    hasPermission(req.user,'VIEW_ATTENDANCE'));
+    req.authType!=='api_token' && !req.securityContext?.impersonation && !req.securityContext?.breakGlass);
 }
-async function currentUser(db,req,lock=false) {
-  if (!interactive(req)) return null;
+function interactive(req) {
+  return signedInIdentity(req) && hasPermission(req.user,'VIEW_ATTENDANCE');
+}
+async function currentUser(db,req,lock=false,{trustedIdentity=false}={}) {
+  if (!(trustedIdentity?signedInIdentity(req):interactive(req))) return null;
   const [[user]]=await db.query(`SELECT u.id,u.role,u.permissions,u.session_version FROM users u
     WHERE u.id=? AND ${liveUser}${lock?' FOR UPDATE':''}`,[Number(req.user.id)]);
   if (!user || !hasPermission(user,'VIEW_ATTENDANCE')) return null;
@@ -42,6 +44,20 @@ async function currentUser(db,req,lock=false) {
     AND revoked_at IS NULL AND expires_at>NOW()${lock?' FOR UPDATE':''}`,
   [req.session.id,user.id,user.session_version]);
   return session ? user : null;
+}
+async function notificationFloor(db) {
+  // A locking PK boundary waits for in-flight inserts at the latest source
+  // row and fences new inserts until this consent generation commits.
+  const [[floor]]=await db.query('SELECT CAST(id AS CHAR) notification_floor_id FROM notifications ORDER BY id DESC LIMIT 1 FOR UPDATE');
+  const floorId=String(floor?.notification_floor_id??'0');
+  if (!/^\d+$/.test(floorId)) throw new Error('Attendance notification boundary is unavailable.');
+  return floorId;
+}
+function savedNativeDestination(device) {
+  if (!device || !nativePlatforms.includes(device.platform) || !device.destination_hash) return null;
+  try {
+    return normalizeDestination(device.platform,typeof device.destination==='string'?JSON.parse(device.destination):device.destination);
+  } catch { return null; }
 }
 async function clearUnneededDestination(db,installationId) {
   await db.query(`UPDATE notice_installations d SET d.destination_hash=NULL,d.destination=NULL
@@ -86,26 +102,57 @@ async function bindAttendance(key,req) {
     const user=await currentUser(db,req,true);
     if (!user) { await db.rollback(); return false; }
     const [[device]]=await db.query('SELECT id,platform,destination_hash,destination FROM notice_installations WHERE id=? AND secret_hash=? FOR UPDATE',[key.id,key.hash]);
-    if (!device || !nativePlatforms.includes(device.platform) || !device.destination_hash) { await db.rollback(); return false; }
-    let destination;
-    try { destination=normalizeDestination(device.platform,typeof device.destination==='string'?JSON.parse(device.destination):device.destination); } catch {}
-    if (!destination) { await db.rollback(); return false; }
+    if (!savedNativeDestination(device)) { await db.rollback(); return false; }
     await db.query('UPDATE notice_installations SET last_seen_at=UTC_TIMESTAMP(3) WHERE id=?',[device.id]);
     const [[before]]=await db.query('SELECT * FROM notice_attendance_bindings WHERE installation_id=? FOR UPDATE',[device.id]);
     if (before && Number(before.user_id)===Number(user.id) && before.session_id===req.session.id && Number(before.session_version)===Number(user.session_version)) {
       await db.commit(); return true;
     }
-    // A locking PK boundary waits for in-flight inserts at the latest source
-    // row and fences new inserts until opt-in commits. Already committed and
-    // earlier pending source rows cannot become a notification backfill.
-    const [[floor]]=await db.query('SELECT CAST(id AS CHAR) notification_floor_id FROM notifications ORDER BY id DESC LIMIT 1 FOR UPDATE');
-    const floorId=String(floor?.notification_floor_id??'0');
-    if (!/^\d+$/.test(floorId)) throw new Error('Attendance notification boundary is unavailable.');
+    const floorId=await notificationFloor(db);
     await db.query(`INSERT INTO notice_attendance_bindings
       (installation_id,binding_id,user_id,session_id,session_version,notification_floor_id,opted_in_at)
       VALUES(?,?,?,?,?,?,UTC_TIMESTAMP(3)) ON DUPLICATE KEY UPDATE binding_id=VALUES(binding_id),user_id=VALUES(user_id),
       session_id=VALUES(session_id),session_version=VALUES(session_version),notification_floor_id=VALUES(notification_floor_id),opted_in_at=VALUES(opted_in_at)`,
     [device.id,randomUUID(),user.id,req.session.id,user.session_version,floorId]);
+    await db.commit(); return true;
+  } catch(error) { await db.rollback(); throw error; }
+  finally { db.release(); }
+}
+// Internal sign-in hook only: the caller supplies the just-created session ID,
+// never a session identifier taken from a request body or installation state.
+async function reattachAttendance(key,req) {
+  if (!validKey(key) || !signedInIdentity(req)) return false;
+  const db=await pool.getConnection();
+  try {
+    await db.beginTransaction();
+    const user=await currentUser(db,req,true,{trustedIdentity:true});
+    if (!user) { await db.rollback(); return false; }
+    // Lock the actual prior auth session before locking the installation. A
+    // normal expiry may retain consent; revocation or account/version changes
+    // must never revive it. The binding is re-read under lock before writing.
+    const [[prior]]=await db.query('SELECT * FROM notice_attendance_bindings WHERE installation_id=?',[key.id]);
+    if (!prior || Number(prior.user_id)!==Number(user.id) || Number(prior.session_version)!==Number(user.session_version)) {
+      await db.rollback(); return false;
+    }
+    if (prior.session_id!==req.session.id) {
+      const [[session]]=await db.query(`SELECT id FROM auth_sessions WHERE id=? AND user_id=? AND session_version=?
+        AND revoked_at IS NULL FOR UPDATE`,[prior.session_id,user.id,user.session_version]);
+      if (!session) { await db.rollback(); return false; }
+    }
+    const [[device]]=await db.query('SELECT id,platform,destination_hash,destination FROM notice_installations WHERE id=? AND secret_hash=? FOR UPDATE',[key.id,key.hash]);
+    if (!savedNativeDestination(device)) { await db.rollback(); return false; }
+    const [[before]]=await db.query('SELECT * FROM notice_attendance_bindings WHERE installation_id=? FOR UPDATE',[device.id]);
+    if (!before || before.binding_id!==prior.binding_id || before.session_id!==prior.session_id ||
+      Number(before.user_id)!==Number(user.id) || Number(before.session_version)!==Number(user.session_version)) {
+      await db.rollback(); return false;
+    }
+    if (before.session_id===req.session.id) { await db.commit(); return true; }
+    const floorId=await notificationFloor(db);
+    await db.query(`UPDATE notice_attendance_bindings SET binding_id=?,session_id=?,notification_floor_id=?
+      WHERE installation_id=? AND binding_id=? AND user_id=? AND session_version=?`,
+    [randomUUID(),req.session.id,floorId,device.id,before.binding_id,user.id,user.session_version]);
+    // opted_in_at deliberately remains the original explicit consent time.
+    await db.query('UPDATE notice_installations SET last_seen_at=UTC_TIMESTAMP(3) WHERE id=?',[device.id]);
     await db.commit(); return true;
   } catch(error) { await db.rollback(); throw error; }
   finally { db.release(); }
@@ -140,6 +187,29 @@ async function clearUserBindings(req,{all=false}={}) {
   await pool.query(`DELETE FROM notice_attendance_bindings WHERE user_id=?${all?'':' AND session_id=?'}`,
     [Number(req.user.id),...(all?[]:[req.session.id])]);
   for (const row of rows) await clearUnneededDestination(pool,row.installation_id);
+}
+// Explicit logout can race a successful same-account re-login. The caller has
+// verified the logout credential and revoked its actual session; installation
+// proof permits clearing only this actor's consent on this physical client.
+async function clearAttendanceForLogout(key,req) {
+  if (!validKey(key) || !signedInIdentity(req)) return false;
+  const db=await pool.getConnection();
+  try {
+    await db.beginTransaction();
+    const [[user]]=await db.query('SELECT id FROM users WHERE id=? FOR UPDATE',[Number(req.user.id)]);
+    if (!user) { await db.rollback(); return false; }
+    const [[session]]=await db.query(`SELECT id FROM auth_sessions WHERE id=? AND user_id=?
+      AND revoked_at IS NOT NULL FOR UPDATE`,[req.session.id,user.id]);
+    if (!session) { await db.rollback(); return false; }
+    const [[device]]=await db.query('SELECT id,platform FROM notice_installations WHERE id=? AND secret_hash=? FOR UPDATE',[key.id,key.hash]);
+    if (!device || !nativePlatforms.includes(device.platform)) { await db.rollback(); return false; }
+    const [[binding]]=await db.query('SELECT user_id FROM notice_attendance_bindings WHERE installation_id=? FOR UPDATE',[device.id]);
+    if (binding && Number(binding.user_id)!==Number(user.id)) { await db.rollback(); return false; }
+    await db.query('DELETE FROM notice_attendance_bindings WHERE installation_id=? AND user_id=?',[device.id,user.id]);
+    await clearUnneededDestination(db,device.id);
+    await db.commit(); return true;
+  } catch(error) { await db.rollback(); throw error; }
+  finally { db.release(); }
 }
 async function clearDeadBinding(installationId) {
   await pool.query(`DELETE b FROM notice_attendance_bindings b JOIN notice_installations d ON d.id=b.installation_id
@@ -224,4 +294,4 @@ async function dispatchAttendanceNotices(env=process.env,send=sendDeviceNotice) 
   }
 }
 
-module.exports={attendanceStatus,latestAttendanceDelivery,bindAttendance,unlinkAttendance,clearInstallationBinding,clearUserBindings,clearDeadBinding,clearDisabledBindings,dispatchAttendanceNotices,recentIosOutcomes};
+module.exports={attendanceStatus,latestAttendanceDelivery,bindAttendance,reattachAttendance,unlinkAttendance,clearInstallationBinding,clearUserBindings,clearAttendanceForLogout,clearDeadBinding,clearDisabledBindings,dispatchAttendanceNotices,recentIosOutcomes};

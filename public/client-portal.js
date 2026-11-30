@@ -77,7 +77,7 @@ async function submitClientRfq(){
 }
 
 async function clientLogout(){
-  try{const response=await fetch('/api/auth/logout',{method:'POST',credentials:'same-origin'});if(!response.ok)throw new Error();}catch{clientStatus('Sign out could not be confirmed. Retry when connected.','error');return;}
+  try{const response=await fetch('/api/auth/logout',{method:'POST',credentials:'same-origin',headers:window.VVDeviceNotices?.headers?.()});if(!response.ok)throw new Error();}catch{clientStatus('Sign out could not be confirmed. Retry when connected.','error');return;}
   clientRecordEpoch++;
   localStorage.removeItem('user');localStorage.removeItem('role');localStorage.removeItem('token');
   window.location.href='/login';
