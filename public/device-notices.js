@@ -7,7 +7,7 @@
   const native = () => window.VVNativeDevicePush;
   let device, configuration, platform, busy = false;
   let loggedIn = false;
-  let attendance = { loaded: false, enabled: false, eligible: false, error: '' };
+  let attendance = { loaded: false, enabled: false, eligible: false, lastDelivery: null, error: '' };
   let settings;
   let initialized = false;
 
@@ -106,16 +106,21 @@
     device.eligible = eligible;
   }
   function acceptAttendance(value) {
-    attendance = { loaded: true, enabled: value?.enabled === true, eligible: value?.eligible === true, error: '' };
+    const last = value?.last_delivery;
+    attendance = { loaded: true, enabled: value?.enabled === true, eligible: value?.eligible === true,
+      lastDelivery: last && typeof last === 'object' ? {
+        status: ['queued','sending','accepted','failed','uncertain','skipped'].includes(last.status) ? last.status : 'unknown',
+        reason: ['credentials','registration','provider'].includes(last.reason) ? last.reason : null
+      } : null, error: '' };
   }
   async function refreshAttendance() {
     if (!loggedIn || !platform.native) {
-      attendance = { loaded: false, enabled: false, eligible: false, error: '' };
+      attendance = { loaded: false, enabled: false, eligible: false, lastDelivery: null, error: '' };
       return;
     }
     try { acceptAttendance(await call('/installation/attendance')); }
     catch (error) {
-      attendance = { loaded: false, enabled: false, eligible: false, error: error.status === 401 || error.status === 403
+      attendance = { loaded: false, enabled: false, eligible: false, lastDelivery: null, error: error.status === 401 || error.status === 403
         ? 'Sign in with your authorised account to manage attendance alerts.'
         : 'Could not check attendance alerts. Retry before changing this device.' };
     }
@@ -123,6 +128,34 @@
   async function reloadInstallation() {
     const eligible = device?.eligible;
     device = { ...await call('/installation'), eligible };
+  }
+  async function enrollAttendance() {
+    const destination = await makeDestination({ request: true });
+    if (!destination) throw new Error('Allow notifications on this device to enable attendance alerts.');
+    // Saving the destination does not enrol release or AI Team alerts.
+    await save(destination, undefined);
+    acceptAttendance(await call('/installation/attendance', 'PUT', { enabled: true }));
+    if (!attendance.enabled) throw new Error('Attendance alerts were not enabled. Please try again.');
+    await reloadInstallation();
+    await refreshAttendance();
+    if (attendance.error) throw new Error(attendance.error);
+  }
+  function deliveryMessage() {
+    const last = attendance.lastDelivery;
+    if (!last) return attendance.enabled ? 'No attendance alert has been attempted for this account on this device yet.' : '';
+    if (last.status === 'accepted') return platform.name === 'ios'
+      ? 'Apple accepted the latest attendance alert. Receipt on this iPhone is not confirmed. If it did not appear, check Voxel Veda Lock Screen notifications in iPhone Settings.'
+      : 'Google accepted the latest attendance alert. Receipt on this phone is not confirmed. If it did not appear, check Voxel Veda notification settings.';
+    if (last.status === 'uncertain') return 'The latest attendance alert has an unconfirmed delivery result. It is held for review to avoid a duplicate.';
+    if (last.status === 'queued') return 'The latest attendance alert is queued. Sending and receipt are not yet confirmed.';
+    if (last.status === 'sending') return 'The latest attendance alert is being sent. Provider acceptance and receipt are not yet confirmed.';
+    if (last.reason === 'credentials') return 'The latest attendance alert could not be sent because company push configuration needs repair. Contact an administrator; turning alerts off and on will not fix this.';
+    if (last.reason === 'registration') return 'The latest attendance alert could not reach this phone because its notification registration is no longer valid. Reconnect attendance notifications while signed in on this phone.';
+    if (last.status === 'skipped') return 'The latest attendance alert was not sent because its delivery requirements changed. Refresh the status and check this signed-in device connection.';
+    if (last.status === 'failed') return last.reason === 'provider'
+      ? 'The push provider did not accept the latest attendance alert. Refresh the status or contact an administrator.'
+      : 'The latest attendance alert failed to send. Refresh the status or contact an administrator.';
+    return 'The latest attendance delivery status is unavailable. Refresh the status or contact an administrator.';
   }
   async function unsubscribeWhenUnused() {
     if (device.registered || device.release_opt_in || device.team_linked || attendance.enabled) return;
@@ -247,7 +280,7 @@
     try {
       const message = await action();
       render();
-      const result = document.querySelector('.vv-device-controls [role=status]') || output;
+      const result = document.querySelector('.vv-device-controls [data-device-action-status]') || output;
       status(result, message || 'Saved.');
       if (refreshFocus) { result.tabIndex = -1; result.focus(); }
     } catch (error) {
@@ -258,6 +291,7 @@
     const panel = element('section', '', 'vv-device-controls');
     const output = element('p', '', 'vv-device-status');
     output.setAttribute('role', 'status');
+    output.setAttribute('data-device-action-status', '');
     panel.append(element('h2', 'Device notifications'));
     const supported = configuration.push_available && (platform.native ? native()?.available && platform.version && platform.pushConfigured : webAvailable());
     if (supported || device?.release_opt_in) {
@@ -311,7 +345,14 @@
     if (isSettings && loggedIn && platform.native) {
       panel.append(element('h3', 'Attendance alerts'));
       panel.append(element('p', 'Choose separately whether this device receives generic break and checkout alerts while you are signed in. Private details remain in Notifications.'));
-      const available = configuration.attendance_push_available === true && native()?.available && platform.version && platform.pushConfigured;
+      const serverIssue = configuration.attendance_push_issue === 'server_configuration';
+      const available = !serverIssue && configuration.attendance_push_available === true && native()?.available && platform.version && platform.pushConfigured;
+      if (serverIssue) panel.append(element('p', 'Company attendance push configuration needs repair by an administrator. Turning alerts off and on will not resolve it. Your in-app notifications remain available.', 'vv-device-status'));
+      const message = deliveryMessage();
+      if (message) {
+        const delivery = element('p', message, 'vv-device-status');
+        delivery.setAttribute('data-attendance-delivery-status', '');delivery.setAttribute('role', 'status');panel.append(delivery);
+      }
       if (attendance.error) {
         panel.append(element('p', attendance.error), button('Retry attendance settings', () => change(async () => {
           await refreshAttendance();
@@ -323,22 +364,28 @@
           if (attendance.enabled) {
             acceptAttendance(await call('/installation/attendance', 'DELETE'));
             await reloadInstallation();
+            await refreshAttendance();
             await unsubscribeWhenUnused();
             return 'Attendance alerts turned off for this device.';
           }
-          const destination = await makeDestination({ request: true });
-          if (!destination) throw new Error('Allow notifications on this device to enable attendance alerts.');
-          // Saving the destination does not enrol release or AI Team alerts.
-          await save(destination, undefined);
-          acceptAttendance(await call('/installation/attendance', 'PUT', { enabled: true }));
-          if (!attendance.enabled) throw new Error('Attendance alerts were not enabled. Please try again.');
-          await reloadInstallation();
+          await enrollAttendance();
           return 'Attendance alerts enabled for this signed-in account on this device.';
         }, output)));
-      } else {
+      } else if (!serverIssue) {
         panel.append(element('p', attendance.loaded && !attendance.eligible
           ? 'Attendance alerts are unavailable for this account.'
           : 'Attendance push is unavailable on this installation. Your in-app notifications remain available.'));
+      }
+      if (attendance.loaded && attendance.lastDelivery) panel.append(button('Refresh attendance delivery status', () => change(async () => {
+        await refreshAttendance();
+        if (attendance.error) throw new Error(attendance.error);
+        return 'Attendance delivery status refreshed.';
+      }, output)));
+      if (attendance.loaded && attendance.eligible && available && attendance.lastDelivery?.reason === 'registration') {
+        panel.append(button('Reconnect attendance notifications', () => change(async () => {
+          await enrollAttendance();
+          return 'Attendance notifications reconnected for this signed-in account on this device.';
+        }, output)));
       }
     }
     panel.append(output);

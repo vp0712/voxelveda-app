@@ -4,7 +4,7 @@ const express = require('express');
 const auth = require('../middleware/auth');
 const { publicReadiness } = require('../services/runtimeState');
 const service = require('../services/deviceNoticeService');
-const { configured } = require('../services/devicePushTransport');
+const { apnsReadiness, configured } = require('../services/devicePushTransport');
 const { hasPermission } = require('../services/authorizationService');
 const { normalizeDestination, platforms, releaseRecord, verifyProducer, updateApplies, sha } = require('../services/deviceNoticePolicy');
 
@@ -27,7 +27,9 @@ router.get('/configuration', endpoint(async (req,res) => {
   const latest = await service.latestRelease(platform);
   const applicable = latest && (platform === 'web' || !validVersion(req.query.installed_version) ||
     updateApplies(platform, req.query.installed_version, latest.version));
+  const iosConfigurationProblem = platform==='ios' && process.env.DEVICE_PUSH_WORKER_ENABLED==='true' && apnsReadiness()!=='READY';
   res.json({ push_available: pushAvailable(platform), attendance_push_available: attendancePushAvailable(platform),
+    attendance_push_issue: iosConfigurationProblem ? 'server_configuration' : null,
     vapid_public_key: platform === 'web' && pushAvailable(platform) ? process.env.DEVICE_PUSH_VAPID_PUBLIC_KEY : null,
     latest_release: applicable ? { ...latest, platform } : null });
 }));
@@ -83,7 +85,11 @@ function attendanceEligible(user) {
 }
 router.get('/installation/attendance', auth, browserSession, endpoint(async (req,res) => {
   const eligible = attendanceEligible(req.user);
-  res.json({ eligible, enabled: eligible && await service.attendanceStatus(req.deviceKey, req) });
+  if (!eligible) return res.json({ eligible: false, enabled: false, last_delivery: null });
+  const [enabled,lastDelivery] = await Promise.all([
+    service.attendanceStatus(req.deviceKey,req),service.latestAttendanceDelivery(req.deviceKey,req)
+  ]);
+  return res.json({ eligible: true, enabled, last_delivery: lastDelivery });
 }));
 router.put('/installation/attendance', auth, browserSession, endpoint(async (req,res) => {
   if (!attendanceEligible(req.user)) return res.status(403).json({ message:'Attendance access is required.' });

@@ -1,7 +1,7 @@
 'use strict';
 
 const assert = require('node:assert/strict');
-const { randomUUID, randomBytes, createECDH } = require('node:crypto');
+const { randomUUID, randomBytes, createECDH, generateKeyPairSync } = require('node:crypto');
 if (process.env.NODE_ENV !== 'test' || process.env.REPAIR_DB_TEST !== 'true' || process.env.DB_NAME !== 'voxelveda_repair_test' ||
     !['127.0.0.1','localhost','::1','mysql'].includes(process.env.DB_HOST)) {
   throw new Error('Run only after retained-mysql-test with its disposable local database.');
@@ -52,9 +52,11 @@ async function testAttendanceDeviceNotices() {
     return { credential, destination, secret, req: await session(actor) };
   }
   const android = await native(staff), ios = await native(staff, 'ios'), adminDevice = await native(admin), unrelated = await native(other);
+  const { privateKey } = generateKeyPairSync('ec', { namedCurve:'prime256v1' });
   const nativeEnv = { ...env,
     DEVICE_PUSH_FCM_SERVICE_ACCOUNT_JSON: JSON.stringify({ project_id: 'fixture-attendance', client_email: 'fixture@example.invalid', private_key: 'not-a-real-signing-key' }),
-    DEVICE_PUSH_APNS_KEY_ID: 'FIXTURE', DEVICE_PUSH_APNS_TEAM_ID: 'FIXTURE', DEVICE_PUSH_APNS_PRIVATE_KEY: 'not-a-real-signing-key' };
+    DEVICE_PUSH_APNS_KEY_ID: 'FIXTURE', DEVICE_PUSH_APNS_TEAM_ID: 'FIXTURE',
+    DEVICE_PUSH_APNS_PRIVATE_KEY: privateKey.export({ format:'pem', type:'pkcs8' }) };
   const [attendance] = await pool.query(`INSERT INTO staff_attendance(user_id,clock_in,clock_out,work_date,total_minutes,total_hours,
     break_minutes,entry_source,timestamp_basis,clock_out_timestamp_basis,recorded_timezone,attendance_status,notes)
     VALUES(?,DATE_SUB(UTC_TIMESTAMP(),INTERVAL 2 HOUR),UTC_TIMESTAMP(),UTC_DATE(),120,2,0,'CLOCK','UTC','UTC','Australia/Sydney','WORKED',?)`,
@@ -95,10 +97,13 @@ async function testAttendanceDeviceNotices() {
 
   // Create the event immediately after opt-in: legacy notification timestamps
   // have second precision and must not suppress a same-second genuine event.
+  const agedNotice = await emit(staff, 'ATTENDANCE_BREAK_END');
+  await pool.query('UPDATE notifications SET created_at=NOW()-INTERVAL 11 MINUTE WHERE id=?', [agedNotice]);
   const staffNotice = await emit(staff, 'ATTENDANCE_BREAK_START'), adminNotice = await emit(admin, 'ATTENDANCE_BREAK_START');
+  await pool.query('UPDATE notifications SET is_read=1 WHERE id=?', [staffNotice]);
   await Promise.all([notices.dispatchDeviceNotices(nativeEnv, accept), notices.dispatchDeviceNotices(nativeEnv, accept)]);
   const activity = sent.filter(item => item.payload.kind === 'attendance');
-  assert.deepEqual(activity.map(item => item.destination.token).sort(), [android.destination.token, ios.destination.token, adminDevice.destination.token].sort(), 'Only enabled native devices for the actual staff/admin recipients receive one push.');
+  assert.deepEqual(activity.map(item => item.destination.token).sort(), [android.destination.token, ios.destination.token, adminDevice.destination.token].sort(), 'Enabled staff/admin devices get one push even if the employee already opened the in-app alert.');
   assert.deepEqual(activity.map(item => item.platform).sort(), ['android', 'android', 'ios']);
   for (const item of activity) {
     assert.equal(item.payload.title, 'Voxel Veda');
@@ -109,9 +114,19 @@ async function testAttendanceDeviceNotices() {
   for (const [entry, id] of [[android, staffNotice], [ios, staffNotice], [adminDevice, adminNotice]]) {
     const row = await queue(entry, id); assert.equal(row.status, 'accepted'); assert.equal(row.attempts, 1);
   }
+  assert.deepEqual(await notices.latestAttendanceDelivery(ios.credential, ios.req), { status:'accepted', reason:null });
+  assert.equal(await notices.latestAttendanceDelivery(ios.credential, unrelated.req), null, 'A shared phone never exposes a previous account\'s delivery.');
+  assert.equal(await notices.latestAttendanceDelivery({ ...ios.credential, hash:'0'.repeat(64) }, ios.req), null, 'Delivery status requires the original installation secret.');
+  await pool.query("UPDATE notice_attendance_deliveries SET status='failed',provider_code='APNS_INVALID_PROVIDER_TOKEN' WHERE installation_id=? AND notification_id=?", [ios.credential.id, staffNotice]);
+  assert.deepEqual(await notices.latestAttendanceDelivery(ios.credential, ios.req), { status:'failed', reason:'credentials' });
+  await pool.query("UPDATE notice_attendance_deliveries SET status='accepted',provider_code='FIXTURE_ACCEPTED' WHERE installation_id=? AND notification_id=?", [ios.credential.id, staffNotice]);
   assert.equal(await queue(android, oldStaff), undefined); assert.equal(await queue(adminDevice, oldAdmin), undefined, 'Opt-in never backfills old attendance notifications.');
+  assert.equal(await queue(ios, agedNotice), undefined, 'Worker recovery does not recreate a push for old in-app activity.');
   assert.equal(await queue(unrelated, staffNotice), undefined);
+  await pool.query('INSERT INTO notice_attendance_deliveries(installation_id,notification_id,binding_id) VALUES(?,?,?)',
+    [android.credential.id, agedNotice, initialBinding.binding_id]);
   await notices.dispatchDeviceNotices(nativeEnv, accept);
+  assert.equal((await queue(android, agedNotice)).status,'skipped','A previously queued alert outside the freshness window is never pushed.');
   assert.equal(sent.filter(item => item.payload.kind === 'attendance').length, 3, 'Restarts or repeated dispatch do not resend accepted attendance notices.');
   assert.equal((await notices.findDevice(android.credential)).release_opt_in, 0);
   assert.equal((await notices.findDevice(android.credential)).owner_id, null, 'Staff attendance opt-in does not impersonate an AI-team binding.');
