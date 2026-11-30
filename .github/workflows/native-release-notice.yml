@@ -3,10 +3,10 @@ on:
   workflow_dispatch:
     inputs:
       phase:
-        description: Generate a CSR, assemble the distribution PKCS12, or verify the saved profile or keychain import
+        description: Generate a CSR, assemble the distribution PKCS12, or check the saved profile, keychain import or archive
         required: true
         type: choice
-        options: [csr, certificate, profile-check, p12-check]
+        options: [csr, certificate, profile-check, p12-check, archive-preflight]
       team_id:
         description: Existing Apple Developer Team ID, required for the certificate phase
         required: false
@@ -233,3 +233,289 @@ jobs:
           security find-identity -v -p codesigning "$keychain" > "$work/identities.txt"
           grep -Eq '[[:space:]]F4DBE27627DA218656B9915A377508AE1C36ED92[[:space:]]+"Apple Distribution:' "$work/identities.txt"
           printf '%s\n' 'macOS imported the existing Apple Distribution identity after verified PKCS#12 handling.'
+  verify-signed-archive:
+    if: github.repository == 'vp0712/voxelveda-app' && github.ref == 'refs/heads/ops/ios-signing-setup-20261129' && inputs.phase == 'archive-preflight'
+    runs-on: macos-26
+    timeout-minutes: 35
+    defaults:
+      run:
+        shell: bash
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
+      IOS_OPERATION: 'artifact-only'
+      IOS_VERSION: '1.1.0'
+      IOS_BUILD: '3'
+      IOS_STORE_VERSION: '1.0'
+      IOS_STORE_BUILD: '2'
+      IOS_TEAM: 'H7YQH4PGS7'
+      IOS_CERT_FINGERPRINT: '0251c04b5a1e88a0d383028d4e618fdb8caef56899b05abfaf0acff8810e5249'
+      IOS_BUNDLE: com.voxelveda.app
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: c642869622f4b1b36d1a152110074e01864ac512
+          fetch-depth: 1
+          persist-credentials: false
+      - name: Verify Xcode and App Store SDK
+        run: |
+          xcodebuild -version | tee "$RUNNER_TEMP/ios-xcode-version.txt"
+          grep -Fx 'Xcode 26.6' "$RUNNER_TEMP/ios-xcode-version.txt"
+          test "$(xcrun --sdk iphoneos --show-sdk-version | cut -d. -f1)" -ge 26
+      - name: Validate source, release inputs and signing rules
+        run: |
+          VV_IOS_SOURCE=$(git rev-parse HEAD)
+          test "$VV_IOS_SOURCE" = c642869622f4b1b36d1a152110074e01864ac512
+          printf 'VV_IOS_SOURCE=%s\n' "$VV_IOS_SOURCE" >> "$GITHUB_ENV"
+          cat > "$RUNNER_TEMP/verify-ios-release.py" <<'PY'
+          import datetime
+          import hashlib
+          import os
+          import pathlib
+          import plistlib
+          import re
+          import sys
+
+          def require(condition, message):
+              if not condition:
+                  raise SystemExit(message)
+
+          def version(value, max_parts, group_digits):
+              pattern = r'(0|[1-9][0-9]{0,%d})(\.(0|[1-9][0-9]{0,%d})){0,%d}' % (
+                  group_digits - 1, group_digits - 1, max_parts - 1)
+              require(re.fullmatch(pattern, value), 'Use canonical numeric App Store versions and build numbers.')
+              parts = tuple(map(int, value.split('.')))
+              return parts + (0,) * (3 - len(parts))
+
+          def release_inputs(marketing, build, store_version, store_build, team, fingerprint):
+              require(marketing.count('.') == 2 and version(marketing, 3, 9) >= version(store_version, 3, 9),
+                      'Supply a three-part version at or above the verified App Store Connect version.')
+              require(build.isdecimal() and version(build, 1, 9) > version(store_build, 3, 9),
+                      'The positive build integer must exceed the verified highest build in App Store Connect.')
+              require(re.fullmatch(r'[A-Z0-9]{10}', team), 'Supply the existing ten-character Apple Developer Team ID.')
+              require(re.fullmatch(r'(?:[0-9A-Fa-f]{64}|(?:[0-9A-Fa-f]{2}:){31}[0-9A-Fa-f]{2})', fingerprint),
+                      'Supply the Apple Distribution certificate SHA-256.')
+
+          def check_profile(profile, team, bundle, fingerprint):
+              entitlement = profile.get('Entitlements', {})
+              require(profile.get('TeamIdentifier') == [team] and
+                      entitlement.get('com.apple.developer.team-identifier') == team,
+                      'Provisioning profile does not belong to the selected Apple Developer team.')
+              prefixes = profile.get('ApplicationIdentifierPrefix', [])
+              app_id = entitlement.get('application-identifier')
+              require(app_id in [f'{prefix}.{bundle}' for prefix in prefixes],
+                      'Provisioning profile does not target the existing explicit iOS bundle.')
+              expiration = profile.get('ExpirationDate')
+              require(isinstance(expiration, datetime.datetime) and expiration > datetime.datetime.now(datetime.timezone.utc).replace(tzinfo=None),
+                      'Provisioning profile is expired or its expiry is unavailable.')
+              require('iOS' in profile.get('Platform', []) and entitlement.get('get-task-allow') is False and
+                      entitlement.get('beta-reports-active') is True and 'ProvisionedDevices' not in profile and
+                      profile.get('ProvisionsAllDevices') is not True,
+                      'Use an iOS App Store Connect distribution profile, with no debug, Ad Hoc or enterprise entitlement.')
+              require(entitlement.get('aps-environment') == 'production',
+                      'Provisioning profile lacks production APNs. Enable Push Notifications for the existing App ID.')
+              certs = profile.get('DeveloperCertificates', [])
+              require(len(certs) == 1 and hashlib.sha256(certs[0]).hexdigest() == fingerprint,
+                      'The provisioning profile certificate differs from the verified Apple Distribution certificate.')
+              require(re.fullmatch(r'[0-9A-Fa-f]{8}(?:-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12}', str(profile.get('UUID', ''))),
+                      'Provisioning profile UUID is invalid.')
+              return app_id, hashlib.sha1(certs[0]).hexdigest().upper()
+
+          def load(path):
+              with open(path, 'rb') as file:
+                  return plistlib.load(file)
+
+          command = sys.argv[1]
+          if command == 'self-test':
+              team, bundle, cert = 'A123456789', 'com.voxelveda.app', b'synthetic-distribution-cert'
+              fingerprint = hashlib.sha256(cert).hexdigest()
+              future = datetime.datetime.now(datetime.timezone.utc).replace(tzinfo=None) + datetime.timedelta(days=1)
+              profile = dict(TeamIdentifier=[team], ApplicationIdentifierPrefix=[team], ExpirationDate=future,
+                             Platform=['iOS'], DeveloperCertificates=[cert], UUID='12345678-1234-1234-1234-123456789abc',
+                             Entitlements={'com.apple.developer.team-identifier':team, 'application-identifier':team+'.'+bundle,
+                                           'get-task-allow':False, 'beta-reports-active':True, 'aps-environment':'production'})
+              release_inputs('1.2.0', '251', '1.2', '250', team, fingerprint)
+              require(check_profile(profile, team, bundle, fingerprint)[0] == team+'.'+bundle, 'Valid fixture failed.')
+              for inputs in [('1.1.0','251','1.2.0','250',team,fingerprint), ('1.2.0','250','1.2.0','250',team,fingerprint),
+                             ('1.2.0','251','1.2.0','250','SHORT',fingerprint), ('1.2.0','251','1.2.0','250',team,'x'*64)]:
+                  try:
+                      release_inputs(*inputs)
+                  except SystemExit:
+                      continue
+                  raise SystemExit('An invalid release-input fixture passed.')
+              for changes in [{'aps-environment':'development'}, {'get-task-allow':True},
+                              {'application-identifier':team+'.*'}, {'com.apple.developer.team-identifier':'Z123456789'}]:
+                  invalid = dict(profile, Entitlements={**profile['Entitlements'], **changes})
+                  try:
+                      check_profile(invalid, team, bundle, fingerprint)
+                  except SystemExit:
+                      continue
+                  raise SystemExit('An invalid provisioning-profile fixture passed.')
+              print('Synthetic iOS release inputs and App Store production APNs profile rules passed.')
+              sys.exit(0)
+
+          env = os.environ
+          team, bundle = env['IOS_TEAM'], env['IOS_BUNDLE']
+          fingerprint = env['IOS_CERT_FINGERPRINT'].replace(':', '').lower()
+          release_inputs(env['IOS_VERSION'], env['IOS_BUILD'], env['IOS_STORE_VERSION'], env['IOS_STORE_BUILD'],
+                         team, env['IOS_CERT_FINGERPRINT'])
+          if command == 'profile':
+              profile = load(sys.argv[2])
+              _, sha1 = check_profile(profile, team, bundle, fingerprint)
+              print(profile['UUID'], sha1)
+          elif command == 'signed':
+              app, entitlement_file, profile_file, certificate_file = map(pathlib.Path, sys.argv[2:])
+              profile = load(profile_file)
+              app_id, _ = check_profile(profile, team, bundle, fingerprint)
+              info, entitlements = load(app/'Info.plist'), load(entitlement_file)
+              require(info.get('CFBundleIdentifier') == bundle and info.get('CFBundleShortVersionString') == env['IOS_VERSION'] and
+                      info.get('CFBundleVersion') == env['IOS_BUILD'] and info.get('VoxelVedaNativeSourceCommit') == env['VV_IOS_SOURCE'],
+                      'The signed iOS app does not identify the intended bundle, version, build and source.')
+              require(re.match(r'iphoneos(?:2[6-9]|[3-9][0-9])(?:\.|$)', info.get('DTSDKName', '')),
+                      'The signed iOS app was not built with an App Store-compatible device SDK.')
+              require(entitlements.get('com.apple.developer.team-identifier') == team and
+                      entitlements.get('application-identifier') == app_id and entitlements.get('get-task-allow') is not True and
+                      entitlements.get('aps-environment') == 'production', 'The signed app lacks the required production identity or APNs entitlement.')
+              require(hashlib.sha256(certificate_file.read_bytes()).hexdigest() == fingerprint,
+                      'The signed app has a different distribution certificate.')
+          elif command != 'inputs':
+              raise SystemExit('Unknown iOS validation command.')
+          PY
+          python3 "$RUNNER_TEMP/verify-ios-release.py" self-test
+          if [[ "$IOS_OPERATION" == artifact-only ]]; then
+            python3 "$RUNNER_TEMP/verify-ios-release.py" inputs
+          fi
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - name: Verify and prepare the exact iOS source
+        run: |
+          npm ci --include=dev --ignore-scripts
+          npx --no-install cap sync ios
+          node scripts/ios-native-contract-test.js --prepared
+          swiftc ios/App/App/VoxelNavigationPolicy.swift scripts/ios-navigation-policy-tests.swift -o "$RUNNER_TEMP/voxel-ios-policy"
+          "$RUNNER_TEMP/voxel-ios-policy"
+      - name: Archive and export with the existing Apple distribution identity
+        env:
+          IOS_DISTRIBUTION_P12_BASE64: ${{ secrets.IOS_DISTRIBUTION_P12_BASE64 }}
+          IOS_DISTRIBUTION_P12_PASSWORD: ${{ secrets.IOS_DISTRIBUTION_P12_PASSWORD }}
+          IOS_APP_STORE_PROFILE_BASE64: ${{ secrets.IOS_APP_STORE_PROFILE_BASE64 }}
+        run: |
+          if [[ -z "$IOS_DISTRIBUTION_P12_BASE64" || -z "$IOS_DISTRIBUTION_P12_PASSWORD" || -z "$IOS_APP_STORE_PROFILE_BASE64" ]]; then
+            echo 'Configure the three existing-team signing secrets listed in docs/IOS_PUSH_RELEASE.md.' >&2
+            exit 1
+          fi
+          umask 077
+          work=$(mktemp -d "$RUNNER_TEMP/voxel-ios-signing.XXXXXX")
+          keychain="$work/signing.keychain-db"
+          profile_path=
+          cleanup() {
+            security delete-keychain "$keychain" >/dev/null 2>&1 || true
+            if [[ -n "$profile_path" ]]; then rm -f "$profile_path"; fi
+            rm -rf "$work"
+          }
+          trap cleanup EXIT
+          validation="$RUNNER_TEMP/verify-ios-release.py"
+          printf '%s' "$IOS_DISTRIBUTION_P12_BASE64" | base64 -D > "$work/distribution.p12"
+          printf '%s' "$IOS_APP_STORE_PROFILE_BASE64" | base64 -D > "$work/distribution.mobileprovision"
+          security cms -D -i "$work/distribution.mobileprovision" > "$work/profile.plist"
+          profile_identity=$(python3 "$validation" profile "$work/profile.plist")
+          read -r profile_uuid cert_sha1 <<< "$profile_identity"
+          keychain_password=$(openssl rand -hex 32)
+          security create-keychain -p "$keychain_password" "$keychain"
+          security set-keychain-settings -lut 3600 "$keychain"
+          security unlock-keychain -p "$keychain_password" "$keychain"
+          if ! security import "$work/distribution.p12" -P "$IOS_DISTRIBUTION_P12_PASSWORD" -T /usr/bin/codesign -k "$keychain" > /dev/null; then
+            # Some OpenSSL 3 exports use a PKCS#12 format that macOS security rejects.
+            # Open the original with the supplied password before repackaging the same identity.
+            openssl3="$(brew --prefix openssl@3)/bin/openssl"
+            test -x "$openssl3"
+            "$openssl3" pkcs12 -in "$work/distribution.p12" -info -noout \
+              -passin env:IOS_DISTRIBUTION_P12_PASSWORD 2>/dev/null || {
+                echo 'The saved PKCS#12 could not be opened with its configured password.' >&2
+                exit 1
+              }
+            "$openssl3" pkcs12 -in "$work/distribution.p12" -clcerts -nokeys \
+              -passin env:IOS_DISTRIBUTION_P12_PASSWORD -out "$work/distribution-cert.pem"
+            "$openssl3" pkcs12 -in "$work/distribution.p12" -nocerts \
+              -passin env:IOS_DISTRIBUTION_P12_PASSWORD -passout env:IOS_DISTRIBUTION_P12_PASSWORD \
+              -out "$work/distribution-key.pem"
+            "$openssl3" pkcs12 -export -inkey "$work/distribution-key.pem" -in "$work/distribution-cert.pem" \
+              -passin env:IOS_DISTRIBUTION_P12_PASSWORD -passout env:IOS_DISTRIBUTION_P12_PASSWORD \
+              -keypbe PBE-SHA1-3DES -certpbe PBE-SHA1-3DES -macalg sha1 -out "$work/macos-distribution.p12"
+            security import "$work/macos-distribution.p12" -P "$IOS_DISTRIBUTION_P12_PASSWORD" \
+              -T /usr/bin/codesign -k "$keychain" > /dev/null
+            rm -f "$work/distribution-cert.pem" "$work/distribution-key.pem" "$work/macos-distribution.p12"
+          fi
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$keychain_password" "$keychain" > /dev/null
+          security list-keychains -d user -s "$keychain"
+          security find-identity -v -p codesigning "$keychain" > "$work/identities.txt"
+          grep -Eq "[[:space:]]$cert_sha1[[:space:]]+\"Apple Distribution:" "$work/identities.txt"
+          directory="$HOME/Library/Developer/Xcode/UserData/Provisioning Profiles"
+          mkdir -p "$directory"
+          profile_path="$directory/$profile_uuid.mobileprovision"
+          cp "$work/distribution.mobileprovision" "$profile_path"
+          unset IOS_DISTRIBUTION_P12_PASSWORD IOS_DISTRIBUTION_P12_BASE64 IOS_APP_STORE_PROFILE_BASE64
+          rm -f "$work/distribution.p12" "$work/distribution.mobileprovision"
+          /usr/libexec/PlistBuddy -c "Add :VoxelVedaNativeSourceCommit string $VV_IOS_SOURCE" ios/App/App/Info.plist
+          output="$RUNNER_TEMP/voxel-ios-artifacts"
+          archive="$work/VoxelVeda.xcarchive"
+          mkdir "$output"
+          xcodebuild -project ios/App/App.xcodeproj -scheme App -configuration Release -sdk iphoneos \
+            -destination 'generic/platform=iOS' -archivePath "$archive" -disableAutomaticPackageResolution \
+            DEVELOPMENT_TEAM="$IOS_TEAM" CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY="$cert_sha1" \
+            PROVISIONING_PROFILE_SPECIFIER="$profile_uuid" MARKETING_VERSION="$IOS_VERSION" \
+            CURRENT_PROJECT_VERSION="$IOS_BUILD" archive
+          verify_app() {
+            local app=$1
+            codesign --verify --deep --strict -R='anchor apple generic' "$app"
+            codesign -d --entitlements :- "$app" > "$work/entitlements.plist"
+            codesign -d --extract-certificates="$work/codesign-cert" "$app"
+            security cms -D -i "$app/embedded.mobileprovision" > "$work/embedded.plist"
+            python3 "$validation" signed "$app" "$work/entitlements.plist" "$work/embedded.plist" "$work/codesign-cert0"
+          }
+          verify_app "$archive/Products/Applications/App.app"
+          python3 - "$work/ExportOptions.plist" "$cert_sha1" "$profile_uuid" <<'PY'
+          import os
+          import plistlib
+          import sys
+          with open(sys.argv[1], 'wb') as file:
+              plistlib.dump(dict(method='app-store-connect', destination='export', signingStyle='manual',
+                                  teamID=os.environ['IOS_TEAM'], signingCertificate=sys.argv[2],
+                                  provisioningProfiles={os.environ['IOS_BUNDLE']:sys.argv[3]},
+                                  manageAppVersionAndBuildNumber=False), file)
+          PY
+          xcodebuild -exportArchive -archivePath "$archive" -exportOptionsPlist "$work/ExportOptions.plist" -exportPath "$work/export"
+          shopt -s nullglob
+          ipas=("$work/export/"*.ipa)
+          [[ ${#ipas[@]} -eq 1 ]]
+          mkdir "$work/ipa"
+          ditto -x -k "${ipas[0]}" "$work/ipa"
+          apps=("$work/ipa"/Payload/*.app)
+          [[ ${#apps[@]} -eq 1 ]]
+          verify_app "${apps[0]}"
+          cp "${ipas[0]}" "$output/VoxelVeda.ipa"
+          ditto -c -k --sequesterRsrc --keepParent "$archive" "$output/VoxelVeda.xcarchive.zip"
+          python3 - "$output" <<'PY'
+          import hashlib
+          import json
+          import os
+          import pathlib
+          import sys
+          root = pathlib.Path(sys.argv[1])
+          env = os.environ
+          checksums = {}
+          for path in root.iterdir():
+              with path.open('rb') as file:
+                  checksums[path.name] = hashlib.file_digest(file, 'sha256').hexdigest()
+          proof = dict(sourceCommit=env['VV_IOS_SOURCE'], bundleId=env['IOS_BUNDLE'], version=env['IOS_VERSION'],
+                       build=env['IOS_BUILD'], productionAPNs=True, signedArchiveVerified=True, signedIpaVerified=True,
+                       uploadedToAppStoreConnect=False, appStoreProcessingVerified=False, physicalPushReceiptVerified=False,
+                       sha256=checksums)
+          (root/'verification.json').write_text(json.dumps(proof, indent=2)+'\n')
+          PY
+      - name: Record successful signed verification without publishing the build
+        run: |
+          test -s "$RUNNER_TEMP/voxel-ios-artifacts/VoxelVeda.ipa"
+          python3 -c 'import json,sys; p=json.load(open(sys.argv[1])); assert p["signedIpaVerified"] and p["signedArchiveVerified"] and p["productionAPNs"]; print("Exact candidate signed and verified with production APNs.")' "$RUNNER_TEMP/voxel-ios-artifacts/verification.json"
+          rm -rf "$RUNNER_TEMP/voxel-ios-artifacts"
