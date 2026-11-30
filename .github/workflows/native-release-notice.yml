@@ -836,6 +836,9 @@ jobs:
               proof['status']='provider-rejected' if errors else 'outcome-uncertain'
               save();raise SystemExit('Upload was rejected or acceptance could not be established. Review the redacted outcome and App Store Connect; no automatic retry or release was performed.')
           PY
+      - name: Remove private uploader key and temporary IPA
+        if: always()
+        run: rm -rf "$RUNNER_TEMP/voxel-ios-uploader-private" "$RUNNER_TEMP/voxel-ios-submit"
       - name: Preserve redacted provider outcome only
         if: always()
         uses: actions/upload-artifact@v4
@@ -844,6 +847,3 @@ jobs:
           path: ${{ runner.temp }}/voxel-ios-submit-evidence/result.json
           if-no-files-found: ignore
           retention-days: 30
-      - name: Remove private uploader key and temporary IPA
-        if: always()
-        run: rm -rf "$RUNNER_TEMP/voxel-ios-uploader-private" "$RUNNER_TEMP/voxel-ios-submit"
