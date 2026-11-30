@@ -1048,6 +1048,9 @@ jobs:
                               refs=relation.get('data')
                               included={item.get('id'):item.get('attributes',{}) for item in page.get('included',[]) if item.get('type')=='betaGroups'}
                               if not isinstance(refs,list): raise StatusError('BETA_GROUP_ASSOCIATION_INCOMPLETE')
+                              report['buildLinkedInternalGroupCount']=sum(
+                                  included.get(item.get('id'),{}).get('isInternalGroup') is True
+                                  for item in refs if item.get('type')=='betaGroups')
                               ids=[item.get('id') for item in refs if item.get('type')=='betaGroups']
                               vv=[included[value] for value in ids if included.get(value,{}).get('name')=='VV']
                               if vv:
@@ -1062,17 +1065,15 @@ jobs:
                               report['betaGroupLookup']={'status':'read-only-checked','otherGroupNamesAndIdsEmitted':False}
                           except StatusError as error: report['betaGroupLookup']=error_summary(error)
                   try:
-                      groups=get(query_url('/v1/betaGroups',{'filter[app]':APP_ID,'filter[name]':'VV',
-                          'fields[betaGroups]':'name,isInternalGroup,hasAccessToAllBuilds','limit':'25'}))
-                      matched=[group.get('attributes',{}) for group in groups.get('data',[])
-                               if group.get('type')=='betaGroups' and group.get('attributes',{}).get('name')=='VV']
-                      if len(matched)!=1 or groups.get('links',{}).get('next'):
-                          raise StatusError('VV_GROUP_MISSING_OR_AMBIGUOUS')
-                      settings=matched[0]
-                      for field,attribute in [('vvGroupIsInternal','isInternalGroup'),('vvHasAccessToAllBuilds','hasAccessToAllBuilds')]:
-                          value=settings.get(attribute)
-                          report[field]=value if isinstance(value,bool) else None
-                  except StatusError as error: report['vvGroupSettingsLookup']=error_summary(error)
+                      groups=get(query_url('/v1/betaGroups',{'filter[app]':APP_ID,
+                          'fields[betaGroups]':'isInternalGroup,hasAccessToAllBuilds','limit':'200'}))
+                      if groups.get('links',{}).get('next') or not isinstance(groups.get('data'),list):
+                          raise StatusError('INCOMPLETE_APP_BETA_GROUPS')
+                      internal=[group.get('attributes',{}) for group in groups['data']
+                                if group.get('type')=='betaGroups' and group.get('attributes',{}).get('isInternalGroup') is True]
+                      report['appInternalGroupCount']=len(internal)
+                      report['allBuildsInternalGroupCount']=sum(group.get('hasAccessToAllBuilds') is True for group in internal)
+                  except StatusError as error: report['appBetaGroupSettingsLookup']=error_summary(error)
                   report['pollingWindowSeconds']=100
           except StatusError as error:
               report.update(status='lookup-failed',error=error_summary(error));failed=True
