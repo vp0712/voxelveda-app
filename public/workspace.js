@@ -44,7 +44,7 @@
   async function logout() {
     el('logoutButton').disabled = true;
     try {
-      const { response } = await request('/api/auth/logout', { method: 'POST' });
+      const { response } = await request('/api/auth/logout', { method: 'POST', headers: window.VVDeviceNotices?.headers?.() });
       if (!response.ok) throw new Error('logout unavailable');
       clearSavedIdentity();
       window.location.replace('/login');

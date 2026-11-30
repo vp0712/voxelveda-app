@@ -74,7 +74,8 @@ async function logout() {
   try {
     const response = await fetch('/api/auth/logout', {
       method: 'POST',
-      credentials: 'same-origin'
+      credentials: 'same-origin',
+      headers: window.VVDeviceNotices?.headers?.()
     });
     if (!response.ok) throw new Error('Logout unavailable');
     window.VoxelAvatar?.clear();

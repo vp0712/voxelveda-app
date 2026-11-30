@@ -223,7 +223,7 @@ exports.logout = async (req, res) => {
     if (credential && await revokeSession(credential.token, credential.decoded)) {
       const { id, jti } = credential.decoded;
       try {
-        await deviceNotices.onLogout({ user: { id }, session: { id: jti } }, { all: false });
+        await deviceNotices.onLogout({ user: { id }, session: { id: jti }, headers: req.headers }, { all: false });
       } catch (error) {
         console.error('DEVICE NOTICE LOGOUT SYNC:', error?.code || error?.name || 'UNKNOWN');
       }

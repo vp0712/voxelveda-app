@@ -38,6 +38,7 @@ async function checkSessionHttpLifecycle() {
   const user = { id: 56, name: 'Session fixture', email, username: 'fixture-user', password: bcrypt.hashSync(password, 4),
     role: 'staff', active: 1, session_version: 1, account_status: 'ACTIVE', mfa_enabled: 0, permissions: '[]' };
   const sessions = new Map();
+  const durableSessions = new Set();
   const hooks = [];
   const start = Date.UTC(2030, 0, 1) / 1000;
   let clock = start;
@@ -56,6 +57,10 @@ async function checkSessionHttpLifecycle() {
       assert.match(query, /FROM_UNIXTIME\(\?\)/, 'The database converts the same UTC deadline in its own session timezone.');
       const [id, user_id, hash, assurance_level, session_version, , , expires] = params;
       sessions.set(id, { id, user_id, hash, assurance_level, session_version, expires, expires_at: new Date(expires * 1000) });
+      // Resolving the storage operation represents the autocommit boundary.
+      // A hook started without awaiting createSession must observe not durable.
+      await Promise.resolve();
+      durableSessions.add(id);
     } else if (query.startsWith('SELECT id, user_id, assurance_level')) {
       const [id, hash, userId] = params;
       const row = sessions.get(id);
@@ -88,8 +93,11 @@ async function checkSessionHttpLifecycle() {
     if (target === path.join(root, 'services/botChallengeService')) return { botChallenge: () => (_req, _res, next) => next() };
     if (target === path.join(root, 'middleware/securityMiddleware')) return { csrfProtection, authRateLimit: () => (_req, _res, next) => next() };
     if (target === path.join(root, 'services/deviceNoticeService')) return {
-      onSignIn: async (_req, id) => hooks.push({ signIn: id }),
-      onLogout: async ({ user: member, session: active }, options) => hooks.push({ logout: member.id, session: active.id, all: options.all })
+      onSignIn: async (req, id, sessionId) => hooks.push({ signIn: id, session: sessionId,
+        durable: durableSessions.has(sessionId), user: sessions.get(sessionId)?.user_id,
+        assurance: sessions.get(sessionId)?.assurance_level, priorRequestSession: req.session?.id }),
+      onLogout: async ({ user: member, session: active, headers }, options) => hooks.push({ logout: member.id, session: active.id,
+        all: options.all, installation: headers?.['x-vv-installation'], revoked: sessions.get(active.id)?.revoke_reason })
     };
     return originalLoad.apply(this, arguments);
   };
@@ -143,6 +151,7 @@ async function checkSessionHttpLifecycle() {
   }
   const jwtBody = (value) => jwt.verify(value, secret, { algorithms: ['HS256'] });
   async function signIn() {
+    const beforeHooks = hooks.length;
     const result = await request('/api/auth/login', { method: 'POST', body: { email, password } });
     assert.equal(result.status, 200, result.contents);
     assert.equal(JSON.parse(result.contents).user.id, user.id);
@@ -153,6 +162,10 @@ async function checkSessionHttpLifecycle() {
     }
     assert.doesNotMatch(result.cookieHeaders.find((cookie) => cookie.startsWith(resumeName + '=')), /Domain=/i,
       'The durable cookie is host-only even when the deployment configures a shared domain for the legacy cookie.');
+    const created = jwtBody(result.cookies[resumeName]);
+    assert.equal(hooks.length, beforeHooks + 1, 'Each completed password login synchronizes its installation once.');
+    assert.deepEqual(hooks.at(-1), { signIn: user.id, session: created.jti, durable: true, user: user.id,
+      assurance: 1, priorRequestSession: undefined }, 'The shared sign-in hook receives the newly persisted session, not a previous request session.');
     return result.cookies;
   }
 
@@ -212,11 +225,13 @@ async function checkSessionHttpLifecycle() {
 
     const signedOut = await signIn();
     const id = jwtBody(signedOut[resumeName]).jti;
-    const logout = await request('/api/auth/logout', { jar: { [resumeName]: signedOut[resumeName] }, method: 'POST' });
+    const installation = 'f636ed0e-1597-44ff-9245-4e571ef43903';
+    const logout = await request('/api/auth/logout', { jar: { [resumeName]: signedOut[resumeName] }, method: 'POST',
+      headers: { 'X-VV-Installation': installation, 'X-VV-Installation-Key': 'A'.repeat(43) } });
     assert.equal(logout.status, 200);
     assert.deepEqual(logout.cookies, { vv_session: '', [resumeName]: '' });
     assert.equal(sessions.get(id).revoke_reason, 'LOGOUT');
-    assert.deepEqual(hooks.at(-1), { logout: user.id, session: id, all: false });
+    assert.deepEqual(hooks.at(-1), { logout: user.id, session: id, all: false, installation, revoked:'LOGOUT' });
     assert.equal((await request('/api/auth/me', { jar: signedOut })).status, 401);
 
     const remote = await signIn();
@@ -227,6 +242,25 @@ async function checkSessionHttpLifecycle() {
     assert.equal((await request('/api/auth/me', { jar: { [resumeName]: remote[resumeName] } })).status, 401);
     user.session_version += 1;
     assert.equal((await request('/api/auth/me', { jar: other })).status, 401, 'Account security version invalidates both credentials.');
+
+    // Exercise the same helper invoked after successful MFA verification. This
+    // fixture starts after verification; it does not bypass or test a TOTP code.
+    const completedMfa = require('../services/authSessionService').createAuthenticatedSession;
+    const cookies = {};
+    const previousSession = crypto.randomUUID();
+    const verified = await completedMfa({ user: { ...user, role: 'admin' }, assuranceLevel: 2,
+      req: { headers: {}, hostname: 'app.voxelveda.com', secure: true, session: { id: previousSession },
+        ip: '127.0.0.1', get: () => 'synthetic-post-MFA-fixture' },
+      res: { cookie(name, value) { cookies[name] = value; } } });
+    const privileged = jwtBody(cookies[resumeName]);
+    assert.equal(verified.sessionId, privileged.jti);
+    assert.notEqual(verified.sessionId, previousSession);
+    assert.deepEqual(hooks.at(-1), { signIn: user.id, session: verified.sessionId, durable: true, user: user.id,
+      assurance: 2, priorRequestSession: previousSession }, 'Post-MFA installation sync receives the new durable session even if req.session contains an older ID.');
+    assert.equal(privileged.exp, clock + 2 * 3600, 'A same-account reattachment must retain the privileged two-hour maximum despite a four-day deployment override.');
+    assert.equal(sessions.get(verified.sessionId).expires, privileged.exp);
+    assert.equal(sessions.get(verified.sessionId).session_version, user.session_version);
+    assert.equal(jwtBody(cookies.vv_session).exp, clock + 900, 'The short access cookie keeps its original fifteen-minute limit.');
   } finally {
     Module._load = originalLoad;
     Date.now = prevNow;
@@ -238,7 +272,7 @@ async function checkSessionHttpLifecycle() {
 }
 
 checkSessionHttpLifecycle().then(() => {
-  console.log('Authentication lifecycle tests passed (96h boundary, renewal, restart, transport outage, logout, revocation and deep-link return).');
+  console.log('Authentication lifecycle tests passed (96h/2h boundaries, durable new-session installation hooks for password/post-MFA sessions, renewal, restart, transport outage, logout, revocation and deep-link return).');
 }).catch((error) => {
   console.error(error);
   process.exitCode = 1;

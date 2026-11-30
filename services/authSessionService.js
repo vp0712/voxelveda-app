@@ -29,7 +29,7 @@ async function createAuthenticatedSession({ user, req, res, assuranceLevel = 1 }
     assuranceLevel, expiresAt, req
   });
   try {
-    await deviceNotices.onSignIn(req, user.id);
+    await deviceNotices.onSignIn(req, user.id, sessionId);
   } catch (error) {
     console.error('DEVICE NOTICE SIGN-IN SYNC:', error?.code || error?.name || 'UNKNOWN');
   }

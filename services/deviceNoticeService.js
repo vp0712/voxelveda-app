@@ -13,8 +13,8 @@ const clearBinding = 'owner_id=NULL,owner_session_version=NULL,owner_session_id=
 const liveUser = "u.active=1 AND u.deleted_at IS NULL AND UPPER(COALESCE(u.account_status,'')) NOT IN ('LOCKED','SUSPENDED','DISABLED','TERMINATED') AND LOWER(u.role) IN ('admin','super_admin')";
 
 function deviceKey(req) {
-  const id = req.headers['x-vv-installation'];
-  const secret = req.headers['x-vv-installation-key'];
+  const id = req.headers?.['x-vv-installation'];
+  const secret = req.headers?.['x-vv-installation-key'];
   return installationId.test(id || '') && validBase64Url(secret, 32) ? { id, hash: sha(secret) } : null;
 }
 function destinationFingerprint(platform, destination) {
@@ -80,10 +80,13 @@ async function reattachBinding(key, userId, sessionId) {
       AND s.revoked_at IS NULL AND s.user_id=d.owner_id AND s.session_version=u.session_version)`,
   [sessionId, key.id, key.hash, userId]);
 }
-async function onSignIn(req, actorId) {
+async function onSignIn(req, actorId, sessionId) {
   const key = deviceKey(req);
   if (!key) return;
-  try { await attendance.clearInstallationBinding(key); await reconcileBinding(key, actorId); }
+  try {
+    await reconcileBinding(key, actorId);
+    if (sessionId) await attendance.reattachAttendance(key, { user:{id:actorId}, session:{id:sessionId} });
+  }
   catch (error) {
     if (error?.code !== 'ER_NO_SUCH_TABLE') console.warn('Device notice account switch cleanup failed', error.code || 'NOTICE_STORAGE_ERROR');
   }
@@ -113,6 +116,8 @@ async function onLogout(req, { all = false } = {}) {
       await db.query(`UPDATE notice_installations SET ${clearBinding} WHERE owner_id=?`, [req.user.id]);
       return;
     }
+    const key = deviceKey(req);
+    if (key) await attendance.clearAttendanceForLogout(key,req);
     await db.query(`UPDATE notice_installations SET ${clearBinding}
       WHERE owner_session_id=? AND owner_id=? AND retain_after_logout=0`, [req.session.id, req.user.id]);
     // Detach only the specially opted-in binding. An expired, revoked or
