@@ -145,24 +145,36 @@ const teamJoins = `JOIN users u ON u.id=d.owner_id LEFT JOIN auth_sessions s ON 
   JOIN ai_team_preferences p ON p.user_id=u.id AND p.push_enabled=1
   JOIN ai_team_recipients r ON r.user_id=u.id`;
 
+async function insertNoticeCandidates(kind, candidates) {
+  if (!candidates.length) return;
+  // The read orders by numeric source ID. A stable sort groups by installation
+  // so concurrent batches acquire write locks in primary-key order.
+  candidates.sort((a,b) => a.installation_id.localeCompare(b.installation_id));
+  await db.query('INSERT IGNORE INTO notice_deliveries (installation_id,kind,source_id) VALUES ?',
+    [candidates.map(row => [row.installation_id,kind,row.source_id])]);
+}
 async function materialize(platforms, ids) {
   const platformList = platforms.map(() => '?').join(',');
-  await db.query(`INSERT IGNORE INTO notice_deliveries (installation_id,kind,source_id)
-    SELECT d.id,'release',r.id FROM notice_installations d JOIN notice_releases r ON r.platform=d.platform
+  // Candidate reads do not hold queue locks during insertion. The primary
+  // key prevents duplicate rows, and verification still runs after claim.
+  const [releases] = await db.query(`SELECT d.id AS installation_id,CAST(r.id AS CHAR) AS source_id
+    FROM notice_installations d JOIN notice_releases r ON r.platform=d.platform
     LEFT JOIN notice_deliveries q ON q.installation_id=d.id AND q.kind='release' AND q.source_id=r.id
     WHERE d.platform IN (${platformList}) AND d.release_opt_in=1 AND d.destination_hash IS NOT NULL
       AND d.last_seen_at>=UTC_TIMESTAMP()-INTERVAL ${staleAfterDays} DAY
       AND r.verified_at>=d.opted_in_at AND r.verified_at>=UTC_TIMESTAMP()-INTERVAL 7 DAY AND q.installation_id IS NULL
     ORDER BY r.id,d.id LIMIT 100`, platforms);
+  await insertNoticeCandidates('release',releases);
   if (!ids.length) return;
-  await db.query(`INSERT IGNORE INTO notice_deliveries (installation_id,kind,source_id)
-    SELECT d.id,'team',r.event_id FROM notice_installations d ${teamJoins}
+  const [team] = await db.query(`SELECT d.id AS installation_id,CAST(r.event_id AS CHAR) AS source_id
+    FROM notice_installations d ${teamJoins}
     LEFT JOIN notice_deliveries q ON q.installation_id=d.id AND q.kind='team' AND q.source_id=r.event_id
     WHERE d.platform IN (${platformList}) AND d.owner_id IN (${ids.map(() => '?').join(',')}) AND ${validTeam}
       AND d.destination_hash IS NOT NULL AND d.last_seen_at>=UTC_TIMESTAMP()-INTERVAL ${staleAfterDays} DAY
       AND r.created_at>=d.bound_at AND r.created_at>=p.push_enabled_at
       AND r.created_at>=UTC_TIMESTAMP()-INTERVAL 1 DAY AND q.installation_id IS NULL
     ORDER BY r.event_id,d.id LIMIT 100`, [...platforms, ...ids]);
+  await insertNoticeCandidates('team',team);
 }
 async function verifyCandidate(row, ids) {
   const [rows] = await db.query(`SELECT d.* FROM notice_installations d WHERE d.id=? AND d.destination_hash IS NOT NULL
@@ -192,7 +204,7 @@ async function dispatchDeviceNotices(env = process.env, send = sendDeviceNotice)
   await db.query(`UPDATE notice_deliveries SET status='uncertain',provider_code='CLAIM_EXPIRED'
     WHERE status='sending' AND claim_at<UTC_TIMESTAMP()-INTERVAL 5 MINUTE LIMIT 100`);
   await materialize(enabled, ids);
-  const [rows] = await db.query(`SELECT installation_id,kind,source_id,attempts FROM notice_deliveries
+  const [rows] = await db.query(`SELECT installation_id,kind,CAST(source_id AS CHAR) AS source_id,attempts FROM notice_deliveries
     WHERE status='queued' AND next_attempt_at<=UTC_TIMESTAMP(3) ORDER BY next_attempt_at LIMIT 12`);
   for (const row of rows) {
     const key = [row.installation_id, row.kind, row.source_id];

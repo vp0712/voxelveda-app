@@ -232,6 +232,7 @@ async function materialize(platforms) {
       AND ${notificationSource} AND q.installation_id IS NULL
     ORDER BY n.id,d.id LIMIT 100`,platforms);
   if (candidates.length) {
+    candidates.sort((a,b)=>a.installation_id.localeCompare(b.installation_id));
     await pool.query(`INSERT IGNORE INTO notice_attendance_deliveries (installation_id,notification_id,binding_id) VALUES ?`,
       [candidates.map(row=>[row.installation_id,row.notification_id,row.binding_id])]);
   }
