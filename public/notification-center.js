@@ -30,7 +30,7 @@
     return accountEpoch;
   }
   function refreshAccountNotices(){
-    if(panel)Promise.resolve().then(()=>{void refreshCount();void refreshTeamStatus();void followTeamNotice();});
+    if(panel)Promise.resolve().then(()=>{void refreshCount();void refreshTeamStatus();void followTeamNotice();void followAttendanceNotice();});
   }
   function sameAccount(epoch){return checkAccount()===epoch;}
   function accountChanged(){return Object.assign(new Error('Your account changed. Reopen notifications for your current account.'),{code:'NOTIFICATION_ACCOUNT_CHANGED'});}
@@ -418,6 +418,27 @@
     const remaining=new URLSearchParams(location.search);remaining.delete('team_activity');
     const query=remaining.toString();window.history?.replaceState(window.history.state,'',location.pathname+(query?'?'+query:'')+location.hash);
   }
+  async function openFromAttendanceNotice() {
+    if(!init())return false;
+    const epoch=checkAccount();
+    try {
+      // Push data is deliberately generic. Resolve the signed-in account and
+      // load its permitted notifications instead of trusting payload records.
+      const current=await requestJson('/api/auth/me');
+      if(!sameAccount(epoch) || !Number.isSafeInteger(Number(current.user?.id)) || Number(current.user.id)<1)return false;
+      if(document.querySelector('[data-native-dirty="true"], [data-native-request-state="pending"]'))return false;
+      if(profileUserId!==String(current.user.id)){
+        profileUserId=String(current.user.id);checkAccount();
+      }
+      await open(triggers().find(trigger=>!trigger.hidden && trigger.getClientRects().length));
+      return state.open;
+    }catch{return false;}
+  }
+  async function followAttendanceNotice() {
+    if(new URLSearchParams(location.search).get('attendance_alert')!=='1' || !await openFromAttendanceNotice())return;
+    const remaining=new URLSearchParams(location.search);remaining.delete('attendance_alert');
+    const query=remaining.toString();window.history?.replaceState(window.history.state,'',location.pathname+(query?'?'+query:'')+location.hash);
+  }
   function init() {
     if(started)return Boolean(panel);
     panel=document.querySelector('[data-notification-panel],#notificationPanel,#staffNotificationPanel');if(!panel)return false;started=true;
@@ -433,7 +454,7 @@
     document.addEventListener('keydown',event=>{if(!state.open)return;if(event.key==='Escape'){event.preventDefault();event.stopImmediatePropagation();close('escape');return;}if(event.key==='Tab'){const controls=[...panel.querySelectorAll('button,[tabindex="0"]')].filter(el=>!el.disabled && !el.hidden && el.getClientRects().length),first=controls[0],last=controls.at(-1);if(event.shiftKey && (document.activeElement===first || !panel.contains(document.activeElement))){event.preventDefault();last?.focus();}else if(!event.shiftKey && (document.activeElement===last || !panel.contains(document.activeElement))){event.preventDefault();first?.focus();}}},true);
     window.addEventListener('resize',position);window.addEventListener('pagehide',()=>{close('navigation');closeTeam('navigation');});
     document.addEventListener('visibilitychange',()=>{if(!document.hidden){void refreshCount();void refreshTeamStatus();}});
-    addTeamTriggers();badges();void refreshCount();void refreshTeamStatus();void followTeamNotice();
+    addTeamTriggers();badges();void refreshCount();void refreshTeamStatus();void followTeamNotice();void followAttendanceNotice();
     const selected=new URLSearchParams(location.search).get('notification_id'),epoch=checkAccount();if(/^[1-9]\d{0,15}$/.test(selected || ''))void api('/'+selected+'/target').then(result=>sameAccount(epoch)?openSpecific(result,selected):undefined).catch(error=>{if(sameAccount(epoch))window.showToast?.(error.message);});
     return true;
   }
@@ -445,7 +466,7 @@
     preferenceReload=load;
     await load();if(location.hash==='#notifications')section.scrollIntoView({block:'start'});
   }
-  window.VoxelNotificationCenter={open,toggle,close,refresh,refreshCount,get ready(){return Boolean(panel);}};
+  window.VoxelNotificationCenter={open,toggle,close,refresh,refreshCount,openFromAttendanceNotice,get ready(){return Boolean(panel);}};
   window.VoxelAITeam={openFromNotice};
   window.addEventListener('vv:avatar-clear',event=>{
     profileUserId='';resetAccount();

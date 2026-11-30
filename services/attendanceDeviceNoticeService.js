@@ -1,0 +1,192 @@
+'use strict';
+
+const pool = require('../config/db');
+const { randomUUID } = require('node:crypto');
+const { hasPermission } = require('./authorizationService');
+const { canReviewAttendanceNotices } = require('./notificationService');
+const { configured, sendDeviceNotice } = require('./devicePushTransport');
+const { normalizeDestination, noticePayload } = require('./deviceNoticePolicy');
+
+const nativePlatforms = ['android', 'ios'];
+const liveUser = "u.active=1 AND u.deleted_at IS NULL AND UPPER(COALESCE(u.account_status,'')) NOT IN ('LOCKED','SUSPENDED','DISABLED','TERMINATED')";
+const liveSession = `s.user_id=b.user_id AND s.session_version=b.session_version AND u.session_version=b.session_version
+  AND s.revoked_at IS NULL AND s.expires_at>NOW()`;
+const sessionJoin = 'JOIN auth_sessions s ON CAST(s.id AS BINARY)=CAST(b.session_id AS BINARY)';
+const notificationSource = `UPPER(n.linked_module)='ATTENDANCE_ACTION' AND UPPER(n.category)='HR'
+  AND n.type IN ('ATTENDANCE_BREAK_START','ATTENDANCE_BREAK_END','ATTENDANCE_CHECK_OUT')
+  AND n.event_key IS NOT NULL AND n.deleted_at IS NULL AND n.dismissed_at IS NULL AND n.is_read=0
+  AND (n.expires_at IS NULL OR n.expires_at>NOW())
+  AND n.linked_record_id REGEXP '^[1-9][0-9]{0,15}$'
+  AND n.id>b.notification_floor_id`;
+const sourceJoins = `JOIN notifications n ON n.user_id=b.user_id
+  JOIN staff_attendance a ON a.id=CASE WHEN n.linked_record_id REGEXP '^[1-9][0-9]{0,15}$'
+    THEN CAST(n.linked_record_id AS UNSIGNED) ELSE NULL END AND IFNULL(a.deleted,0)=0`;
+
+function validKey(key) {
+  return Boolean(typeof key?.id === 'string' && /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(key.id) &&
+    typeof key.hash === 'string' && /^[a-f0-9]{64}$/.test(key.hash));
+}
+function interactive(req) {
+  return Boolean(Number.isSafeInteger(Number(req?.user?.id)) && Number(req.user.id)>0 &&
+    typeof req.session?.id === 'string' && req.session.id.length>0 && req.session.id.length<=36 &&
+    req.authType!=='api_token' && !req.securityContext?.impersonation && !req.securityContext?.breakGlass &&
+    hasPermission(req.user,'VIEW_ATTENDANCE'));
+}
+async function currentUser(db,req,lock=false) {
+  if (!interactive(req)) return null;
+  const [[user]]=await db.query(`SELECT u.id,u.role,u.permissions,u.session_version FROM users u
+    WHERE u.id=? AND ${liveUser}${lock?' FOR UPDATE':''}`,[Number(req.user.id)]);
+  if (!user || !hasPermission(user,'VIEW_ATTENDANCE')) return null;
+  const [[session]]=await db.query(`SELECT id FROM auth_sessions WHERE id=? AND user_id=? AND session_version=?
+    AND revoked_at IS NULL AND expires_at>NOW()${lock?' FOR UPDATE':''}`,
+  [req.session.id,user.id,user.session_version]);
+  return session ? user : null;
+}
+async function clearUnneededDestination(db,installationId) {
+  await db.query(`UPDATE notice_installations d SET d.destination_hash=NULL,d.destination=NULL
+    WHERE d.id=? AND d.release_opt_in=0 AND d.owner_id IS NULL
+    AND NOT EXISTS (SELECT 1 FROM notice_attendance_bindings b WHERE b.installation_id=d.id)`,[installationId]);
+}
+async function attendanceStatus(key,req) {
+  if (!validKey(key) || !interactive(req)) return false;
+  const user=await currentUser(pool,req);
+  if (!user) return false;
+  const [[row]]=await pool.query(`SELECT b.installation_id FROM notice_attendance_bindings b
+    JOIN notice_installations d ON d.id=b.installation_id JOIN users u ON u.id=b.user_id ${sessionJoin}
+    WHERE d.id=? AND d.secret_hash=? AND d.platform IN ('android','ios') AND d.destination_hash IS NOT NULL
+    AND b.user_id=? AND CAST(b.session_id AS BINARY)=CAST(? AS BINARY)
+    AND ${liveUser} AND ${liveSession}`,[key.id,key.hash,user.id,req.session.id]);
+  return Boolean(row);
+}
+async function bindAttendance(key,req) {
+  if (!validKey(key) || !interactive(req)) return false;
+  const db=await pool.getConnection();
+  try {
+    await db.beginTransaction();
+    const user=await currentUser(db,req,true);
+    if (!user) { await db.rollback(); return false; }
+    const [[device]]=await db.query('SELECT id,platform,destination_hash,destination FROM notice_installations WHERE id=? AND secret_hash=? FOR UPDATE',[key.id,key.hash]);
+    if (!device || !nativePlatforms.includes(device.platform) || !device.destination_hash) { await db.rollback(); return false; }
+    let destination;
+    try { destination=normalizeDestination(device.platform,typeof device.destination==='string'?JSON.parse(device.destination):device.destination); } catch {}
+    if (!destination) { await db.rollback(); return false; }
+    await db.query('UPDATE notice_installations SET last_seen_at=UTC_TIMESTAMP(3) WHERE id=?',[device.id]);
+    const [[before]]=await db.query('SELECT * FROM notice_attendance_bindings WHERE installation_id=? FOR UPDATE',[device.id]);
+    if (before && Number(before.user_id)===Number(user.id) && before.session_id===req.session.id && Number(before.session_version)===Number(user.session_version)) {
+      await db.commit(); return true;
+    }
+    // A locking PK boundary waits for in-flight inserts at the latest source
+    // row and fences new inserts until opt-in commits. Already committed and
+    // earlier pending source rows cannot become a notification backfill.
+    const [[floor]]=await db.query('SELECT CAST(id AS CHAR) notification_floor_id FROM notifications ORDER BY id DESC LIMIT 1 FOR UPDATE');
+    const floorId=String(floor?.notification_floor_id??'0');
+    if (!/^\d+$/.test(floorId)) throw new Error('Attendance notification boundary is unavailable.');
+    await db.query(`INSERT INTO notice_attendance_bindings
+      (installation_id,binding_id,user_id,session_id,session_version,notification_floor_id,opted_in_at)
+      VALUES(?,?,?,?,?,?,UTC_TIMESTAMP(3)) ON DUPLICATE KEY UPDATE binding_id=VALUES(binding_id),user_id=VALUES(user_id),
+      session_id=VALUES(session_id),session_version=VALUES(session_version),notification_floor_id=VALUES(notification_floor_id),opted_in_at=VALUES(opted_in_at)`,
+    [device.id,randomUUID(),user.id,req.session.id,user.session_version,floorId]);
+    await db.commit(); return true;
+  } catch(error) { await db.rollback(); throw error; }
+  finally { db.release(); }
+}
+async function unlinkAttendance(key,req) {
+  if (!validKey(key) || !interactive(req)) return false;
+  const db=await pool.getConnection();
+  try {
+    await db.beginTransaction();
+    const user=await currentUser(db,req,true);
+    if (!user) { await db.rollback(); return false; }
+    const [[device]]=await db.query('SELECT id,platform FROM notice_installations WHERE id=? AND secret_hash=? FOR UPDATE',[key.id,key.hash]);
+    if (!device || !nativePlatforms.includes(device.platform)) { await db.rollback(); return false; }
+    // A new account cannot use opt-out to claim or alter another owner's consent.
+    const [result]=await db.query('DELETE FROM notice_attendance_bindings WHERE installation_id=? AND user_id=?',[device.id,user.id]);
+    const [[foreign]]=await db.query('SELECT user_id FROM notice_attendance_bindings WHERE installation_id=?',[device.id]);
+    if (foreign) { await db.rollback(); return false; }
+    await clearUnneededDestination(db,device.id);
+    await db.commit(); return Boolean(result.affectedRows || !foreign);
+  } catch(error) { await db.rollback(); throw error; }
+  finally { db.release(); }
+}
+async function clearInstallationBinding(key,actorId=null) {
+  if (!validKey(key)) return;
+  await pool.query(`DELETE b FROM notice_attendance_bindings b JOIN notice_installations d ON d.id=b.installation_id
+    WHERE d.id=? AND d.secret_hash=?${actorId==null?'':' AND b.user_id<>?'}`,[key.id,key.hash,...(actorId==null?[]:[Number(actorId)])]);
+}
+async function clearUserBindings(req,{all=false}={}) {
+  if (!req?.user?.id || !all && !req.session?.id) return;
+  const [rows]=await pool.query(`SELECT installation_id FROM notice_attendance_bindings WHERE user_id=?${all?'':' AND session_id=?'}`,
+    [Number(req.user.id),...(all?[]:[req.session.id])]);
+  await pool.query(`DELETE FROM notice_attendance_bindings WHERE user_id=?${all?'':' AND session_id=?'}`,
+    [Number(req.user.id),...(all?[]:[req.session.id])]);
+  for (const row of rows) await clearUnneededDestination(pool,row.installation_id);
+}
+async function clearDeadBinding(installationId) {
+  await pool.query(`DELETE b FROM notice_attendance_bindings b JOIN notice_installations d ON d.id=b.installation_id
+    WHERE d.id=? AND d.destination_hash IS NULL`,[installationId]);
+}
+async function clearDisabledBindings() {
+  await pool.query(`DELETE b FROM notice_attendance_bindings b JOIN notice_installations d ON d.id=b.installation_id
+    WHERE d.destination_hash IS NULL`);
+}
+async function materialize(platforms) {
+  await pool.query(`INSERT IGNORE INTO notice_attendance_deliveries (installation_id,notification_id,binding_id)
+    SELECT d.id,n.id,b.binding_id FROM notice_attendance_bindings b
+    JOIN notice_installations d ON d.id=b.installation_id JOIN users u ON u.id=b.user_id ${sessionJoin} ${sourceJoins}
+    LEFT JOIN notice_attendance_deliveries q ON q.installation_id=d.id AND q.notification_id=n.id
+    WHERE d.platform IN (${platforms.map(()=>'?').join(',')}) AND d.destination_hash IS NOT NULL
+      AND d.last_seen_at>=UTC_TIMESTAMP()-INTERVAL 120 DAY AND ${liveUser} AND ${liveSession}
+      AND ${notificationSource} AND q.installation_id IS NULL
+    ORDER BY n.id,d.id LIMIT 100`,platforms);
+}
+async function verifyCandidate(row) {
+  const [[candidate]]=await pool.query(`SELECT d.id,d.platform,d.destination,d.destination_hash,u.id AS user_id,u.role,u.permissions,
+      a.user_id AS attendance_user_id FROM notice_attendance_bindings b
+    JOIN notice_installations d ON d.id=b.installation_id JOIN users u ON u.id=b.user_id ${sessionJoin} ${sourceJoins}
+    WHERE d.id=? AND n.id=? AND b.binding_id=? AND d.platform IN ('android','ios')
+      AND d.destination_hash IS NOT NULL AND d.last_seen_at>=UTC_TIMESTAMP()-INTERVAL 120 DAY
+      AND ${liveUser} AND ${liveSession} AND ${notificationSource}`,[row.installation_id,row.notification_id,row.binding_id]);
+  if (!candidate) return null;
+  const user={id:candidate.user_id,role:candidate.role,permissions:candidate.permissions};
+  if (!hasPermission(user,'VIEW_ATTENDANCE')) return null;
+  if (Number(candidate.attendance_user_id)!==Number(user.id) && !canReviewAttendanceNotices(user)) return null;
+  return candidate;
+}
+async function disableDeadDestination(device) {
+  const [result]=await pool.query(`UPDATE notice_installations SET destination_hash=NULL,destination=NULL,release_opt_in=0,opted_in_at=NULL,
+    owner_id=NULL,owner_session_version=NULL,owner_session_id=NULL,retain_after_logout=0,bound_at=NULL
+    WHERE id=? AND destination_hash=?`,[device.id,device.destination_hash]);
+  if (result.affectedRows) await clearDeadBinding(device.id);
+}
+async function dispatchAttendanceNotices(env=process.env,send=sendDeviceNotice) {
+  const enabled=nativePlatforms.filter(platform=>configured(platform,env));
+  if (!enabled.length) return;
+  await pool.query(`UPDATE notice_attendance_deliveries SET status='uncertain',provider_code='CLAIM_EXPIRED'
+    WHERE status='sending' AND claim_at<UTC_TIMESTAMP()-INTERVAL 5 MINUTE LIMIT 100`);
+  await materialize(enabled);
+  const [rows]=await pool.query(`SELECT installation_id,CAST(notification_id AS CHAR) AS notification_id,binding_id,attempts FROM notice_attendance_deliveries
+    WHERE status='queued' AND next_attempt_at<=UTC_TIMESTAMP(3) ORDER BY next_attempt_at,notification_id LIMIT 12`);
+  for (const row of rows) {
+    const key=[row.installation_id,row.notification_id],claim=randomUUID();
+    const [claimed]=await pool.query(`UPDATE notice_attendance_deliveries SET status='sending',claim_id=?,claim_at=UTC_TIMESTAMP(3),attempts=attempts+1
+      WHERE installation_id=? AND notification_id=? AND status='queued' AND next_attempt_at<=UTC_TIMESTAMP(3)`,[claim,...key]);
+    if (!claimed.affectedRows) continue;
+    const device=await verifyCandidate(row);
+    if (device && !enabled.includes(device.platform)) {
+      await pool.query(`UPDATE notice_attendance_deliveries SET status='queued',attempts=attempts-1,next_attempt_at=DATE_ADD(UTC_TIMESTAMP(3),INTERVAL 10 MINUTE)
+        WHERE installation_id=? AND notification_id=? AND claim_id=? AND status='sending'`,[...key,claim]);
+      continue;
+    }
+    let destination;
+    try { destination=device&&normalizeDestination(device.platform,typeof device.destination==='string'?JSON.parse(device.destination):device.destination); } catch {}
+    const result=!device?{status:'skipped',code:'NO_LONGER_ELIGIBLE'}:!destination?{status:'failed',code:'DESTINATION_INVALID',dead:true}:
+      await send(device.platform,destination,noticePayload('attendance',row.notification_id),env);
+    const status=result.status==='retry'?(Number(row.attempts)<3?'queued':'failed'):result.status;
+    await pool.query(`UPDATE notice_attendance_deliveries SET status=?,provider_code=?,next_attempt_at=DATE_ADD(UTC_TIMESTAMP(3),INTERVAL ? SECOND)
+      WHERE installation_id=? AND notification_id=? AND claim_id=? AND status='sending'`,
+    [status,result.code,60*(2**Number(row.attempts)),...key,claim]);
+    if (result.dead && device) await disableDeadDestination(device);
+  }
+}
+
+module.exports={attendanceStatus,bindAttendance,unlinkAttendance,clearInstallationBinding,clearUserBindings,clearDeadBinding,clearDisabledBindings,dispatchAttendanceNotices};

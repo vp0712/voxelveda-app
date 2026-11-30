@@ -159,7 +159,7 @@ async function routeBoundaries() {
   }
   assert.deepEqual(effects, { database: 0, schemas: 0, routes: 0 }, 'Retired routes cannot touch a database, provider or retained API handler');
 
-  for (const url of ['/dashboard?section=account', '/security?tab=sessions', '/profile', '/admin', '/client', '/portal/viewer', '/quality', '/shop-floor', '/invoice/view', '/careers-admin', '/employee-id']) {
+  for (const url of ['/dashboard?section=account', '/dashboard?attendance_alert=1', '/security?tab=sessions', '/profile', '/admin', '/client', '/portal/viewer', '/quality', '/shop-floor', '/invoice/view', '/careers-admin', '/employee-id']) {
     const result = await request(app, url);
     assert.equal(result.status, 302);
     assert.equal(result.headers.location, `/login?returnTo=${encodeURIComponent(url)}`);
@@ -198,6 +198,8 @@ async function routeBoundaries() {
 
   const authenticated = { headers: { cookie: `vv_session=${testToken}` } };
   assert.equal((await request(app,'/dashboard',authenticated)).headers.location,'/client','original role home is restored');
+  assert.equal((await request(app,'/dashboard?attendance_alert=1&team_activity=1&url=//example.invalid',authenticated)).headers.location,
+    '/client?team_activity=1&attendance_alert=1','notification taps preserve only the supported portal hints');
   const workspace = await request(app, '/account', authenticated);
   assert.equal(workspace.status, 200);
   assert.doesNotMatch(workspace.body, /workspaceRfqForm|rfqSubmit|projectQuantity|Submit request/);

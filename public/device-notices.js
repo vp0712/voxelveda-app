@@ -1,12 +1,13 @@
-/* Device release subscriptions and explicitly enrolled, generic AI Team alerts. */
+/* Separately enrolled release, AI Team and signed-in attendance device alerts. */
 (() => {
   'use strict';
   const api = '/api/device-notices';
   const keyName = 'vv.noticeInstallation.v1';
-  const landing = { release: '/updates', team: '/dashboard?team_activity=1' };
+  const landing = { release: '/updates', team: '/dashboard?team_activity=1', attendance: '/dashboard?attendance_alert=1' };
   const native = () => window.VVNativeDevicePush;
   let device, configuration, platform, busy = false;
   let loggedIn = false;
+  let attendance = { loaded: false, enabled: false, eligible: false, error: '' };
   let settings;
   let initialized = false;
 
@@ -104,8 +105,27 @@
     }
     device.eligible = eligible;
   }
+  function acceptAttendance(value) {
+    attendance = { loaded: true, enabled: value?.enabled === true, eligible: value?.eligible === true, error: '' };
+  }
+  async function refreshAttendance() {
+    if (!loggedIn || !platform.native) {
+      attendance = { loaded: false, enabled: false, eligible: false, error: '' };
+      return;
+    }
+    try { acceptAttendance(await call('/installation/attendance')); }
+    catch (error) {
+      attendance = { loaded: false, enabled: false, eligible: false, error: error.status === 401 || error.status === 403
+        ? 'Sign in with your authorised account to manage attendance alerts.'
+        : 'Could not check attendance alerts. Retry before changing this device.' };
+    }
+  }
+  async function reloadInstallation() {
+    const eligible = device?.eligible;
+    device = { ...await call('/installation'), eligible };
+  }
   async function unsubscribeWhenUnused() {
-    if (device.registered) return;
+    if (device.registered || device.release_opt_in || device.team_linked || attendance.enabled) return;
     try {
       if (platform.native) await native()?.unregister?.();
       else if (webAvailable()) {
@@ -189,20 +209,33 @@
     if (direct && document.querySelector('[data-native-request-state="pending"]')) direct = false;
     if (direct) {
       if (document.querySelector('[data-native-dirty="true"]')) {
-        offerNavigation(landing[kind], kind === 'release' ? 'View the update?' : 'Open AI Team activity?');
+        offerNavigation(landing[kind], navigationTitle(kind));
+      } else if (kind === 'attendance' && window.VoxelNotificationCenter?.openFromAttendanceNotice) {
+        // The authenticated notification centre rechecks the current session;
+        // no record identity or private details come from the push payload.
+        const fallback = () => {
+          if (document.querySelector('[data-native-dirty="true"], [data-native-request-state="pending"]')) offerNavigation(landing.attendance, navigationTitle(kind));
+          else location.assign(landing.attendance);
+        };
+        void Promise.resolve(window.VoxelNotificationCenter.openFromAttendanceNotice()).then(opened => {
+          if (!opened) fallback();
+        }).catch(fallback);
       } else location.assign(landing[kind]);
       return;
     }
     if (document.querySelector('[data-vv-notice-tap]')) return;
     const box = element('aside', '', 'vv-device-tap vv-device-release');
     box.dataset.vvNoticeTap = '';
-    const label = kind === 'release' ? 'An app update is available' : 'Voxel Veda activity is ready';
+    const label = kind === 'release' ? 'An app update is available' : kind === 'attendance' ? 'Attendance activity' : 'Voxel Veda activity is ready';
     const output = element('p', '', 'vv-device-status');
     output.setAttribute('role', 'status');
-    box.append(element('strong', label), button(kind === 'release' ? 'View update' : 'Open AI Team', () => {
-      offerNavigation(landing[kind], kind === 'release' ? 'View the update?' : 'Open AI Team activity?');
+    box.append(element('strong', label), button(kind === 'release' ? 'View update' : kind === 'attendance' ? 'Open notifications' : 'Open AI Team', () => {
+      offerNavigation(landing[kind], navigationTitle(kind));
     }), button('Dismiss', () => box.remove()), output);
     document.body.append(box);
+  }
+  function navigationTitle(kind) {
+    return kind === 'release' ? 'View the update?' : kind === 'attendance' ? 'Open attendance notifications?' : 'Open AI Team activity?';
   }
   async function change(action, output) {
     if (busy) return;
@@ -275,6 +308,39 @@
       await unsubscribeWhenUnused();
       return 'AI Team alerts unlinked.';
     }, output)));
+    if (isSettings && loggedIn && platform.native) {
+      panel.append(element('h3', 'Attendance alerts'));
+      panel.append(element('p', 'Choose separately whether this device receives generic break and checkout alerts while you are signed in. Private details remain in Notifications.'));
+      const available = configuration.attendance_push_available === true && native()?.available && platform.version && platform.pushConfigured;
+      if (attendance.error) {
+        panel.append(element('p', attendance.error), button('Retry attendance settings', () => change(async () => {
+          await refreshAttendance();
+          if (attendance.error) throw new Error(attendance.error);
+          return 'Attendance settings refreshed.';
+        }, output)));
+      } else if (attendance.loaded && (attendance.enabled || attendance.eligible && available)) {
+        panel.append(button(attendance.enabled ? 'Turn off attendance alerts' : 'Enable attendance alerts', () => change(async () => {
+          if (attendance.enabled) {
+            acceptAttendance(await call('/installation/attendance', 'DELETE'));
+            await reloadInstallation();
+            await unsubscribeWhenUnused();
+            return 'Attendance alerts turned off for this device.';
+          }
+          const destination = await makeDestination({ request: true });
+          if (!destination) throw new Error('Allow notifications on this device to enable attendance alerts.');
+          // Saving the destination does not enrol release or AI Team alerts.
+          await save(destination, undefined);
+          acceptAttendance(await call('/installation/attendance', 'PUT', { enabled: true }));
+          if (!attendance.enabled) throw new Error('Attendance alerts were not enabled. Please try again.');
+          await reloadInstallation();
+          return 'Attendance alerts enabled for this signed-in account on this device.';
+        }, output)));
+      } else {
+        panel.append(element('p', attendance.loaded && !attendance.eligible
+          ? 'Attendance alerts are unavailable for this account.'
+          : 'Attendance push is unavailable on this installation. Your in-app notifications remain available.'));
+      }
+    }
     panel.append(output);
     host.replaceChildren(panel);
   }
@@ -315,10 +381,11 @@
             try { device = await call('/installation/account', 'POST', {}); }
             catch (error) { if (error.status !== 401 && error.status !== 403) throw error; }
           }
-          if (device.registered && (device.release_opt_in || device.team_linked)) {
+          await refreshAttendance();
+          if (device.registered && (device.release_opt_in || device.team_linked || attendance.enabled)) {
             const permission = await permissionState();
             if (permission === 'denied' || permission === 'default' || permission === 'prompt') await refreshDestination(null);
-            else if (configuration.push_available && permission === 'granted') {
+            else if ((configuration.push_available || platform.native && configuration.attendance_push_available && attendance.enabled) && permission === 'granted') {
               const destination = await makeDestination({ request: false, refresh: true });
               if (destination) await refreshDestination(destination);
             }
@@ -343,7 +410,7 @@
     if (initialized) return;
     initialized = true;
     platform = await getPlatform();
-    loggedIn = /^\/(?:admin|client|portal|profile|account|security|document\/view|quality|shop-floor|careers-admin|employee-id|invoice\/view)(?:$|\/)/.test(location.pathname);
+    loggedIn = /^\/(?:dashboard|admin|client|portal|profile|account|security|document\/view|quality|shop-floor|careers-admin|employee-id|invoice\/view)(?:$|\/)/.test(location.pathname);
     native()?.onTap?.(event => noticeTapped(event?.kind, { direct: event?.tapped === true }));
     native()?.onToken?.(() => reconcile());
     navigator.serviceWorker?.addEventListener('message', event => {

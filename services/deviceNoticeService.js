@@ -5,6 +5,7 @@ const { randomUUID } = require('node:crypto');
 const { activeAuthorization, eligibleIds } = require('./deviceNoticeTeamAccess');
 const { configured, sendDeviceNotice } = require('./devicePushTransport');
 const { sha, validBase64Url, normalizeDestination, noticePayload, updateApplies } = require('./deviceNoticePolicy');
+const attendance = require('./attendanceDeviceNoticeService');
 
 const installationId = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
 const staleAfterDays = 120;
@@ -36,6 +37,7 @@ async function saveDevice(key, { platform, destination, releaseOptIn, installedV
       release_opt_in=COALESCE(?,release_opt_in),last_seen_at=UTC_TIMESTAMP(3)
       WHERE id=? AND secret_hash=?`, [fingerprint, destination && JSON.stringify(destination), installedVersion,
       releaseOptIn ?? null, releaseOptIn ?? null, releaseOptIn ?? null, key.id, key.hash]);
+    if (!destination) await attendance.clearDeadBinding(key.id);
   } else {
     await db.query(`INSERT INTO notice_installations (id,secret_hash,platform,destination_hash,destination,
       installed_version,release_opt_in,opted_in_at,last_seen_at) VALUES (?,?,?,?,?,?,?,IF(?=1,UTC_TIMESTAMP(3),NULL),UTC_TIMESTAMP(3))`,
@@ -46,7 +48,8 @@ async function saveDevice(key, { platform, destination, releaseOptIn, installedV
 async function rotateDestination(key, expectedHash, { platform, destination, installedVersion }) {
   const [result] = await db.query(`UPDATE notice_installations SET destination_hash=?,destination=?,
     installed_version=COALESCE(?,installed_version),last_seen_at=UTC_TIMESTAMP(3)
-    WHERE id=? AND secret_hash=? AND platform=? AND destination_hash=? AND (release_opt_in=1 OR owner_id IS NOT NULL)`,
+    WHERE id=? AND secret_hash=? AND platform=? AND destination_hash=? AND (release_opt_in=1 OR owner_id IS NOT NULL
+      OR EXISTS (SELECT 1 FROM notice_attendance_bindings b WHERE b.installation_id=notice_installations.id))`,
   [destinationFingerprint(platform, destination), JSON.stringify(destination), installedVersion, key.id, key.hash, platform, expectedHash]);
   return result.affectedRows > 0;
 }
@@ -54,14 +57,17 @@ async function disableDestination(key, expectedHash, platform) {
   const [result] = await db.query(`UPDATE notice_installations SET ${clearBinding},destination_hash=NULL,destination=NULL,
     release_opt_in=0,opted_in_at=NULL WHERE id=? AND secret_hash=? AND platform=? AND destination_hash=?`,
   [key.id, key.hash, platform, expectedHash]);
+  if (result.affectedRows) await attendance.clearDeadBinding(key.id);
   return result.affectedRows > 0;
 }
 async function optOutOfReleases(key) {
   await db.query(`UPDATE notice_installations SET release_opt_in=0,opted_in_at=NULL,
-    destination_hash=IF(owner_id IS NULL,NULL,destination_hash),destination=IF(owner_id IS NULL,NULL,destination)
+    destination_hash=IF(owner_id IS NULL AND NOT EXISTS(SELECT 1 FROM notice_attendance_bindings b WHERE b.installation_id=notice_installations.id),NULL,destination_hash),
+    destination=IF(owner_id IS NULL AND NOT EXISTS(SELECT 1 FROM notice_attendance_bindings b WHERE b.installation_id=notice_installations.id),NULL,destination)
     WHERE id=? AND secret_hash=?`, [key.id, key.hash]);
 }
 async function reconcileBinding(key, actorId) {
+  await attendance.clearInstallationBinding(key, actorId);
   await db.query(`UPDATE notice_installations SET ${clearBinding}
     WHERE id=? AND secret_hash=? AND owner_id<>?`, [key.id, key.hash, actorId]);
 }
@@ -77,7 +83,7 @@ async function reattachBinding(key, userId, sessionId) {
 async function onSignIn(req, actorId) {
   const key = deviceKey(req);
   if (!key) return;
-  try { await reconcileBinding(key, actorId); }
+  try { await attendance.clearInstallationBinding(key); await reconcileBinding(key, actorId); }
   catch (error) {
     if (error?.code !== 'ER_NO_SUCH_TABLE') console.warn('Device notice account switch cleanup failed', error.code || 'NOTICE_STORAGE_ERROR');
   }
@@ -94,12 +100,15 @@ async function bindDevice(key, req, keep) {
   return result.affectedRows > 0;
 }
 async function unlinkDevice(key) {
-  await db.query(`UPDATE notice_installations SET ${clearBinding},destination_hash=IF(release_opt_in=0,NULL,destination_hash),
-    destination=IF(release_opt_in=0,NULL,destination) WHERE id=? AND secret_hash=?`, [key.id, key.hash]);
+  await db.query(`UPDATE notice_installations SET ${clearBinding},
+    destination_hash=IF(release_opt_in=0 AND NOT EXISTS(SELECT 1 FROM notice_attendance_bindings b WHERE b.installation_id=notice_installations.id),NULL,destination_hash),
+    destination=IF(release_opt_in=0 AND NOT EXISTS(SELECT 1 FROM notice_attendance_bindings b WHERE b.installation_id=notice_installations.id),NULL,destination)
+    WHERE id=? AND secret_hash=?`, [key.id, key.hash]);
 }
 async function onLogout(req, { all = false } = {}) {
   if (!req.user?.id || (!all && !req.session?.id)) return;
   try {
+    await attendance.clearUserBindings(req, { all });
     if (all) {
       await db.query(`UPDATE notice_installations SET ${clearBinding} WHERE owner_id=?`, [req.user.id]);
       return;
@@ -174,6 +183,7 @@ async function dispatchDeviceNotices(env = process.env, send = sendDeviceNotice)
   await db.query(`UPDATE notice_installations SET ${clearBinding},destination_hash=NULL,destination=NULL,
     release_opt_in=0,opted_in_at=NULL WHERE destination_hash IS NOT NULL
     AND last_seen_at<UTC_TIMESTAMP()-INTERVAL ${staleAfterDays} DAY LIMIT 100`);
+  await attendance.clearDisabledBindings();
   await db.query(`UPDATE notice_deliveries SET status='uncertain',provider_code='CLAIM_EXPIRED'
     WHERE status='sending' AND claim_at<UTC_TIMESTAMP()-INTERVAL 5 MINUTE LIMIT 100`);
   await materialize(enabled, ids);
@@ -196,9 +206,13 @@ async function dispatchDeviceNotices(env = process.env, send = sendDeviceNotice)
     await db.query(`UPDATE notice_deliveries SET status=?,provider_code=?,next_attempt_at=DATE_ADD(UTC_TIMESTAMP(3),INTERVAL ? SECOND)
       WHERE installation_id=? AND kind=? AND source_id=? AND claim_id=? AND status='sending'`,
     [status, result.code, 60 * (2 ** row.attempts), ...key, claim]);
-    if (result.dead) await db.query(`UPDATE notice_installations SET ${clearBinding},destination_hash=NULL,destination=NULL,
-      release_opt_in=0,opted_in_at=NULL WHERE id=? AND destination_hash=?`, [device.id, device.destination_hash]);
+    if (result.dead) {
+      const [disabled]=await db.query(`UPDATE notice_installations SET ${clearBinding},destination_hash=NULL,destination=NULL,
+        release_opt_in=0,opted_in_at=NULL WHERE id=? AND destination_hash=?`, [device.id, device.destination_hash]);
+      if (disabled.affectedRows) await attendance.clearDeadBinding(device.id);
+    }
   }
+  await attendance.dispatchAttendanceNotices(env, send);
 }
 let timer;
 let inflight;
@@ -216,4 +230,5 @@ async function stopDeviceNoticeWorker() { clearInterval(timer); timer = null; aw
 
 module.exports = { deviceKey, findDevice, saveDevice, rotateDestination, disableDestination, optOutOfReleases,
   activeAuthorization, reconcileBinding, reattachBinding, bindDevice, unlinkDevice, onSignIn, onLogout,
+  attendanceStatus:attendance.attendanceStatus,bindAttendance:attendance.bindAttendance,unlinkAttendance:attendance.unlinkAttendance,
   latestRelease, recordRelease, dispatchDeviceNotices, startDeviceNoticeWorker, stopDeviceNoticeWorker };
