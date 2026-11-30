@@ -6,8 +6,31 @@ const qr=require('./attendanceQrService');
 const p=require('./attendanceMobilePolicy');
 const {logAudit}=require('./auditService');
 const {hasAnyPermission}=require('./authorizationService');
+const {canReviewAttendanceNotices,createNotification}=require('./notificationService');
 const {assertMutablePeriod}=require('./attendanceCorrectionService');
 const ACTIONS=new Set(['CHECK_IN','CHECK_OUT','BREAK_START','BREAK_END']);
+const ATTENDANCE_NOTICES={
+ BREAK_START:{title:'Break started',staff:'You started a break.',admin:'started a break.'},
+ BREAK_END:{title:'Break ended',staff:'You ended your break.',admin:'ended their break.'},
+ CHECK_OUT:{title:'Checked out',staff:'You checked out.',admin:'checked out.'}
+};
+async function notifyAttendanceAction(db,staff,session,action,requestId){
+ const notice=ATTENDANCE_NOTICES[action];
+ if(!notice)return;
+ const [admins]=await db.query(`SELECT id,role,permissions FROM users
+  WHERE active=1 AND deleted_at IS NULL AND LOWER(TRIM(role)) IN ('admin','super_admin')
+   AND COALESCE(UPPER(account_status),'ACTIVE') NOT IN ('LOCKED','SUSPENDED','DISABLED','TERMINATED')`);
+ const staffId=Number(staff.id),staffName=String(staff.name||'').trim()||`Staff member #${staffId}`;
+ const recipients=new Set([staffId,...admins.filter(canReviewAttendanceNotices).map(admin=>Number(admin.id))]);
+ for(const userId of recipients){
+  await createNotification(db,{
+   userId,type:`ATTENDANCE_${action}`,category:'HR',title:notice.title,
+   message:userId===staffId?notice.staff:`${staffName} ${notice.admin}`,
+   linkedModule:'ATTENDANCE_ACTION',linkedRecordId:session.id,
+   dedupeKey:`attendance-action:${session.id}:${action}:${requestId}`
+  });
+ }
+}
 function periodDates(session){const dates=[session.work_date];const start=session.timestamp_basis==='UTC'?p.instant(session.clock_in_utc_text??session.clock_in):null;if(start)dates.push(p.workDate(start));const valid=[...new Set(dates.map(value=>require('../utils/dateOnly').dateOnly(value)).filter(Boolean))];if(!valid.length)throw p.fail('This older session has no verified reporting date. Request an authorised correction.','ATTENDANCE_DATE_UNVERIFIED',409);return valid;}
 async function state(user,now){return require('./attendanceDailyService').readToday({user,now});}
 async function loadSession(db,userId,attendanceId,lock=false){const [[row]]=await db.query(`SELECT ${p.SELECT} FROM staff_attendance a WHERE a.id=? AND a.user_id=? AND IFNULL(a.deleted,0)=0${lock?' FOR UPDATE':''}`,[attendanceId,userId]);if(!row)throw p.fail('This attendance session is unavailable.','ATTENDANCE_SESSION_NOT_FOUND',404);return row;}
@@ -39,7 +62,7 @@ async function performAction({user,input,req,now,requireSiteScan=false,phoneDevi
  if(action!=='CHECK_OUT'&&(notes.task_id||notes.category_id||notes.category||notes.notes))throw p.fail('Shift notes and task details belong to check-out.','ATTENDANCE_NOTE_ACTION_INVALID');
  const payloadHash=p.hash({action,attendance_id:attendanceId,...notes});await ensureAttendanceMobileSchema();const db=await pool.getConnection();let response;
  try{
-  await db.beginTransaction();const [[account]]=await db.query('SELECT id,active,deleted_at FROM users WHERE id=? FOR UPDATE',[userId]);if(!account||!Number(account.active)||account.deleted_at)throw p.fail('Your staff account is unavailable.','ATTENDANCE_ACCOUNT_UNAVAILABLE',403);
+  await db.beginTransaction();const [[account]]=await db.query('SELECT id,name,active,deleted_at FROM users WHERE id=? FOR UPDATE',[userId]);if(!account||!Number(account.active)||account.deleted_at)throw p.fail('Your staff account is unavailable.','ATTENDANCE_ACCOUNT_UNAVAILABLE',403);
   if (phoneAction) await require('../services/qrPhoneService').authorizeAction(db, userId, phoneDeviceId);
   const prior=await receipt(db,userId,requestId);if(prior){if(prior.payload_sha256!==payloadHash)throw p.fail('This request ID was already used for another action.','ATTENDANCE_IDEMPOTENCY_CONFLICT',409);response={...p.parsed(prior.response_json),existing:true};await db.commit();return state(user,now).then(latest=>({...response,state:latest}));}
   let actionNow=now;if(!actionNow){const [[clock]]=await db.query("SELECT DATE_FORMAT(UTC_TIMESTAMP(),'%Y-%m-%d %H:%i:%s') server_utc");const actual=p.instant(clock?.server_utc);if(!actual)throw p.fail('The authoritative server clock is unavailable.','ATTENDANCE_SERVER_TIME_INVALID',503);actionNow=actual.toJSDate();}
@@ -89,6 +112,7 @@ async function performAction({user,input,req,now,requireSiteScan=false,phoneDevi
    }
   }
   if(action==='CHECK_IN'&&!unchanged)await logAudit(db,{...p.auditMeta(user,req),action,recordId:session.id,newValue:{...p.publicAttendance(session),qr_bypass:bypass,...auditSource,request_id:requestId}});
+  if(!unchanged)await notifyAttendanceAction(db,account,session,action,requestId);
   response={request_id:requestId,action,attendance_id:Number(session.id),attendance:p.publicAttendance(session),unchanged,existing:false};
   await db.query('INSERT INTO attendance_action_receipts(user_id,request_id,action,attendance_id,payload_sha256,response_json) VALUES(?,?,?,?,?,?)',[userId,requestId,action,session.id,payloadHash,JSON.stringify(response)]);
   await db.commit();

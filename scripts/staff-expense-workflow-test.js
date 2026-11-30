@@ -17,16 +17,22 @@ function load(file, dependencies) {
   return fixture.exports;
 }
 function fixture(type) {
-  const state = { records: type === 'tasks' ? [{ id: 1, assigned_to: 4, status: 'pending', deleted: 0 }] : [], payments: [], receipts: [], audits: [], queries: [], auditFailure: false, refreshFailure: false, commits: 0, rollbacks: 0 };
+  const state = { records: type === 'tasks' ? [{ id: 1, assigned_to: 4, status: 'pending', deleted: 0 }] : [], payments: [], receipts: [], notifications: [], audits: [], queries: [], auditFailure: false, refreshFailure: false, commits: 0, rollbacks: 0 };
   async function query(sql, params = [], transaction = false) {
     const text = sql.replace(/\s+/g, ' ').trim(); state.queries.push({ sql: text, params: [...params], transaction });
     if (/^(CREATE|ALTER)/.test(text)) return [[]];
     if(/SELECT DATE_FORMAT\(UTC_TIMESTAMP/.test(text))return [[{server_utc:new Date().toISOString().slice(0,19).replace('T',' ')}]];
     if (/SELECT permissions FROM users/.test(text)) return [[{ permissions: '["attendance_qr_bypass"]' }]];
-    if (/SELECT id,active,deleted_at FROM users/.test(text)) return [[{id:params[0],active:1,deleted_at:null}]];
+    if (/SELECT id,name,active,deleted_at FROM users/.test(text)) return [[{id:params[0],name:'Fixture staff',active:1,deleted_at:null}]];
     if (/SELECT id,name,role,active,deleted_at,account_status,employee_number FROM users/.test(text))return [[{id:params[0],name:'Fixture staff',role:'staff',active:1,account_status:'ACTIVE',deleted_at:null}]];
     if (/SELECT id FROM users/.test(text)) return [[{ id: params[0] }]];
     if (type === 'attendance') {
+      if (/SELECT id,role,permissions FROM users/.test(text)) return [[]];
+      if (/INSERT INTO notifications/.test(text)) {
+        assert(transaction, 'Attendance notices use the same write transaction as the clock action.');
+        state.notifications.push({ user_id: params[0], type: params[1], message: params[4], linked_record_id: params[7] });
+        return [{ insertId: state.notifications.length }];
+      }
       if(/SELECT \* FROM attendance_action_receipts/.test(text))return [[...state.receipts.filter(row=>row.user_id===params[0]&&row.request_id===params[1]).map(plain)]];
       if(/INSERT INTO attendance_action_receipts/.test(text)){assert(transaction);const row={id:state.receipts.length+1};['user_id','request_id','action','attendance_id','payload_sha256','response_json'].forEach((key,i)=>row[key]=params[i]);state.receipts.push(row);return[{insertId:row.id}];}
       if(/FROM attendance_break_intervals/.test(text))return [[]];
@@ -103,9 +109,9 @@ function fixture(type) {
     let snapshot, releaseLock, transaction = false;
     return { query: (sql, params) => query(sql, params, transaction), async beginTransaction() {
       const previous = queue; queue = new Promise((resolve) => { releaseLock = resolve; }); await previous;
-      snapshot = plain({ records: state.records, payments: state.payments, receipts:state.receipts, audits: state.audits }); transaction = true;
+      snapshot = plain({ records: state.records, payments: state.payments, receipts:state.receipts, notifications:state.notifications, audits: state.audits }); transaction = true;
     }, async commit() { state.commits += 1; transaction = false; releaseLock?.(); }, async rollback() {
-      if (transaction) { state.records = snapshot.records; state.payments = snapshot.payments; state.receipts=snapshot.receipts; state.audits = snapshot.audits; state.rollbacks += 1; transaction = false; releaseLock(); }
+      if (transaction) { state.records = snapshot.records; state.payments = snapshot.payments; state.receipts=snapshot.receipts; state.notifications=snapshot.notifications; state.audits = snapshot.audits; state.rollbacks += 1; transaction = false; releaseLock(); }
     }, release() { assert(!transaction, 'a controller must release its transaction'); } };
   } };
   const auth = { hasPermission: (user, permission) => (user.permissions || []).includes(permission), hasAnyPermission: (user, permissions) => permissions.some((permission) => (user.permissions || []).includes(permission)), isManagerOf: async (_manager, userId) => userId === 4 };
@@ -115,10 +121,15 @@ function fixture(type) {
     '../services/expensePaymentDomain': paymentDomain, '../services/expenseRegisterFilters': {}, '../services/sessionService': {}, '../services/documentSecurityService': {}, '../services/documentPdfService': {},
     luxon:require('luxon'),'../services/attendanceTimeService':require('../services/attendanceTimeService'),'../services/attendanceRecordedTotals':require('../services/attendanceRecordedTotals'),'./weeklyTimesheetDeliveryController':{legacySend:()=>{}},'../services/weeklyTimesheetDeliverySchema':{ensureWeeklyTimesheetDeliverySchema:async()=>{}},'../services/workforceSchema': { async ensureWorkforceSchema() {} }, '../services/documentDeliveryService': {}, '../services/timesheetDocumentService': {}, '../services/emailService': {} };
   if(type==='attendance'){
+    const notifications=load('services/notificationService.js',{
+      'node:crypto':crypto,'./notificationSchema':{ensureNotificationSchema:async()=>{}},
+      './applicationRetirement':require('../services/applicationRetirement'),'./authorizationService':auth
+    });
     const actionService=load('services/attendanceActionService.js',{
       '../config/db':db,'./attendanceMobileSchema':{ensureAttendanceMobileSchema:async()=>{}},
       './attendanceTimeService':require('../services/attendanceTimeService'),'./attendanceQrService':{},'./checkoutSummaryService':require('../services/checkoutSummaryService'),
       './attendanceCorrectionService':{assertMutablePeriod:async()=>{}},
+      './notificationService':notifications,
       './attendanceMobilePolicy':require('../services/attendanceMobilePolicy'),'./authorizationService':auth,'../utils/dateOnly':dates,
       './auditService':dependencies['../services/auditService'],
       './attendanceDailyService':{readToday:async()=>({status:state.records.some(row=>!row.clock_out&&!row.deleted)?'WORKING':'COMPLETED'})}
@@ -191,6 +202,7 @@ async function attendanceSafety() {
   }
   const staff = {user:{id:4,permissions:['VIEW_ATTENDANCE']}};
   const legacy=fixture('attendance');legacy.state.records.push({id:1,user_id:4,clock_in:'2020-01-01 08:00:00',clock_out:null,total_minutes:15,total_hours:.25,work_date:'2020-01-01',deleted:0,timestamp_basis:null});const legacyEnded=await legacy.call('clockOut',{request_id:crypto.randomUUID(),attendance_id:1},staff);assert.equal(legacyEnded.statusCode,200);assert.equal(legacyEnded.body.attendance.review_required,true);assert.equal(legacy.state.records[0].clock_out_timestamp_basis,'UTC');assert.equal(legacy.state.records[0].timestamp_basis,null);assert.equal(legacy.state.records[0].clock_in,'2020-01-01 08:00:00');assert.equal(legacy.state.records[0].total_minutes,15);assert.equal(legacy.state.records[0].total_hours,.25);assert.equal(legacy.state.audits[0].action,'CHECK_OUT');
+  assert.deepEqual(legacy.state.notifications,[{user_id:4,type:'ATTENDANCE_CHECK_OUT',message:'You checked out.',linked_record_id:'1'}]);
   assert.equal((await call('clockIn',{},staff)).statusCode,422,'legacy clock-in must require a durable retry ID');
   assert.equal((await call('clockOut',{request_id:crypto.randomUUID()},staff)).statusCode,422,'legacy clock-out must name its exact session');
   const request_id=crypto.randomUUID();const [clock1, clock2] = await Promise.all([call('clockIn',{request_id},staff),call('clockIn',{request_id},staff)]); assert.equal(clock1.statusCode,200); assert.equal(clock2.statusCode,200); assert.equal(clock1.body.attendance_id,clock2.body.attendance_id); assert.equal(state.records.filter((row)=>!row.clock_out&&!row.deleted).length,1);
