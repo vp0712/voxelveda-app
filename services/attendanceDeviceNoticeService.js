@@ -14,8 +14,9 @@ const liveSession = `s.user_id=b.user_id AND s.session_version=b.session_version
 const sessionJoin = 'JOIN auth_sessions s ON CAST(s.id AS BINARY)=CAST(b.session_id AS BINARY)';
 const notificationSource = `UPPER(n.linked_module)='ATTENDANCE_ACTION' AND UPPER(n.category)='HR'
   AND n.type IN ('ATTENDANCE_BREAK_START','ATTENDANCE_BREAK_END','ATTENDANCE_CHECK_OUT')
-  AND n.event_key IS NOT NULL AND n.deleted_at IS NULL AND n.dismissed_at IS NULL AND n.is_read=0
+  AND n.event_key IS NOT NULL AND n.deleted_at IS NULL AND n.dismissed_at IS NULL
   AND (n.expires_at IS NULL OR n.expires_at>NOW())
+  AND n.created_at>=NOW()-INTERVAL 10 MINUTE
   AND n.linked_record_id REGEXP '^[1-9][0-9]{0,15}$'
   AND n.id>b.notification_floor_id`;
 const sourceJoins = `JOIN notifications n ON n.user_id=b.user_id
@@ -57,6 +58,25 @@ async function attendanceStatus(key,req) {
     AND b.user_id=? AND CAST(b.session_id AS BINARY)=CAST(? AS BINARY)
     AND ${liveUser} AND ${liveSession}`,[key.id,key.hash,user.id,req.session.id]);
   return Boolean(row);
+}
+async function latestAttendanceDelivery(key,req) {
+  if (!validKey(key) || !await currentUser(pool,req)) return null;
+  const [[delivery]]=await pool.query(`SELECT q.status,q.provider_code,d.platform
+    FROM notice_attendance_deliveries q
+    JOIN notice_installations d ON d.id=q.installation_id
+    JOIN notifications n ON n.id=q.notification_id AND n.user_id=?
+    WHERE d.id=? AND d.secret_hash=? AND d.platform IN ('android','ios')
+    ORDER BY q.notification_id DESC LIMIT 1`,[req.user.id,key.id,key.hash]);
+  if (!delivery) return null;
+  const code=delivery.provider_code || '';
+  const credentials=['APNS_KEY_INVALID','APNS_INVALID_IDS','APNS_NOT_CONFIGURED','APNS_INVALID_PROVIDER_TOKEN',
+    'APNS_EXPIRED_PROVIDER_TOKEN','APNS_MISSING_PROVIDER_TOKEN','APNS_FORBIDDEN','APNS_TOPIC_DISALLOWED','APNS_BAD_TOPIC',
+    'APNS_BAD_CERTIFICATE','APNS_BAD_CERTIFICATE_ENVIRONMENT','FCM_AUTH_UNAVAILABLE'];
+  const registration=['APNS_UNREGISTERED','APNS_BAD_DEVICE_TOKEN','APNS_DEVICE_TOKEN_NOT_FOR_TOPIC','DESTINATION_INVALID'];
+  const authFailed=credentials.includes(code) || delivery.platform==='ios' && ['HTTP_403','APNS_HTTP_403'].includes(code);
+  const reason=authFailed?'credentials':registration.includes(code)?'registration':
+    delivery.status==='failed'?'provider':null;
+  return {status:delivery.status,reason};
 }
 async function bindAttendance(key,req) {
   if (!validKey(key) || !interactive(req)) return false;
@@ -139,6 +159,16 @@ async function materialize(platforms) {
       AND ${notificationSource} AND q.installation_id IS NULL
     ORDER BY n.id,d.id LIMIT 100`,platforms);
 }
+function safeProviderCode(code) {
+  return /^(?:APNS_[A-Z0-9_]{1,48}|HTTP_[0-9]{3}|DESTINATION_INVALID)$/.test(code || '') ? code : 'UNKNOWN';
+}
+async function recentIosOutcomes() {
+  const [rows]=await pool.query(`SELECT q.status,q.provider_code,COUNT(*) AS deliveries
+    FROM notice_attendance_deliveries q JOIN notice_installations d ON d.id=q.installation_id AND d.platform='ios'
+    WHERE q.status IN ('sending','accepted','failed','uncertain','queued','skipped')
+      AND q.claim_at>=UTC_TIMESTAMP(3)-INTERVAL 4 HOUR GROUP BY q.status,q.provider_code`);
+  return rows.map(row=>({ status:row.status,code:safeProviderCode(row.provider_code),deliveries:Number(row.deliveries) }));
+}
 async function verifyCandidate(row) {
   const [[candidate]]=await pool.query(`SELECT d.id,d.platform,d.destination,d.destination_hash,u.id AS user_id,u.role,u.permissions,
       a.user_id AS attendance_user_id FROM notice_attendance_bindings b
@@ -185,8 +215,13 @@ async function dispatchAttendanceNotices(env=process.env,send=sendDeviceNotice) 
     await pool.query(`UPDATE notice_attendance_deliveries SET status=?,provider_code=?,next_attempt_at=DATE_ADD(UTC_TIMESTAMP(3),INTERVAL ? SECOND)
       WHERE installation_id=? AND notification_id=? AND claim_id=? AND status='sending'`,
     [status,result.code,60*(2**Number(row.attempts)),...key,claim]);
+    if (device?.platform==='ios' && status!=='skipped') {
+      // Operational outcome only. Device tokens, employee information and
+      // attendance record identifiers never appear in the worker log.
+      console.info('Attendance push iOS outcome',status,safeProviderCode(result.code));
+    }
     if (result.dead && device) await disableDeadDestination(device);
   }
 }
 
-module.exports={attendanceStatus,bindAttendance,unlinkAttendance,clearInstallationBinding,clearUserBindings,clearDeadBinding,clearDisabledBindings,dispatchAttendanceNotices};
+module.exports={attendanceStatus,latestAttendanceDelivery,bindAttendance,unlinkAttendance,clearInstallationBinding,clearUserBindings,clearDeadBinding,clearDisabledBindings,dispatchAttendanceNotices,recentIosOutcomes};

@@ -3,7 +3,7 @@
 const db = require('../config/db');
 const { randomUUID } = require('node:crypto');
 const { activeAuthorization, eligibleIds } = require('./deviceNoticeTeamAccess');
-const { configured, sendDeviceNotice } = require('./devicePushTransport');
+const { apnsReadiness, configured, sendDeviceNotice } = require('./devicePushTransport');
 const { sha, validBase64Url, normalizeDestination, noticePayload, updateApplies } = require('./deviceNoticePolicy');
 const attendance = require('./attendanceDeviceNoticeService');
 
@@ -218,6 +218,9 @@ let timer;
 let inflight;
 function startDeviceNoticeWorker() {
   if (timer || process.env.DEVICE_PUSH_WORKER_ENABLED !== 'true') return false;
+  console.info('Device push iOS signing configuration', apnsReadiness());
+  void attendance.recentIosOutcomes().then(summary=>console.info('Attendance push recent iOS outcomes',JSON.stringify(summary)))
+    .catch(error=>console.warn('Attendance push iOS history unavailable',error.code || 'NOTICE_STORAGE_ERROR'));
   timer = setInterval(() => {
     if (inflight) return;
     inflight = dispatchDeviceNotices().catch(error => console.warn('Device notice worker', error.code || 'NOTICE_WORKER_ERROR'))
@@ -230,5 +233,6 @@ async function stopDeviceNoticeWorker() { clearInterval(timer); timer = null; aw
 
 module.exports = { deviceKey, findDevice, saveDevice, rotateDestination, disableDestination, optOutOfReleases,
   activeAuthorization, reconcileBinding, reattachBinding, bindDevice, unlinkDevice, onSignIn, onLogout,
-  attendanceStatus:attendance.attendanceStatus,bindAttendance:attendance.bindAttendance,unlinkAttendance:attendance.unlinkAttendance,
+  attendanceStatus:attendance.attendanceStatus,latestAttendanceDelivery:attendance.latestAttendanceDelivery,
+  bindAttendance:attendance.bindAttendance,unlinkAttendance:attendance.unlinkAttendance,
   latestRelease, recordRelease, dispatchDeviceNotices, startDeviceNoticeWorker, stopDeviceNoticeWorker };

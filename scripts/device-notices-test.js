@@ -122,9 +122,15 @@ async function attendanceApnsCheck() {
   const {privateKey,publicKey} = generateKeyPairSync('ec',{namedCurve:'prime256v1'});
   const deviceToken = randomBytes(32).toString('hex');
   const keyId = 'FIXTUREKEY', teamId = 'FIXTUREIOS';
-  let observed = false;
+  const pem=privateKey.export({format:'pem',type:'pkcs8'}),der=privateKey.export({format:'der',type:'pkcs8'});
+  const baseEnv={DEVICE_PUSH_APNS_KEY_ID:keyId,DEVICE_PUSH_APNS_TEAM_ID:teamId,DEVICE_PUSH_APNS_PRIVATE_KEY:pem};
+  let observed=0,expectedPublicKey=publicKey,expectedHost='https://api.push.apple.com',clock=Date.now(),lastClaims,lastBearer;
+  let simulation={status:200};
+  const pendingReplies=[];
+  class FixtureDate extends Date { static now(){return clock;} }
   const fakeHttp2 = {connect(host){
-    assert.equal(host,'https://api.push.apple.com');
+    assert.equal(host,expectedHost);
+    if(simulation.connectError)throw new Error('Synthetic connection setup failure');
     const client = new EventEmitter();
     client.destroy = () => {};
     client.request = headers => {
@@ -132,16 +138,27 @@ async function attendanceApnsCheck() {
       assert.equal(headers[':path'],'/3/device/'+deviceToken);
       assert.equal(headers['apns-topic'],'com.voxelveda.app');
       assert.equal(headers['apns-push-type'],'alert');
+      assert.equal(headers['apns-priority'],'10');
       assert.equal(headers['apns-collapse-id'],'vv-attendance-7');
       const [header,claims,signature] = headers.authorization.replace(/^bearer /,'').split('.');
       assert.deepEqual(JSON.parse(Buffer.from(header,'base64url')),{alg:'ES256',kid:keyId});
-      assert.equal(JSON.parse(Buffer.from(claims,'base64url')).iss,teamId);
-      assert(verify('sha256',Buffer.from(`${header}.${claims}`),{key:publicKey,dsaEncoding:'ieee-p1363'},Buffer.from(signature,'base64url')));
+      lastClaims=JSON.parse(Buffer.from(claims,'base64url'));lastBearer=headers.authorization;
+      assert.equal(lastClaims.iss,teamId);
+      assert(verify('sha256',Buffer.from(`${header}.${claims}`),{key:expectedPublicKey,dsaEncoding:'ieee-p1363'},Buffer.from(signature,'base64url')));
       const request = new EventEmitter();
       request.end = content => {
+        const reply={...simulation};
         assert.deepEqual(JSON.parse(content),{aps:{alert:{title:'Voxel Veda',body:'Attendance activity'},sound:'default'},kind:'attendance'});
-        observed = true;
-        queueMicrotask(()=>{request.emit('response',{':status':200});request.emit('end');});
+        observed++;
+        if(reply.endError)throw new Error('Synthetic write outcome unknown');
+        const respond=()=>{
+          if(reply.streamError){request.emit('error',new Error('Synthetic private network error'));return;}
+          request.emit('response',{':status':reply.status});
+          if(reply.body!==undefined)request.emit('data',reply.body);
+          else if(reply.reason!==undefined)request.emit('data',JSON.stringify({reason:reply.reason}));
+          request.emit('end');
+        };
+        if(reply.deferred)pendingReplies.push(respond);else queueMicrotask(respond);
       };
       return request;
     };
@@ -149,16 +166,63 @@ async function attendanceApnsCheck() {
   }};
   runInNewContext(readFileSync(servicePath,'utf8'),{
     module:service,require:name=>name==='node:http2'?fakeHttp2:local(name),Buffer,setTimeout,clearTimeout,
+    Date:FixtureDate,
     fetch:()=>{throw new Error('The APNs fixture cannot contact a real provider.');}
   });
-  const outcome = await service.exports.sendDeviceNotice('ios',{token:deviceToken},noticePayload('attendance',7),{
-    DEVICE_PUSH_APNS_KEY_ID:keyId,DEVICE_PUSH_APNS_TEAM_ID:teamId,
-    DEVICE_PUSH_APNS_PRIVATE_KEY:privateKey.export({format:'pem',type:'pkcs8'})
-  });
-  assert(observed);
-  assert.equal(outcome.status,'accepted');
-  assert.equal(outcome.code,'HTTP_200');
-  console.log('Attendance APNs fixture passed: production host, existing app ID, signed token and private generic lock-screen payload. No external request.');
+  const transport=service.exports,send=(env=baseEnv)=>transport.sendDeviceNotice('ios',{token:deviceToken},noticePayload('attendance',7),env);
+  for(const key of [pem,pem.replaceAll('\n','\\n'),pem.replaceAll('\n','\\r\\n'),JSON.stringify(pem),
+    Buffer.from(pem).toString('base64'),Buffer.from(pem.replaceAll('\n','\\n')).toString('base64'),der.toString('base64'),der.toString('base64').replace(/=+$/,'')]){
+    const env={...baseEnv,DEVICE_PUSH_APNS_KEY_ID:' '+keyId+'\n',DEVICE_PUSH_APNS_TEAM_ID:'\t'+teamId+' ',DEVICE_PUSH_APNS_PRIVATE_KEY:key};
+    assert.equal(transport.apnsReadiness(env),'READY');assert.equal(transport.configured('ios',env),true);
+    assert.equal((await send(env)).status,'accepted');
+  }
+  assert.equal(observed,8);
+  const beforeInvalid=observed;
+  const rsa=generateKeyPairSync('rsa',{modulusLength:2048}).privateKey.export({format:'pem',type:'pkcs8'});
+  const wrongCurve=generateKeyPairSync('ec',{namedCurve:'secp384r1'}).privateKey.export({format:'pem',type:'pkcs8'});
+  const edKey=generateKeyPairSync('ed25519').privateKey.export({format:'pem',type:'pkcs8'});
+  for(const key of ['not-a-private-key','@@@',Buffer.from('bad DER').toString('base64'),rsa,wrongCurve,edKey,publicKey.export({format:'pem',type:'spki'}),23,{}]){
+    const env={...baseEnv,DEVICE_PUSH_APNS_PRIVATE_KEY:key};assert.equal(transport.apnsReadiness(env),'INVALID_KEY');assert.equal(transport.configured('ios',env),false);
+    const result=await send(env);assert.equal(result.code,'APNS_KEY_INVALID');assert.equal(result.status,'failed');assert.equal(result.dead,false);
+  }
+  for(const value of [null,'','  '])assert.equal(transport.apnsReadiness({...baseEnv,DEVICE_PUSH_APNS_PRIVATE_KEY:value}),'MISSING');
+  assert.equal(transport.apnsReadiness({}),'MISSING');assert.equal((await send({})).code,'APNS_NOT_CONFIGURED');
+  for(const field of ['DEVICE_PUSH_APNS_KEY_ID','DEVICE_PUSH_APNS_TEAM_ID'])for(const value of [123,{},'invalid\nidentifier','invalid identifier']){
+    const env={...baseEnv,[field]:value};assert.equal(transport.apnsReadiness(env),'INVALID_IDS');assert.equal((await send(env)).code,'APNS_INVALID_IDS');
+  }
+  assert.equal(observed,beforeInvalid,'Invalid configuration cannot initiate any APNs request.');
+  const outcomes=[
+    [200,undefined,'accepted','HTTP_200',false],
+    [400,'BadDeviceToken','failed','APNS_BAD_DEVICE_TOKEN',false],
+    [400,'DeviceTokenNotForTopic','failed','APNS_DEVICE_TOKEN_NOT_FOR_TOPIC',false],
+    [403,'TopicDisallowed','failed','APNS_TOPIC_DISALLOWED',false],
+    [403,'InvalidProviderToken','failed','APNS_INVALID_PROVIDER_TOKEN',false],
+    [403,'MissingProviderToken','failed','APNS_MISSING_PROVIDER_TOKEN',false],
+    [403,'ExpiredProviderToken','retry','APNS_EXPIRED_PROVIDER_TOKEN',false],
+    [429,'TooManyRequests','retry','APNS_TOO_MANY_REQUESTS',false],
+    [429,'TooManyProviderTokenUpdates','retry','APNS_TOO_MANY_PROVIDER_TOKEN_UPDATES',false],
+    [500,'InternalServerError','retry','APNS_INTERNAL_SERVER_ERROR',false],
+    [503,'ServiceUnavailable','retry','APNS_SERVICE_UNAVAILABLE',false],
+    [503,'Shutdown','retry','APNS_SHUTDOWN',false],
+    [400,'IdleTimeout','retry','APNS_IDLE_TIMEOUT',false],
+    [410,'Unregistered','failed','APNS_UNREGISTERED',true],
+    [410,undefined,'failed','APNS_HTTP_410',false],
+    [400,'Synthetic private provider detail','failed','APNS_HTTP_400',false]
+  ];
+  for(const [status,reason,resultStatus,code,dead]of outcomes){simulation={status,reason};const result=await send();assert.equal(result.status,resultStatus);assert.equal(result.code,code);assert.equal(Boolean(result.dead),dead);assert.ok(!JSON.stringify(result).includes('Synthetic private'));}
+  simulation={status:403,reason:'ExpiredProviderToken'};await send();const oldIssuedAt=lastClaims.iat;clock+=1000;
+  simulation={status:200};await send();assert.equal(lastClaims.iat,oldIssuedAt+1,'A definite expired-provider-token rejection invalidates only the cached bearer for safe bounded retry.');
+  simulation={status:403,reason:'ExpiredProviderToken',deferred:true};const lateRejection=send();
+  simulation={status:403,reason:'ExpiredProviderToken'};await send();clock+=1000;
+  simulation={status:200};await send();const refreshedBearer=lastBearer;
+  pendingReplies.shift()();await lateRejection;clock+=1000;await send();
+  assert.equal(lastBearer,refreshedBearer,'A late rejection for an older bearer cannot evict a newer valid bearer and churn concurrent provider tokens.');
+  const oldBearer=lastBearer,rotated=generateKeyPairSync('ec',{namedCurve:'prime256v1'});expectedPublicKey=rotated.publicKey;
+  await send({...baseEnv,DEVICE_PUSH_APNS_PRIVATE_KEY:rotated.privateKey.export({format:'pem',type:'pkcs8'})});assert.notEqual(lastBearer,oldBearer,'Corrected private material under the same IDs cannot reuse a bearer signed by the previous key.');expectedPublicKey=publicKey;
+  expectedHost='https://api.sandbox.push.apple.com';assert.equal((await send({...baseEnv,DEVICE_PUSH_APNS_SANDBOX:'true'})).status,'accepted');expectedHost='https://api.push.apple.com';
+  for(const fault of ['streamError','connectError','endError']){simulation={[fault]:true};const result=await send();assert.equal(result.status,'uncertain');assert.equal(result.code,'APNS_TRANSPORT_UNKNOWN');assert.equal(Boolean(result.dead),false);}
+  simulation={status:400,body:'not JSON private provider body'};assert.equal((await send()).code,'APNS_HTTP_400');
+  console.log('Attendance APNs fixtures passed: validated EC P-256 PEM/escaped/base64/DER, safe readiness, no-network config rejection, trimmed IDs, priority10, real JWT verification/key rotation, allowlisted provider outcomes and uncertainty without consent loss. No external request.');
 }
 
 async function attendanceRouteCheck() {
@@ -169,7 +233,8 @@ async function attendanceRouteCheck() {
   for (const method of ['get','post','put','patch','delete']) {
     router[method] = (path,...handlers) => endpoints.set(method+path,handlers);
   }
-  let platform = 'ios', calls = 0, canUnlink = false;
+  let platform = 'ios', calls = 0, canUnlink = false, readiness='READY';
+  const lastDelivery={status:'failed',reason:'server_configuration',provider_accepted:false,recipient_verified:false};
   const stub = {
     express:{Router:()=>router},
     '../middleware/auth':(request,response,next)=>request.user?next():response.status(401).json({}),
@@ -177,10 +242,11 @@ async function attendanceRouteCheck() {
       latestRelease:async()=>null,
       findDevice:async()=>({platform,destination_hash:'synthetic-destination'}),
       attendanceStatus:async()=>false,
+      latestAttendanceDelivery:async()=>lastDelivery,
       bindAttendance:async()=>{calls++;return true;},
       unlinkAttendance:async()=>canUnlink
     },
-    '../services/devicePushTransport':{configured:()=>true}
+    '../services/devicePushTransport':{configured:provider=>provider!=='ios'||readiness==='READY',apnsReadiness:()=>readiness}
   };
   runInNewContext(readFileSync(routePath,'utf8'),{
     module:fixture,require:name=>Object.hasOwn(stub,name)?stub[name]:local(name),
@@ -214,7 +280,11 @@ async function attendanceRouteCheck() {
   assert.equal((await call('delete',path,session)).statusCode,409);
   canUnlink = true;
   assert.equal((await call('delete',path,session)).body.enabled,false);
+  const ownStatus=await call('get',path,session);assert.equal(ownStatus.body.eligible,true);assert.deepEqual(ownStatus.body.last_delivery,lastDelivery);
+  assert.equal((await call('get',path,{})).statusCode,401);
   assert.equal((await call('get','/configuration',{query:{platform:'ios'}})).body.attendance_push_available,true);
+  readiness='INVALID_KEY';const badIos=await call('get','/configuration',{query:{platform:'ios'}});assert.equal(badIos.body.attendance_push_available,false);assert.equal(badIos.body.attendance_push_issue,'server_configuration');
+  assert.equal((await call('get','/configuration',{query:{platform:'web'}})).body.attendance_push_issue,null);
   assert.equal((await call('get','/configuration',{query:{platform:'web'}})).body.attendance_push_available,false);
   console.log('Attendance push route fixture passed: cookie-session scope, explicit consent and native-only availability.');
 }

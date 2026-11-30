@@ -51,7 +51,8 @@ async function main() {
   let latest = null;
   let optedIn = false;
   let attendanceAvailable = false;
-  const enrollment = { enabled:false, owner:null, destination:null, revision:null, team:false, calls:[] };
+  let attendanceIssue = null;
+  const enrollment = { enabled:false, owner:null, destination:null, revision:null, team:false, delivery:null, deliveryOwner:null, calls:[] };
   const installation = () => ({ registered:Boolean(enrollment.destination), release_opt_in:optedIn, team_linked:enrollment.team,
     destination_revision:enrollment.revision, keep_team_after_logout:false });
   const clearUnused = () => { if (!optedIn && !enrollment.team && !enrollment.enabled) { enrollment.destination=null; enrollment.revision=null; } };
@@ -60,7 +61,8 @@ async function main() {
     identities.set(owner.id, owner);
     app.get('/login', (_req, res) => res.type('html').send(brand.injectGlobalBrand(fs.readFileSync(path.join(publicDirectory, 'login.html'), 'utf8'))));
     app.get('/api/device-notices/configuration', (req, res) => res.json({ push_available:false,
-      attendance_push_available:attendanceAvailable && ['ios','android'].includes(req.query.platform), latest_release:latest }));
+      attendance_push_available:attendanceAvailable && ['ios','android'].includes(req.query.platform),
+      attendance_push_issue:req.query.platform==='ios'?attendanceIssue:null,latest_release:latest }));
     app.get('/api/device-notices/installation', (_req, res) => res.json(installation()));
     app.put('/api/device-notices/installation', (req, res) => {
       enrollment.calls.push({method:'PUT',path:'destination',body:req.body});
@@ -84,7 +86,8 @@ async function main() {
     });
     app.get('/api/device-notices/installation/attendance', auth, (req, res) => {
       enrollment.calls.push({method:'GET',path:'attendance',actor:req.user.id});
-      res.json({enabled:enrollment.enabled && enrollment.owner===req.user.id,eligible:true});
+      res.json({enabled:enrollment.enabled && enrollment.owner===req.user.id,eligible:true,
+        last_delivery:enrollment.deliveryOwner===req.user.id?enrollment.delivery:null});
     });
     app.put('/api/device-notices/installation/attendance', auth, (req, res) => {
       enrollment.calls.push({method:'PUT',path:'attendance',actor:req.user.id,body:req.body});
@@ -130,7 +133,7 @@ async function main() {
     latest = null;
     attendanceAvailable = true;
     for(const nativePlatform of ['ios','android']){
-      Object.assign(enrollment,{enabled:false,owner:null,destination:null,revision:null,team:false,calls:[]});optedIn=false;
+      Object.assign(enrollment,{enabled:false,owner:null,destination:null,revision:null,team:false,delivery:null,deliveryOwner:null,calls:[]});optedIn=false;attendanceIssue=null;
       await view(browser,fixture,{width:390,height:844},nativePlatform==='ios'?'light':'dark',9401,async page=>{
         await page.addInitScript(platform=>{
           const proof=window.__attendanceNative={requests:0,registrations:0,unregistrations:0,permission:'granted',
@@ -162,12 +165,49 @@ async function main() {
         await page.reload();await page.getByRole('button',{name:'Turn off attendance alerts',exact:true}).waitFor();
         assert.equal(enrollment.calls.filter(call=>call.method==='PUT' && call.path==='attendance').length,1,'Refresh preserves consent without reenrolling.');
         assert.equal(await page.evaluate(()=>window.__attendanceNative.requests),0,'An enrolled reload does not ask permission again.');
+        enrollment.deliveryOwner=9401;enrollment.delivery={status:'queued',reason:null};
+        await page.reload();await page.locator('[data-attendance-delivery-status]').filter({hasText:'The latest attendance alert is queued.'}).waitFor();
+        const states=nativePlatform==='ios'?
+          [['sending',null,/being sent.*not yet confirmed/],['uncertain',null,/unconfirmed.*held for review/],['skipped',null,/was not sent/],
+            ['failed','provider',/provider did not accept/],['failed','credentials',/configuration needs repair.*turning alerts off and on will not fix/],
+            ['accepted',null,/Apple accepted.*Receipt on this iPhone is not confirmed/]]:
+          [['accepted',null,/Google accepted.*Receipt on this phone is not confirmed/]];
+        const beforeReadOnly=enrollment.calls.filter(call=>call.method!=='GET').length;
+        for(const [status,reason,message] of states){
+          enrollment.delivery={status,reason,private_title:'Synthetic private staff activity',recipient:'private@example.invalid',token:'never-render-fixture-token'};
+          await page.getByRole('button',{name:'Refresh attendance delivery status',exact:true}).click();
+          await page.locator('[data-attendance-delivery-status]').filter({hasText:message}).waitFor();
+          assert.equal((await page.locator('body').textContent()).includes('Synthetic private staff activity'),false);
+          assert.equal((await page.locator('body').textContent()).includes('private@example.invalid'),false);
+          assert.equal((await page.locator('body').textContent()).includes('never-render-fixture-token'),false);
+        }
+        assert.equal(enrollment.calls.filter(call=>call.method!=='GET').length,beforeReadOnly,'Delivery refresh reads scoped status without re-enabling, sending or rotating a registration.');
+        if(nativePlatform==='ios'){
+          enrollment.delivery={status:'failed',reason:'credentials'};attendanceIssue='server_configuration';
+          await page.reload();await page.getByText(/Company attendance push configuration needs repair by an administrator/).waitFor();
+          await page.locator('[data-attendance-delivery-status]').filter({hasText:/turning alerts off and on will not fix/}).waitFor();
+          assert.equal(await page.getByRole('button',{name:'Reconnect attendance notifications',exact:true}).count(),0,'A server credential problem must not suggest repeated phone reenrollment.');
+          assert.equal(await page.evaluate(()=>window.__attendanceNative.requests),0);
+          attendanceIssue=null;enrollment.delivery={status:'failed',reason:'registration'};
+          await page.reload();await page.getByRole('button',{name:'Reconnect attendance notifications',exact:true}).waitFor();
+          const beforeReconnect=enrollment.calls.filter(call=>call.method==='PUT' && call.path==='attendance').length;
+          await page.getByRole('button',{name:'Reconnect attendance notifications',exact:true}).click();
+          await page.getByText('Attendance notifications reconnected for this signed-in account on this device.',{exact:true}).waitFor();
+          assert.equal(enrollment.calls.filter(call=>call.method==='PUT' && call.path==='attendance').length,beforeReconnect+1);
+          assert.equal(await page.evaluate(()=>window.__attendanceNative.requests),1,'Repairing a rejected phone registration is an explicit signed-in action.');
+          assert.equal(optedIn,false);assert.equal(enrollment.team,false);
+          enrollment.delivery={status:'accepted',reason:null};
+          await page.getByRole('button',{name:'Refresh attendance delivery status',exact:true}).click();
+          await page.locator('[data-attendance-delivery-status]').filter({hasText:/Apple accepted/}).waitFor();
+          await page.screenshot({path:path.join(output,'attendance-apple-acceptance-not-receipt.png'),animations:'disabled'});
+        }
         if(nativePlatform==='ios')optedIn=true;else enrollment.team=true;
         await page.evaluate(()=>document.dispatchEvent(new Event('visibilitychange')));
         await page.getByRole('button',{name:nativePlatform==='ios'?'Turn off release notifications':'Unlink AI Team alerts',exact:true}).waitFor();
         await page.getByRole('button',{name:'Turn off attendance alerts',exact:true}).click();
         await page.getByRole('button',{name:'Enable attendance alerts',exact:true}).waitFor();
         assert.equal(enrollment.enabled,false);assert(enrollment.destination,'Other consent keeps the shared native registration.');
+        await page.locator('[data-attendance-delivery-status]').filter({hasText:nativePlatform==='ios'?/Apple accepted/:/Google accepted/}).waitFor();
         assert.equal(await page.evaluate(()=>window.__attendanceNative.unregistrations),0);
         await page.getByRole('button',{name:nativePlatform==='ios'?'Turn off release notifications':'Unlink AI Team alerts',exact:true}).click();
         await page.waitForFunction(()=>window.__attendanceNative.unregistrations===1);
@@ -219,7 +259,7 @@ async function main() {
         await trigger.getByText('1', {exact:true}).waitFor();
       });
     }
-    console.log(`Device notices browser passed signed-out release fallback, staff scope, separate iOS/Android-emulated attendance consent and token rotation, registration retention, generic warm attendance taps, and two responsive AI Team feed/detail journeys. Native OS delivery is not verified. Screenshots: ${output}`);
+    console.log(`Device notices browser passed signed-out release fallback, staff scope, separate iOS/Android-emulated attendance consent and token rotation, scoped queued/sending/uncertain/failed/accepted delivery states, read-only status refresh, credential versus phone-registration repair, disabled-history retention, generic warm attendance taps, and two responsive AI Team feed/detail journeys. Native OS delivery is not verified. Screenshots: ${output}`);
   } finally {
     await browser?.close();
     await new Promise(resolve => { fixture.server.close(resolve); fixture.server.closeAllConnections?.(); });
