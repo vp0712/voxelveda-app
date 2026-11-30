@@ -1,9 +1,9 @@
-application-release: 20261129-operations-hub-priorities
-candidate-commit: cd2cbc6fdfedf00503a7376df82efb235e781e9a
-merged-commit: 7a5a28407c63119a2bd92a4a3b20813ef4ea34e7
+application-release: 20261130-attendance-action-notifications
+candidate-commit: 522670a8fa5a4c9a3229549fec4f810e19927759
+merged-commit: 02e2506bc1c7b7b909a84f49f9c0186f90628405
 production-branch: main
-previous-live-commit: 43baad613b38622a9517881c5ac0ab2747d74e8c
-scope: permission-scoped dashboard work counts and direct actions, compact staff attendance and task presentation, shared register, notification, profile and QR styling
+previous-live-commit: 05d9cdf53d0336c39d40c95edc903eaf4c377fb9
+scope: In-app break-start, break-end and checkout alerts for the affected employee and authorised admins
 preserved: unchanged-original-logo-ea69c23f603a79ae6e077798e7ceea6186f139ad2433e364591b1f4054b68312; navy-light-dark-theme; existing-records-IDs-attachments-audit-encryption-keys-security-domain-and-startup-guards
 notifications: single-focused-responsive-centre; authorised-unread-count-and-specific-record-links; durable-per-recipient-read-state-and-event-version-deduplication; retained-original-invoice-expense-events; retired-links-blocked; mixed-schema-collations-compatible; profile-preferences-only
 avatars: one-authenticated-byte-and-Blob-renderer; genuine-image-decode-EXIF-orientation-square-crop-size-pixel-scan-validation; private-S3-first-or-retained-database-storage; audited-references; immediate-refresh-and-account-isolation; settled-failure-cache-and-controlled-retry
@@ -14,9 +14,9 @@ mobile: 44px-icon-targets-wrapping-toolbars; retained-accessible-names-contextua
 weekly-delivery: worked-shifts-only; explicit-REGISTERED_EMAIL-policy-v2-using-users.email; no-designated-address-fallback; exactly-one-To-no-CC-no-BCC-or-manager-copy; current-account-and-source-rechecked; durable-staff-week-revision-idempotency; historical-accepted-recipients-preserved
 weekly-schedule: retained-Monday-0700-Australia-Sydney-default-and-configured-Australian-IANA-timezone; bounded-latest-completed-week; no-zero-hour-email-or-historical-backfill
 pdf-delivery: retained-immutable-source-and-parser-validated-PDF-bytes-hash-version; at-least-one-valid-page-and-identity; application-pdf-safe-pdf-filename-and-disposition; non-PDF-and-error-downloads-rejected; uncertain-provider-outcomes-held-for-review
-ci: 510 syntax checks, 106 regression scripts, staff and public QR Chromium fixtures, and candidate and merged-main release workflows
-ci-candidate-release-run: 46251448549:application; 46251448479:installed Android; 46251448491:sidebar and charts; 46251448522:MySQL; 46251448558:security
-ci-merged-release-run: 46253912294:application; 46253912292:installed Android; 46253912311:sidebar and charts; 46253912280:MySQL; 46253912289:security
+ci: 510 syntax checks, 106 regression scripts, MySQL attendance notifications, and candidate and merged-main browser workflows
+ci-candidate-release-run: 46391712157 application, 46391712033 preservation, 46391712113 MySQL, 46391712140 security, 46391712031 consolidation
+ci-merged-release-run: 46395822762 application, 46395822810 preservation, 46395822902 MySQL, 46395822994 security, 46395822934 consolidation, 46395822838 audit evidence
 failed-release-attempt: a886e793e9247fa5406a2d71e83d38a8376a682b-Railway-4f7e2ee5-2378-430f-bc41-665b38b152eb; build-fixture-mocked-unconfigured-scanner; repaired-clean-scanner-fixture-and-required-production-CI; production-upload-security-unchanged
 failed-private-storage-attempt: 618f0cd79796a2458d7065347a7bedcb6acc1da3-Railway-65dbe8f2-76e2-42b3-a06e-51da11bdbc1c; legacy-database-fixture-inherited-selected-private-provider; scoped-environment-restoration-and-explicit-unavailable-storage-rejection-verified; production-private-storage-guard-unchanged
 browser-evidence: populated-75-invoice-backend-paging-null-vs-zero-full-filtered-totals-errors-retry-edit-revision-and-payment-receipt-reconciliation; 16-invoice-and-16-staff-width-theme-cases-plus-14-procurement-cases; 80-public-account-layout-cases; real-local-PDFjs-renderer-and-exact-parser-validated-PDF-download; retained-RFQ-edit-history-archive-restore-import-private-source-report-workflows; actual-branded-QR-decoder-rotations-outage-reconnect-and-240-mandatory-samples
@@ -213,3 +213,6 @@ staff-scanner-public-qr-activation: After scanning the public code in the staff 
 operations-hub-20261129-source: PR352 applied to the published staff QR scanner baseline. Exact reviewed candidate and merged source trees match.
 operations-hub-20261129-preservation: original logo, sidebar, chart data and controls, current QR scanner and public QR, scoped APIs, records, and Monday timesheet scheduler.
 operations-hub-20261129-push-status: Android registration enabled for the configured Firebase project. Native delivery on a physical device and release producer configuration are separate checks. iOS distribution and APNs verification are pending.
+
+attendance-action-notifications: PR355. Persisted action, notice, audit and receipt share an atomic transaction. The acting staff member and authorised admins receive one scoped in-app notice each.
+attendance-action-notifications-rollback: previous healthy web deployment 2c3b3a32-9496-4739-be48-cd8d47dd5300. Existing notifications, attendance, APNs registration and weekly timesheet records remain available.
