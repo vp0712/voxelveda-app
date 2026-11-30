@@ -1219,12 +1219,50 @@ async function testAttendanceDisplayLinks() {
 }
 
 async function testDurableAttendanceActions() {
-  const user = mobileUsers.staff, other = mobileUsers.other;
+  const user = { ...mobileUsers.staff, name: 'Untrusted caller display name' }, other = mobileUsers.other;
   let actions = require('../services/attendanceActionService');
   const daily = require('../services/attendanceDailyService'), qr = require('../services/attendanceQrService');
   const schema = '../services/attendanceMobileSchema';
   await require(schema).ensureAttendanceMobileSchema();
   delete require.cache[require.resolve(schema)]; await require(schema).ensureAttendanceMobileSchema();
+  // Isolated recipients make the actual persisted role/status gate observable.
+  // Manager/HR have global attendance grants, but are deliberately not admins.
+  const noticeAccounts = [
+    [201, 'admin', 1, null, 'ACTIVE'], [202, 'super_admin', 1, null, 'ACTIVE'],
+    [203, 'admin', 0, null, 'ACTIVE'], [204, 'admin', 1, '2026-10-01 00:00:00', 'ACTIVE'],
+    [205, 'admin', 1, null, 'LOCKED'], [206, 'super_admin', 1, null, 'SUSPENDED'],
+    [207, 'admin', 1, null, 'DISABLED'], [208, 'super_admin', 1, null, 'TERMINATED'],
+    [209, 'manager', 1, null, 'ACTIVE'], [210, 'hr', 1, null, 'ACTIVE']
+  ];
+  for (const [id, role, active, deletedAt, accountStatus] of noticeAccounts) {
+    await pool.query('INSERT INTO users(id,name,username,email,password,role,permissions,active,deleted_at,account_status) VALUES(?,?,?,?,?,?,?,?,?,?)',
+      [id, `Synthetic attendance notice ${id}`, `synthetic-attendance-notice-${id}`, `attendance-notice-${id}@example.invalid`, 'not-a-login-hash', role,
+        JSON.stringify(['VIEW_ATTENDANCE', 'EDIT_ATTENDANCE', 'VIEW_ALL_TIMESHEETS']), active, deletedAt, accountStatus]);
+  }
+  const [[savedStaff]] = await pool.query('SELECT name FROM users WHERE id=?', [user.id]);
+  const noticeMessages = { ATTENDANCE_BREAK_START: 'You started a break.', ATTENDANCE_BREAK_END: 'You ended your break.', ATTENDANCE_CHECK_OUT: 'You checked out.' };
+  async function actionNotices(id) {
+    return (await pool.query("SELECT id,user_id,type,category,title,message,linked_module,linked_record_id,event_key,is_read,read_at FROM notifications WHERE linked_module='ATTENDANCE_ACTION' AND linked_record_id=? ORDER BY type,user_id,id", [String(id)]))[0];
+  }
+  async function assertActionNotices(id, expectedTypes) {
+    const events = await actionNotices(id);
+    assert.equal(events.length, expectedTypes.length * 3, 'Only a changed action notifies its affected employee and two eligible administrators.');
+    for (const type of expectedTypes) {
+      const matching = events.filter(event => event.type === type);
+      assert.deepEqual(matching.map(event => event.user_id), [user.id, 201, 202], 'Unrelated staff, managers/HR, inactive, deleted and blocked administrators receive no action notification.');
+      assert.equal(matching.find(event => event.user_id === user.id).message, noticeMessages[type]);
+      for (const event of matching) {
+        assert.equal(event.category, 'HR'); assert.equal(event.linked_module, 'ATTENDANCE_ACTION'); assert.equal(event.linked_record_id, String(id));
+        assert.ok(event.title && /^[a-f0-9]{64}$/.test(event.event_key));
+        if (event.user_id !== user.id) {
+          assert.ok(event.message.includes(savedStaff.name), 'Administrator messages use the saved staff identity.');
+          assert.ok(!event.message.includes(user.name) && !event.message.includes('@example.invalid'), 'Caller-supplied identity and account email are not included.');
+        }
+      }
+    }
+    assert.equal(new Set(events.map(event => event.event_key)).size, events.length, 'Each changed action/recipient has one durable notification identity.');
+    return events;
+  }
   const req = { user, ip: '127.0.0.1', id: 'synthetic-attendance-sql', get: () => 'Synthetic attendance SQL fixture' };
   const start = new Date('2026-10-03T15:30:00Z'); // Sydney 01:30 before spring DST.
   async function proof(action, attendanceId, now) {
@@ -1245,12 +1283,18 @@ async function testDurableAttendanceActions() {
   assert.equal(separateDevice.attendance_id, attendanceId); assert.equal(separateDevice.unchanged, true);
   const [[openCount]] = await pool.query('SELECT COUNT(*) count FROM staff_attendance WHERE user_id=? AND clock_out IS NULL AND IFNULL(deleted,0)=0', [user.id]);
   assert.equal(openCount.count, 1, 'Distinct device request IDs cannot create concurrent open shifts.');
+  await assertActionNotices(attendanceId, []);
   await assert.rejects(() => actions.performAction({ user, input: { action: 'CHECK_OUT', attendance_id: attendanceId, request_id: checkInId }, req, now: new Date('2026-10-03T16:00:00Z') }), { code: 'ATTENDANCE_IDEMPOTENCY_CONFLICT' });
   await assert.rejects(() => actions.performAction({ user: other, input: { action: 'BREAK_START', attendance_id: attendanceId, request_id: crypto.randomUUID() }, req, now: new Date('2026-10-03T16:00:00Z') }), { code: 'ATTENDANCE_SESSION_NOT_FOUND' });
+  await assertActionNotices(attendanceId, []);
   const breakStartId = crypto.randomUUID();
   const breakStarts = await Promise.all([0, 1].map(() => actions.performAction({ user, input: { action: 'BREAK_START', attendance_id: attendanceId, request_id: breakStartId }, req, now: new Date('2026-10-03T16:00:00Z') })));
   assert.equal(breakStarts.filter(result => result.existing).length, 1);
   const [[breakCount]] = await pool.query('SELECT COUNT(*) count FROM attendance_break_intervals WHERE attendance_id=?', [attendanceId]); assert.equal(breakCount.count, 1);
+  const startedNotices = await assertActionNotices(attendanceId, ['ATTENDANCE_BREAK_START']);
+  const unchangedStart = await actions.performAction({ user, input: { action: 'BREAK_START', attendance_id: attendanceId, request_id: crypto.randomUUID() }, req, now: new Date('2026-10-03T16:00:01Z') });
+  assert.equal(unchangedStart.unchanged, true);
+  assert.deepEqual(await actionNotices(attendanceId), startedNotices, 'A repeated break-start with a new request ID does not re-notify unchanged state.');
   const onBreak = await daily.readToday({ user, now: new Date('2026-10-03T16:10:00Z') });
   assert.equal(onBreak.status, 'ON_BREAK'); assert.equal(onBreak.active_attendance.live_worked_minutes, 30); assert.equal(onBreak.active_attendance.live_break_minutes, 10);
   assert.equal(onBreak.break_policy.automatic_deduction, false);
@@ -1271,15 +1315,50 @@ async function testDurableAttendanceActions() {
   } finally { pool.getConnection = originalGetConnection; }
   const reconciledBreak = await actions.reconcileAction({ user, requestId: endBreakId, now: new Date('2026-10-03T16:15:00Z') });
   assert.equal(reconciledBreak.found, true); assert.equal(reconciledBreak.receipt.action, 'BREAK_END'); assert.equal(reconciledBreak.receipt.attendance_id, attendanceId);
+  const endedNotices = await assertActionNotices(attendanceId, ['ATTENDANCE_BREAK_START', 'ATTENDANCE_BREAK_END']);
+  assert.equal((await actions.performAction({ user, input: { action: 'BREAK_END', attendance_id: attendanceId, request_id: endBreakId }, req, now: new Date('2026-10-03T16:16:00Z') })).existing, true);
+  assert.equal((await actions.performAction({ user, input: { action: 'BREAK_END', attendance_id: attendanceId, request_id: crypto.randomUUID() }, req, now: new Date('2026-10-03T16:16:01Z') })).unchanged, true);
+  assert.deepEqual(await actionNotices(attendanceId), endedNotices, 'Lost-commit reconciliation, replay and an already-ended break retain the original two events per recipient.');
+
+  // Fail after a real notification INSERT in the same real transaction. Neither
+  // its break, receipt, audit nor partially written notification may survive.
+  const failedNoticeRequest = crypto.randomUUID();
+  const [[beforeNoticeFailure]] = await pool.query('SELECT revision,break_minutes FROM staff_attendance WHERE id=?', [attendanceId]);
+  const [[beforeNoticeAudit]] = await pool.query("SELECT COUNT(*) count FROM audit_logs WHERE module='Attendance' AND record_id=?", [String(attendanceId)]);
+  let insertedBeforeFailure = false;
+  pool.getConnection = async function () {
+    const connection = await originalGetConnection.call(pool), query = connection.query, release = connection.release;
+    connection.release = function () { connection.query = query; connection.release = release; return release.call(connection); };
+    connection.query = async function (sql, params) {
+      const result = await query.call(connection, sql, params);
+      if (!insertedBeforeFailure && /^\s*INSERT INTO notifications\b/i.test(String(sql))) {
+        insertedBeforeFailure = true;
+        throw Object.assign(new Error('Synthetic notification persistence failure after SQL insert'), { code: 'FIXTURE_ATTENDANCE_NOTICE_FAILED' });
+      }
+      return result;
+    };
+    return connection;
+  };
+  try {
+    await assert.rejects(() => actions.performAction({ user, input: { action: 'BREAK_START', attendance_id: attendanceId, request_id: failedNoticeRequest }, req, now: new Date('2026-10-03T16:20:00Z') }), { code: 'FIXTURE_ATTENDANCE_NOTICE_FAILED' });
+  } finally { pool.getConnection = originalGetConnection; }
+  assert.equal(insertedBeforeFailure, true, 'The fixture fails after exercising the actual notification INSERT, rather than before the write.');
+  assert.deepEqual((await pool.query('SELECT revision,break_minutes FROM staff_attendance WHERE id=?', [attendanceId]))[0][0], beforeNoticeFailure);
+  assert.equal((await pool.query('SELECT COUNT(*) count FROM attendance_break_intervals WHERE attendance_id=?', [attendanceId]))[0][0].count, 1);
+  assert.equal((await pool.query('SELECT COUNT(*) count FROM attendance_action_receipts WHERE user_id=? AND request_id=?', [user.id, failedNoticeRequest]))[0][0].count, 0);
+  assert.equal((await pool.query("SELECT COUNT(*) count FROM audit_logs WHERE module='Attendance' AND record_id=?", [String(attendanceId)]))[0][0].count, beforeNoticeAudit.count);
+  assert.deepEqual(await actionNotices(attendanceId), endedNotices, 'Failed notification persistence atomically rolls back the entire action and all partial event recipients.');
   const end = new Date('2026-10-03T17:30:00Z'), checkoutId = crypto.randomUUID();
   const invalidTaskRequest = crypto.randomUUID();
   await assert.rejects(() => actions.performAction({ user, input: { action: 'CHECK_OUT', attendance_id: attendanceId, request_id: invalidTaskRequest, qr_proof: qr.createActionProof({ userId: user.id, action: 'CHECK_OUT', attendanceId, siteToken: qr.createSiteToken(end).token, now: end }).qr_proof, task_id: 999999 }, req, now: end }), { code: 'ATTENDANCE_TASK_UNAVAILABLE' });
   const [[afterFailedCheckout]] = await pool.query('SELECT clock_out,break_minutes FROM staff_attendance WHERE id=?', [attendanceId]);
   assert.equal(afterFailedCheckout.clock_out, null); assert.equal(afterFailedCheckout.break_minutes, 15);
   const [[invalidTaskReceipt]] = await pool.query('SELECT COUNT(*) count FROM attendance_action_receipts WHERE user_id=? AND request_id=?', [user.id, invalidTaskRequest]); assert.equal(invalidTaskReceipt.count, 0, 'A rejected checkout rolls back its receipt and leaves the exact session open.');
+  assert.deepEqual(await actionNotices(attendanceId), endedNotices, 'Rejected checkout produces no false checkout notification.');
   const completed = await actions.performAction({ user, input: { action: 'CHECK_OUT', attendance_id: attendanceId, request_id: checkoutId, qr_proof: await proof('CHECK_OUT', attendanceId, end) }, req, now: end });
   assert.equal(completed.attendance.total_minutes, 105, 'DST wall-clock jump does not add an hour; only the recorded 15-minute break is deducted.');
   assert.equal(completed.attendance.break_minutes, 15); assert.equal(completed.attendance.clock_out, '2026-10-03T17:30:00.000Z');
+  const completedNotices = await assertActionNotices(attendanceId, ['ATTENDANCE_BREAK_START', 'ATTENDANCE_BREAK_END', 'ATTENDANCE_CHECK_OUT']);
   await require('../services/checkoutSummaryService').saveCategory({user:{...mobileUsers.approver,permissions:['MANAGE_USERS']},input:{request_id:crypto.randomUUID(),name:'Synthetic verification',reason:'Configure an isolated test category'},req});
   const noteId = crypto.randomUUID(), note = { request_id: noteId, expected_revision: completed.attendance.revision, notes: 'Synthetic completed-shift note', category: 'Synthetic verification' };
   const notes = await actions.saveCheckoutNote({ user, attendanceId, input: note, req, now: new Date('2026-10-03T17:31:00Z') });
@@ -1291,12 +1370,14 @@ async function testDurableAttendanceActions() {
   const restartedReceipt = await actions.reconcileAction({ user, requestId: checkoutId, now: new Date('2026-10-03T18:00:00Z') });
   assert.equal(restartedReceipt.found, true); assert.equal(restartedReceipt.receipt.attendance_id, attendanceId);
   assert.equal((await actions.reconcileAction({ user: other, requestId: checkoutId, now: new Date('2026-10-03T18:00:00Z') })).found, false);
+  assert.deepEqual(await actionNotices(attendanceId), completedNotices, 'Checkout notes, controller restart and receipt reads do not duplicate action events.');
   const secondStart = new Date('2026-10-03T18:00:00Z');
   const second = await actions.performAction({ user, input: { action: 'CHECK_IN', request_id: crypto.randomUUID(), qr_proof: await proof('CHECK_IN', null, secondStart) }, req, now: secondStart });
   assert.notEqual(second.attendance_id, attendanceId);
   const oldReplay = await actions.performAction({ user, input: { action: 'CHECK_OUT', attendance_id: attendanceId, request_id: checkoutId, qr_proof: 'expired-proof-must-not-replace-committed-receipt' }, req, now: secondStart });
   assert.equal(oldReplay.existing, true); assert.equal(oldReplay.attendance_id, attendanceId);
   assert.equal(oldReplay.state.active_attendance.id, second.attendance_id, 'A completed old checkout retry never closes a newer shift.');
+  assert.deepEqual(await actionNotices(attendanceId), completedNotices, 'An old checkout replay neither republishes nor retargets its original notification.');
   const secondEnd = new Date('2026-10-03T18:30:00Z');
   await actions.performAction({ user, input: { action: 'CHECK_OUT', attendance_id: second.attendance_id, request_id: crypto.randomUUID(), qr_proof: await proof('CHECK_OUT', second.attendance_id, secondEnd) }, req, now: secondEnd });
   const day = await daily.readToday({ user, now: secondEnd });
@@ -1324,8 +1405,65 @@ async function testDurableAttendanceActions() {
   assert.deepEqual(legacyStored, { clock_in: '2026-10-10 09:00:00', timestamp_basis: null, clock_out_timestamp_basis: 'UTC' });
   const legacyDaily = await daily.readToday({ user: other, now: legacyEnd });
   assert.equal(legacyDaily.summary.worked_minutes, 0); assert.equal(legacyDaily.summary.review_required, true, 'Unverified legacy time stays excluded from authoritative daily work totals.');
+  const notifications = require('../services/notificationService'), notificationController = require('../controllers/notificationController');
+  const noticeRequest = (actor, id) => ({ user: actor, params: { id }, query: { page: 1, limit: 100 }, body: {}, ip: '127.0.0.1', get: () => 'Synthetic attendance notification SQL fixture' });
+  const ownNotice = completedNotices.find(event => event.user_id === user.id && event.type === 'ATTENDANCE_CHECK_OUT');
+  const adminNotice = completedNotices.find(event => event.user_id === 201 && event.type === 'ATTENDANCE_CHECK_OUT');
+  const ownTarget = response(); await notificationController.target(noticeRequest(user, ownNotice.id), ownTarget);
+  assert.equal(ownTarget.statusCode, 200); assert.equal(ownTarget.body.target_status, 'AVAILABLE');
+  assert.equal(ownTarget.body.target.kind, 'ATTENDANCE_ACTION'); assert.equal(ownTarget.body.target.record_id, String(attendanceId));
+  assert.equal(Number(ownTarget.body.target.record.id), attendanceId);
+  assert.ok(!ownTarget.body.target.detail_url, 'Attendance notices use a safe session summary instead of mistaking an attendance ID for a weekly timesheet ID.');
+  assert.equal((await pool.query('SELECT is_read FROM notifications WHERE id=?', [ownNotice.id]))[0][0].is_read, 0, 'Target preview does not mark an action notification as read.');
+  const unreadBeforeOpen = response(); await notificationController.unreadCount(noticeRequest(user), unreadBeforeOpen);
+  const opened = response(); await notificationController.open(noticeRequest(user, ownNotice.id), opened);
+  assert.equal(opened.statusCode, 200); assert.equal(opened.body.target.kind, 'ATTENDANCE_ACTION'); assert.equal(opened.body.notification.is_read, 1);
+  assert.equal(opened.body.unread, unreadBeforeOpen.body.unread - 1);
+  const [[persistedRead]] = await pool.query('SELECT is_read,read_at FROM notifications WHERE id=?', [ownNotice.id]);
+  assert.equal(persistedRead.is_read, 1); assert.ok(persistedRead.read_at);
+  for (const method of ['target', 'open']) {
+    const denied = response(); await notificationController[method](noticeRequest(other, ownNotice.id), denied);
+    assert.equal(denied.statusCode, 404, 'Another staff member cannot resolve or open a notification merely by knowing its ID.');
+  }
+  assert.deepEqual((await pool.query('SELECT is_read,read_at FROM notifications WHERE id=?', [ownNotice.id]))[0][0], persistedRead);
+  const [[currentAdmin]] = await pool.query('SELECT id,role,permissions FROM users WHERE id=201');
+  const adminTarget = response(); await notificationController.target(noticeRequest(currentAdmin, adminNotice.id), adminTarget);
+  assert.equal(adminTarget.statusCode, 200); assert.equal(adminTarget.body.target.kind, 'ATTENDANCE_ACTION'); assert.equal(adminTarget.body.target.record_id, String(attendanceId));
+  const adminForeignNotice = response(); await notificationController.target(noticeRequest(currentAdmin, ownNotice.id), adminForeignNotice);
+  assert.equal(adminForeignNotice.statusCode, 404, 'Global attendance authority does not grant access to another recipient\'s notification.');
+  const [[beforeDemotion]] = await pool.query('SELECT * FROM notifications WHERE id=?', [adminNotice.id]);
+  await pool.query("UPDATE users SET role='staff',permissions=JSON_ARRAY('VIEW_ATTENDANCE','VIEW_OWN_TIMESHEET') WHERE id=201");
+  try {
+    const [[demoted]] = await pool.query('SELECT id,role,permissions FROM users WHERE id=201');
+    const revoked = response(); await notificationController.target(noticeRequest(demoted, adminNotice.id), revoked);
+    assert.equal(revoked.statusCode, 404, 'A saved notification cannot preserve global attendance access after an administrator is demoted.');
+    assert.equal((await notifications.resolveNotificationTarget(pool, beforeDemotion, demoted)).target_status, 'UNAVAILABLE', 'The target resolver independently enforces source-session ownership.');
+  } finally { await pool.query('UPDATE users SET role=?,permissions=? WHERE id=201', [currentAdmin.role, JSON.stringify(['VIEW_ATTENDANCE', 'EDIT_ATTENDANCE', 'VIEW_ALL_TIMESHEETS'])]); }
+  assert.deepEqual((await pool.query('SELECT * FROM notifications WHERE id=?', [adminNotice.id]))[0][0], beforeDemotion, 'Revocation checks preserve the stored event and read state.');
+
+  const forgedNoticeId = await notifications.createNotification(pool, { userId: user.id, type: 'ATTENDANCE_CHECK_OUT', category: 'HR', title: 'Synthetic unsafe attendance pointer', message: 'Synthetic ownership guard fixture', linkedModule: 'ATTENDANCE_ACTION', linkedRecordId: legacy.insertId, dedupeKey: 'synthetic-forged-attendance-owner-pointer' });
+  const [[forgedNotice]] = await pool.query('SELECT * FROM notifications WHERE id=?', [forgedNoticeId]);
+  const forgedTarget = await notifications.resolveNotificationTarget(pool, forgedNotice, user);
+  assert.equal(forgedTarget.target_status, 'UNAVAILABLE'); assert.equal(forgedTarget.action_url, null); assert.ok(!forgedTarget.target, 'An owned notification does not authorize another employee\'s attendance.');
+  for (const method of ['target', 'open']) {
+    const denied = response(); await notificationController[method](noticeRequest(user, forgedNoticeId), denied); assert.equal(denied.statusCode, 404);
+  }
+  const ownList = response(); await notificationController.list(noticeRequest(user), ownList);
+  assert.equal(ownList.statusCode, 200); assert.ok(ownList.body.notifications.some(event => Number(event.id) === Number(ownNotice.id)));
+  assert.ok(!ownList.body.notifications.some(event => Number(event.id) === Number(forgedNoticeId) || Number(event.id) === Number(adminNotice.id)));
+  const unreadAfterForged = response(); await notificationController.unreadCount(noticeRequest(user), unreadAfterForged);
+  assert.equal(unreadAfterForged.body.unread, opened.body.unread, 'A foreign-session pointer is excluded consistently from notification lists and unread totals.');
+  assert.deepEqual((await pool.query('SELECT * FROM notifications WHERE id=?', [forgedNoticeId]))[0][0], forgedNotice, 'Denied source ownership never consumes or rewrites the forged event.');
+  await pool.query('UPDATE staff_attendance SET deleted=1 WHERE id=?', [attendanceId]);
+  try {
+    const unavailable = await notifications.resolveNotificationTarget(pool, ownNotice, user);
+    assert.equal(unavailable.target_status, 'UNAVAILABLE'); assert.equal(unavailable.action_url, null);
+    const hidden = response(); await notificationController.target(noticeRequest(user, ownNotice.id), hidden); assert.equal(hidden.statusCode, 404, 'Archived source sessions cannot remain actionable through old notifications.');
+  } finally { await pool.query('UPDATE staff_attendance SET deleted=0 WHERE id=?', [attendanceId]); }
+  // These dedicated recipients must not broaden subsequent procurement fixtures.
+  await pool.query(`UPDATE users SET active=0 WHERE id IN (${noticeAccounts.map(() => '?').join(',')})`, noticeAccounts.map(account => account[0]));
   assert.deepEqual(await historicalState(), historicalRows, 'Attendance actions and new metadata preserve historical unverified clock values.');
-  facts.push('real durable attendance receipts, concurrent devices/single session, lost-commit reconciliation, actual breaks, UTC/DST/overnight allocation, exact-session notes, scoped timelines and old checkout replay safety');
+  facts.push('real durable attendance receipts, single-session concurrency, lost-commit/replay-safe per-action staff/admin notifications, exact persisted recipients and source links, notification/action rollback, revoked/foreign/archived target isolation, actual breaks, UTC/DST/overnight allocation, exact-session notes and scoped timelines');
 }
 
 async function testCheckoutSummaryOptions() {

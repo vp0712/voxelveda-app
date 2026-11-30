@@ -46,6 +46,12 @@ function portalPath(user) {
   if(['admin','super_admin','finance_admin','finance_user','accountant'].includes(role))return '/admin';
   return '/portal/'+(['staff','hr','manager','supervisor','sales','production'].includes(role)?role:'staff');
 }
+function canReviewAttendanceNotices(user) {
+  const {hasPermission,hasAnyPermission}=require('./authorizationService');
+  const role=String(user?.role || '').trim().toLowerCase();
+  return ['admin','super_admin'].includes(role) && hasPermission(user,'VIEW_ATTENDANCE') &&
+    hasAnyPermission(user,['EDIT_ATTENDANCE','VIEW_ALL_TIMESHEETS']);
+}
 function notificationKind(row) {
   const module=String(row.linked_module || '').trim().toUpperCase(),type=String(row.type || '').toLowerCase(),url=normaliseActionUrl(row.action_url);
   if(RETIRED_MODULES.has(module))return 'RETIRED';
@@ -53,6 +59,7 @@ function notificationKind(row) {
   if(['EXPENSE','EXPENSES'].includes(module) || type.includes('expense') || path==='/expenses' || view==='expenses')return 'EXPENSE';
   if(['INVOICE','INVOICES','FINANCE'].includes(module) || /^\/invoice(?:\/view)?$/.test(path) || path==='/invoices' || view==='invoices')return 'INVOICE';
   if(['TASK','TASKS'].includes(module) || path==='/tasks' || view==='tasks')return 'TASK';
+  if(module==='ATTENDANCE_ACTION')return 'ATTENDANCE_ACTION';
   if(module==='ATTENDANCE_CORRECTIONS')return 'ATTENDANCE_CORRECTION';
   if(['TIMESHEET','TIMESHEETS','ATTENDANCE'].includes(module) || path==='/timesheets' || view==='timesheets' || view==='workforce')return 'TIMESHEET';
   if(['WORKFLOW','APPROVAL','APPROVALS'].includes(module) || path==='/approvals' || view==='approvals')return 'WORKFLOW';
@@ -76,6 +83,7 @@ function visibleNotificationWhere(user,{alias='notifications',respectPreferences
     WHEN ${rawModule} IN ('EXPENSE','EXPENSES') OR LOWER(COALESCE(${n}.type,'')) LIKE '%expense%' OR ${rawUrl} REGEXP '(^/expenses([?]|$)|[?&]view=expenses(&|$))' THEN 'EXPENSE'
     WHEN ${rawModule} IN ('INVOICE','INVOICES','FINANCE') OR ${rawUrl} REGEXP '(^/invoice(/view)?([?]|$)|^/invoices([?]|$)|[?&]view=invoices(&|$))' THEN 'INVOICE'
     WHEN ${rawModule} IN ('TASK','TASKS') OR ${rawUrl} REGEXP '(^/tasks([?]|$)|[?&]view=tasks(&|$))' THEN 'TASK'
+    WHEN ${rawModule}='ATTENDANCE_ACTION' THEN 'ATTENDANCE_ACTION'
     WHEN ${rawModule}='ATTENDANCE_CORRECTIONS' THEN 'ATTENDANCE_CORRECTIONS'
     WHEN ${rawModule} IN ('TIMESHEET','TIMESHEETS','ATTENDANCE') OR ${rawUrl} REGEXP '(^/timesheets([?]|$)|[?&]view=(timesheets|workforce)(&|$))' THEN 'TIMESHEET'
     WHEN ${rawModule} IN ('WORKFLOW','APPROVAL','APPROVALS') OR ${rawUrl} REGEXP '(^/approvals([?]|$)|[?&]view=approvals(&|$))' THEN 'WORKFLOW'
@@ -106,6 +114,9 @@ function visibleNotificationWhere(user,{alias='notifications',respectPreferences
   const tsScopes=[],tsParams=[];if(tsOwn){tsScopes.push('nw.user_id=?');tsParams.push(actor);}if(tsTeam){tsScopes.push('nu.manager_id=?');tsParams.push(actor);}
   const tsScope=tsAll?'':`(${linkedId} IS NULL OR NOT EXISTS (SELECT 1 FROM weekly_timesheets nw WHERE nw.id=${linkedId}) OR EXISTS (SELECT 1 FROM weekly_timesheets nw LEFT JOIN users nu ON nu.id=nw.user_id WHERE nw.id=${linkedId} AND (${tsScopes.join(' OR ') || '0=1'})))`;
   rule(['TIMESHEET','TIMESHEETS','ATTENDANCE'],hasPermission(user,'VIEW_ATTENDANCE') && (tsAll || tsTeam || tsOwn),tsScope,tsAll?[]:tsParams);
+  const attendanceAll=canReviewAttendanceNotices(user);
+  const attendanceScope=`(${linkedId} REGEXP '^[1-9][0-9]{0,15}$' AND EXISTS (SELECT 1 FROM staff_attendance na WHERE na.id=${linkedId} AND IFNULL(na.deleted,0)=0${attendanceAll?'':' AND na.user_id=?'}))`;
+  rule(['ATTENDANCE_ACTION'],hasPermission(user,'VIEW_ATTENDANCE'),attendanceScope,attendanceAll?[]:[actor]);
   const correctionAll=hasAnyPermission(user,['EDIT_ATTENDANCE','APPROVE_ALL_TIMESHEETS']),correctionTeam=hasPermission(user,'APPROVE_TEAM_TIMESHEET');
   rule(['ATTENDANCE_CORRECTIONS'],hasPermission(user,'VIEW_ATTENDANCE'),correctionAll?'':`EXISTS (SELECT 1 FROM attendance_correction_requests nc JOIN users nu ON nu.id=nc.user_id WHERE nc.id=${linkedId} AND (nc.user_id=?${correctionTeam?' OR nu.manager_id=?':''}))`,correctionAll?[]:correctionTeam?[actor,actor]:[actor]);
   const workflowAll=hasPermission(user,'MANAGE_WORKFLOWS');
@@ -148,6 +159,12 @@ async function resolveNotificationTarget(db,row,user) {
     if(!hasPermission(user,'VIEW_ATTENDANCE') || !hasAnyPermission(user,['VIEW_OWN_TIMESHEET','VIEW_TEAM_TIMESHEET','VIEW_ALL_TIMESHEETS']))return unavailable;
     if(id){const [[record]]=await db.query('SELECT id,user_id,week_start,week_end,status,total_hours FROM weekly_timesheets WHERE id=? LIMIT 1',[id]);if(!record)return unavailable;const permitted=hasPermission(user,'VIEW_ALL_TIMESHEETS') || Number(record.user_id)===Number(user.id) && hasPermission(user,'VIEW_OWN_TIMESHEET') || hasPermission(user,'VIEW_TEAM_TIMESHEET') && await isManagerOf(user.id,record.user_id,db);if(!permitted)return unavailable;return allowed('timesheets',{id:record.id,week_start:record.week_start,week_end:record.week_end,status:record.status,total_hours:record.total_hours},'/api/attendance/timesheets/'+encodeURIComponent(id));}
     return allowed('timesheets');
+  }
+  if(kind==='ATTENDANCE_ACTION') {
+    if(!/^[1-9]\d{0,15}$/.test(id || '') || !hasPermission(user,'VIEW_ATTENDANCE'))return unavailable;
+    const [[session]]=await db.query('SELECT id,user_id FROM staff_attendance WHERE id=? AND IFNULL(deleted,0)=0 LIMIT 1',[id]);
+    if(!session || Number(session.user_id)!==Number(user.id) && !canReviewAttendanceNotices(user))return unavailable;
+    return allowed(base==='/admin'?'workforce':'timesheets',{id:session.id,title:row.title,description:row.message});
   }
   if(kind==='WORKFLOW') {
     if(!hasPermission(user,'VIEW_APPROVALS'))return unavailable;
@@ -199,4 +216,4 @@ async function resolveNotificationTarget(db,row,user) {
   if(url){const parsed=new URL(url,'https://app.voxelveda.com');if(['/profile','/security'].includes(parsed.pathname))return {action_url:parsed.pathname,target_status:'AVAILABLE'};const view=parsed.searchParams.get('view');const views={customers:'VIEW_CUSTOMERS',suppliers:'VIEW_SUPPLIERS',stock:'VIEW_INVENTORY',meetings:'VIEW_MEETINGS',compliance:'VIEW_COMPLIANCE',roster:'VIEW_OWN_ROSTER'};if(view && views[view] && hasPermission(user,views[view]))return allowed(view);if([base,'/dashboard'].includes(parsed.pathname) && !view)return {action_url:base,target_status:'AVAILABLE'};}
   return {action_url:null,target_status:'NONE'};
 }
-module.exports={NOTIFICATION_CATEGORIES,NOTIFICATION_PRIORITIES,RETIRED_MODULES,createNotification,normaliseActionUrl,normaliseCategory,normalisePriority,eventKey,portalPath,notificationKind,visibleNotificationWhere,resolveNotificationTarget};
+module.exports={NOTIFICATION_CATEGORIES,NOTIFICATION_PRIORITIES,RETIRED_MODULES,createNotification,normaliseActionUrl,normaliseCategory,normalisePriority,eventKey,portalPath,canReviewAttendanceNotices,notificationKind,visibleNotificationWhere,resolveNotificationTarget};
