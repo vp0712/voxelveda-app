@@ -3,10 +3,10 @@ on:
   workflow_dispatch:
     inputs:
       phase:
-        description: Generate a CSR, assemble the distribution PKCS12, or verify the saved App Store profile
+        description: Generate a CSR, assemble the distribution PKCS12, or verify the saved profile or keychain import
         required: true
         type: choice
-        options: [csr, certificate, profile-check]
+        options: [csr, certificate, profile-check, p12-check]
       team_id:
         description: Existing Apple Developer Team ID, required for the certificate phase
         required: false
@@ -22,7 +22,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   configure-signing:
-    if: github.repository == 'vp0712/voxelveda-app' && github.ref == 'refs/heads/ops/ios-signing-setup-20261129' && inputs.phase != 'profile-check'
+    if: github.repository == 'vp0712/voxelveda-app' && github.ref == 'refs/heads/ops/ios-signing-setup-20261129' && (inputs.phase == 'csr' || inputs.phase == 'certificate')
     runs-on: ubuntu-latest
     timeout-minutes: 6
     steps:
@@ -177,3 +177,59 @@ jobs:
                         '0251c04b5a1e88a0d383028d4e618fdb8caef56899b05abfaf0acff8810e5249')
           print('Verified current App Store Connect profile, existing team and bundle, matching certificate and production APNs.')
           PYVALIDATE
+  verify-p12:
+    if: github.repository == 'vp0712/voxelveda-app' && github.ref == 'refs/heads/ops/ios-signing-setup-20261129' && inputs.phase == 'p12-check'
+    runs-on: macos-26
+    timeout-minutes: 5
+    steps:
+      - name: Verify existing PKCS12 inputs and Apple Keychain compatibility
+        shell: bash
+        env:
+          IOS_DISTRIBUTION_P12_BASE64: ${{ secrets.IOS_DISTRIBUTION_P12_BASE64 }}
+          IOS_DISTRIBUTION_P12_PASSWORD: ${{ secrets.IOS_DISTRIBUTION_P12_PASSWORD }}
+        run: |
+          set -euo pipefail
+          umask 077
+          work=$(mktemp -d "$RUNNER_TEMP/voxel-ios-p12-check.XXXXXX")
+          keychain="$work/signing.keychain-db"
+          cleanup() {
+            security delete-keychain "$keychain" >/dev/null 2>&1 || true
+            rm -rf "$work"
+          }
+          trap cleanup EXIT
+          if [[ -z "$IOS_DISTRIBUTION_P12_BASE64" || -z "$IOS_DISTRIBUTION_P12_PASSWORD" ]]; then
+            echo '::error::The distribution signing bundle or password is missing.'
+            exit 1
+          fi
+          printf '%s' "$IOS_DISTRIBUTION_P12_BASE64" | base64 -D > "$work/distribution.p12"
+          keychain_password=$(openssl rand -hex 32)
+          security create-keychain -p "$keychain_password" "$keychain"
+          security set-keychain-settings -lut 600 "$keychain"
+          security unlock-keychain -p "$keychain_password" "$keychain"
+          if ! security import "$work/distribution.p12" -P "$IOS_DISTRIBUTION_P12_PASSWORD" -T /usr/bin/codesign -k "$keychain" > /dev/null; then
+            # Some OpenSSL 3 exports use a PKCS#12 format that macOS security rejects.
+            # Open the original with the supplied password before repackaging the same identity.
+            openssl3="$(brew --prefix openssl@3)/bin/openssl"
+            test -x "$openssl3"
+            "$openssl3" pkcs12 -in "$work/distribution.p12" -info -noout \
+              -passin env:IOS_DISTRIBUTION_P12_PASSWORD 2>/dev/null || {
+                echo 'The saved PKCS#12 could not be opened with its configured password.' >&2
+                exit 1
+              }
+            "$openssl3" pkcs12 -in "$work/distribution.p12" -clcerts -nokeys \
+              -passin env:IOS_DISTRIBUTION_P12_PASSWORD -out "$work/distribution-cert.pem"
+            "$openssl3" pkcs12 -in "$work/distribution.p12" -nocerts \
+              -passin env:IOS_DISTRIBUTION_P12_PASSWORD -passout env:IOS_DISTRIBUTION_P12_PASSWORD \
+              -out "$work/distribution-key.pem"
+            "$openssl3" pkcs12 -export -inkey "$work/distribution-key.pem" -in "$work/distribution-cert.pem" \
+              -passin env:IOS_DISTRIBUTION_P12_PASSWORD -passout env:IOS_DISTRIBUTION_P12_PASSWORD \
+              -keypbe PBE-SHA1-3DES -certpbe PBE-SHA1-3DES -macalg sha1 -out "$work/macos-distribution.p12"
+            security import "$work/macos-distribution.p12" -P "$IOS_DISTRIBUTION_P12_PASSWORD" \
+              -T /usr/bin/codesign -k "$keychain" > /dev/null
+            rm -f "$work/distribution-cert.pem" "$work/distribution-key.pem" "$work/macos-distribution.p12"
+          fi
+          unset IOS_DISTRIBUTION_P12_BASE64 IOS_DISTRIBUTION_P12_PASSWORD
+          security list-keychains -d user -s "$keychain"
+          security find-identity -v -p codesigning "$keychain" > "$work/identities.txt"
+          grep -Eq '[[:space:]]F4DBE27627DA218656B9915A377508AE1C36ED92[[:space:]]+"Apple Distribution:' "$work/identities.txt"
+          printf '%s\n' 'macOS imported the existing Apple Distribution identity after verified PKCS#12 handling.'
