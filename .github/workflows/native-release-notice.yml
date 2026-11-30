@@ -3,10 +3,10 @@ on:
   workflow_dispatch:
     inputs:
       phase:
-        description: Generate a public CSR or assemble the distribution PKCS12
+        description: Generate a CSR, assemble the distribution PKCS12, or verify the saved App Store profile
         required: true
         type: choice
-        options: [csr, certificate]
+        options: [csr, certificate, profile-check]
       team_id:
         description: Existing Apple Developer Team ID, required for the certificate phase
         required: false
@@ -22,7 +22,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   configure-signing:
-    if: github.repository == 'vp0712/voxelveda-app' && github.ref == 'refs/heads/ops/ios-signing-setup-20261129'
+    if: github.repository == 'vp0712/voxelveda-app' && github.ref == 'refs/heads/ops/ios-signing-setup-20261129' && inputs.phase != 'profile-check'
     runs-on: ubuntu-latest
     timeout-minutes: 6
     steps:
@@ -108,3 +108,72 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.IOS_SIGNING_SETUP_TOKEN }}
         run: gh secret delete IOS_SIGNING_SETUP_TOKEN --repo "$GITHUB_REPOSITORY"
+  verify-profile:
+    if: github.repository == 'vp0712/voxelveda-app' && github.ref == 'refs/heads/ops/ios-signing-setup-20261129' && inputs.phase == 'profile-check'
+    runs-on: macos-26
+    timeout-minutes: 5
+    steps:
+      - name: Verify the saved iOS App Store profile without displaying credentials
+        shell: bash
+        env:
+          IOS_APP_STORE_PROFILE_BASE64: ${{ secrets.IOS_APP_STORE_PROFILE_BASE64 }}
+        run: |
+          set -euo pipefail
+          umask 077
+          work=$(mktemp -d "$RUNNER_TEMP/voxel-ios-profile.XXXXXX")
+          trap 'rm -rf "$work"' EXIT
+          if [[ -z "$IOS_APP_STORE_PROFILE_BASE64" ]]; then
+            echo '::error::IOS_APP_STORE_PROFILE_BASE64 is missing from this job.'
+            exit 1
+          fi
+          if ! printf '%s' "$IOS_APP_STORE_PROFILE_BASE64" | base64 -D > "$work/profile.mobileprovision" 2>/dev/null; then
+            echo '::error::The profile secret is not valid Base64.'
+            exit 1
+          fi
+          unset IOS_APP_STORE_PROFILE_BASE64
+          if ! security cms -D -i "$work/profile.mobileprovision" > "$work/profile.plist" 2>/dev/null; then
+            echo '::error::The decoded secret is not a readable Apple provisioning profile.'
+            exit 1
+          fi
+          python3 - "$work/profile.plist" <<'PYVALIDATE'
+          import datetime
+          import hashlib
+          import plistlib
+          import re
+          import sys
+
+          def require(condition, message):
+              if not condition:
+                  raise SystemExit(message)
+
+          def check_profile(profile, team, bundle, fingerprint):
+              entitlement = profile.get('Entitlements', {})
+              require(profile.get('TeamIdentifier') == [team] and
+                      entitlement.get('com.apple.developer.team-identifier') == team,
+                      'Provisioning profile does not belong to the selected Apple Developer team.')
+              prefixes = profile.get('ApplicationIdentifierPrefix', [])
+              app_id = entitlement.get('application-identifier')
+              require(app_id in [f'{prefix}.{bundle}' for prefix in prefixes],
+                      'Provisioning profile does not target the existing explicit iOS bundle.')
+              expiration = profile.get('ExpirationDate')
+              require(isinstance(expiration, datetime.datetime) and expiration > datetime.datetime.now(datetime.timezone.utc).replace(tzinfo=None),
+                      'Provisioning profile is expired or its expiry is unavailable.')
+              require('iOS' in profile.get('Platform', []) and entitlement.get('get-task-allow') is False and
+                      entitlement.get('beta-reports-active') is True and 'ProvisionedDevices' not in profile and
+                      profile.get('ProvisionsAllDevices') is not True,
+                      'Use an iOS App Store Connect distribution profile, with no debug, Ad Hoc or enterprise entitlement.')
+              require(entitlement.get('aps-environment') == 'production',
+                      'Provisioning profile lacks production APNs. Enable Push Notifications for the existing App ID.')
+              certs = profile.get('DeveloperCertificates', [])
+              require(len(certs) == 1 and hashlib.sha256(certs[0]).hexdigest() == fingerprint,
+                      'The provisioning profile certificate differs from the verified Apple Distribution certificate.')
+              require(re.fullmatch(r'[0-9A-Fa-f]{8}(?:-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12}', str(profile.get('UUID', ''))),
+                      'Provisioning profile UUID is invalid.')
+              return app_id, hashlib.sha1(certs[0]).hexdigest().upper()
+
+          with open(sys.argv[1], 'rb') as profile_file:
+              profile = plistlib.load(profile_file)
+          check_profile(profile, 'H7YQH4PGS7', 'com.voxelveda.app',
+                        '0251c04b5a1e88a0d383028d4e618fdb8caef56899b05abfaf0acff8810e5249')
+          print('Verified current App Store Connect profile, existing team and bundle, matching certificate and production APNs.')
+          PYVALIDATE
