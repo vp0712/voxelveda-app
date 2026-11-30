@@ -220,14 +220,21 @@ async function clearDisabledBindings() {
     WHERE d.destination_hash IS NULL`);
 }
 async function materialize(platforms) {
-  await pool.query(`INSERT IGNORE INTO notice_attendance_deliveries (installation_id,notification_id,binding_id)
-    SELECT d.id,n.id,b.binding_id FROM notice_attendance_bindings b
+  // Read candidates without taking locks on the queue we are about to insert
+  // into. Concurrent workers can select the same row; its PK is the insert
+  // fence, and dispatch still rechecks the current source and binding.
+  const [candidates]=await pool.query(`SELECT d.id AS installation_id,CAST(n.id AS CHAR) AS notification_id,b.binding_id
+    FROM notice_attendance_bindings b
     JOIN notice_installations d ON d.id=b.installation_id JOIN users u ON u.id=b.user_id ${sessionJoin} ${sourceJoins}
     LEFT JOIN notice_attendance_deliveries q ON q.installation_id=d.id AND q.notification_id=n.id
     WHERE d.platform IN (${platforms.map(()=>'?').join(',')}) AND d.destination_hash IS NOT NULL
       AND d.last_seen_at>=UTC_TIMESTAMP()-INTERVAL 120 DAY AND ${liveUser} AND ${liveSession}
       AND ${notificationSource} AND q.installation_id IS NULL
     ORDER BY n.id,d.id LIMIT 100`,platforms);
+  if (candidates.length) {
+    await pool.query(`INSERT IGNORE INTO notice_attendance_deliveries (installation_id,notification_id,binding_id) VALUES ?`,
+      [candidates.map(row=>[row.installation_id,row.notification_id,row.binding_id])]);
+  }
 }
 function safeProviderCode(code) {
   return /^(?:APNS_[A-Z0-9_]{1,48}|HTTP_[0-9]{3}|DESTINATION_INVALID)$/.test(code || '') ? code : 'UNKNOWN';
