@@ -44,8 +44,43 @@ function ok(result) {
   assert.equal(result.status, 200, 'HTTP ' + result.status + ': ' + (result.data?.code || result.data?.message || 'non-JSON response'));
   assert(result.data); return result.data;
 }
+async function prepareInventoryHttpCompatibility() {
+  // The retained gate intentionally starts with historical table subsets. Its
+  // checks do not require all fields of the current stock HTTP workflow. Add
+  // those fixture fields here, without changing migrations or original values.
+  await require('../controllers/stockController').ensureStockTable();
+  const definitions = {
+    stock_batches: {
+      category: 'VARCHAR(120) NULL', manufacture_date: 'DATE NULL', expiry_date: 'DATE NULL',
+      box_qty: 'INT NOT NULL DEFAULT 0', box_price: 'DECIMAL(10,2) NOT NULL DEFAULT 0',
+      unit_price: 'DECIMAL(10,2) NOT NULL DEFAULT 0', created_by: 'INT NULL', updated_by: 'INT NULL',
+      created_at: 'DATETIME NULL DEFAULT NULL', updated_at: 'DATETIME NULL ON UPDATE CURRENT_TIMESTAMP'
+    },
+    stock_movements: {
+      movement_type: "VARCHAR(40) NOT NULL DEFAULT 'issue'", issued_to: 'VARCHAR(180) NULL', notes: 'TEXT NULL',
+      created_at: 'DATETIME NULL DEFAULT NULL'
+    }
+  };
+  for (const [table, fields] of Object.entries(definitions)) {
+    const [columns] = await pool.query('SHOW COLUMNS FROM ' + table);
+    const names = columns.map(column => column.Field), selection = names.map(name => '`' + name + '`').join(',');
+    const [original] = await pool.query('SELECT ' + selection + ' FROM ' + table + ' ORDER BY id');
+    for (const [name, definition] of Object.entries(fields)) {
+      if (!names.includes(name)) await pool.query('ALTER TABLE ' + table + ' ADD COLUMN `' + name + '` ' + definition);
+    }
+    if (!String(columns.find(column => column.Field === 'id')?.Extra).includes('auto_increment')) {
+      await pool.query('ALTER TABLE ' + table + ' MODIFY COLUMN id INT NOT NULL AUTO_INCREMENT');
+    }
+    // Unknown legacy creation times stay NULL; new HTTP-created rows use the
+    // current controller's normal database creation timestamp.
+    if (!names.includes('created_at')) await pool.query('ALTER TABLE ' + table + ' ALTER COLUMN created_at SET DEFAULT CURRENT_TIMESTAMP');
+    assert.deepEqual((await pool.query('SELECT ' + selection + ' FROM ' + table + ' ORDER BY id'))[0], original,
+      'Disposable compatibility setup preserves every pre-existing ' + table + ' value and ID.');
+  }
+}
 async function main() {
   const [[identity]] = await pool.query('SELECT DATABASE() name'); assert.equal(identity.name, config.database);
+  await prepareInventoryHttpCompatibility();
   const [[highest]] = await pool.query('SELECT COALESCE(MAX(id),0) id FROM users');
   const ownerId = Number(highest.id) + 10; assert(Number.isSafeInteger(ownerId) && ownerId + 3 < 2147483647);
   const permissions = ['VIEW_INVENTORY','EDIT_INVENTORY'];
@@ -152,6 +187,10 @@ async function main() {
     assert.equal((await api('/api/notifications/' + notice.id + '/target', { cookie: actors.foreign.cookie })).status, 404);
     const opened = ok(await api('/api/notifications/' + notice.id + '/open', { method: 'POST', input: {} }));
     assert.equal(opened.notification.is_read, 1); assert.equal((await pool.query('SELECT is_read FROM notifications WHERE id=?', [notice.id]))[0][0].is_read, 1);
+    assert.equal((await api('/api/notifications/' + notice.id + '/unread', { method: 'PATCH', input: {}, cookie: actors.foreign.cookie })).status, 404);
+    assert.equal((await pool.query('SELECT is_read FROM notifications WHERE id=?', [notice.id]))[0][0].is_read, 1, 'A foreign unread request preserves the owner\'s committed read state.');
+    const unread = ok(await api('/api/notifications/' + notice.id + '/unread', { method: 'PATCH', input: {} }));
+    assert.equal(unread.is_read, false); assert.equal((await pool.query('SELECT is_read FROM notifications WHERE id=?', [notice.id]))[0][0].is_read, 0);
     ok(await write('/api/stock/delete', { id: stockId }));
     assert.equal((await api('/api/notifications/' + notice.id + '/target')).status, 404, 'Archived stock cannot remain actionable through an old alert.');
     assert.equal(ok(await inventoryList(actors.owner.cookie)).total, 6);
@@ -296,7 +335,8 @@ async function main() {
     Object.assign(proof, { stock_create: true, initial_low_combined: true, stock_and_material_crossing_rearm: true,
       movement_correction_crossing: true, concurrent_issue_retry: true, owner_only_events: all.length, scoped_notification_http: true,
       global_unread_preserved: true, foreign_permission_customer_inactive_blocked_denied: true, transactional_notification_failure: true,
-      no_historical_backfill: true, safe_first_party_targets: true, native_push_http_opt_in: true, push_sender_simulated: true,
+      no_historical_backfill: true, compatibility_originals_preserved: true, own_unread_foreign_denied: true,
+      safe_first_party_targets: true, native_push_http_opt_in: true, push_sender_simulated: true,
       exact_owner_device_only: true, concurrent_push_claim_once: true, generic_push_payload: true, push_retry_and_uncertainty: true,
       push_source_permission_optout_logout_rechecks: true, native_device_receipt_unverified: true });
     if (process.env.OWNER_INVENTORY_PROOF_DIR) { await fs.mkdir(process.env.OWNER_INVENTORY_PROOF_DIR, { recursive: true }); await fs.writeFile(path.join(process.env.OWNER_INVENTORY_PROOF_DIR, 'owner-inventory-mysql.json'), JSON.stringify(proof,null,2)); }
