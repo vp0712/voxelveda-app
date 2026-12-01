@@ -11,6 +11,11 @@ on:
         type: choice
         options: [artifact-only, preflight]
         default: artifact-only
+      runner:
+        description: Standard macOS runner with the pinned Xcode SDK
+        type: choice
+        options: [macos-26-intel, macos-26]
+        default: macos-26-intel
       version:
         description: Intended App Store marketing version, such as 1.2.0
         required: false
@@ -42,7 +47,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   ios-signed-build:
-    runs-on: macos-26
+    runs-on: ${{ inputs.runner || 'macos-26-intel' }}
     timeout-minutes: 35
     defaults:
       run:

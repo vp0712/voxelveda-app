@@ -160,5 +160,12 @@ async function inventoryPushPrivacy() {
   hooks.get('pushNotificationActionPerformed')({actionId:'tap',notification:{data:{kind:'inventory',title:'Private item',url:'https://evil.invalid'}}});
   window.VVNativeDevicePush.onTap(value=>seen.push(value));hooks.get('pushNotificationReceived')({data:{kind:'inventory',body:'Private quantity'}});
   assert.equal(seen.length,2);assert.deepEqual(seen.map(value=>value.kind),['inventory','inventory']);assert.deepEqual(seen.map(value=>value.tapped),[true,false]);assert(seen.every(value=>Object.keys(value).join(',')==='kind,tapped'));
+  assert.deepEqual(Array.from((await window.VVNativeDevicePush.info()).foregroundSystemNoticeKinds),[],'Old iOS builds do not acquire a foreground presentation capability from web code.');
+  window.Capacitor.Plugins.VoxelVedaApp={getAppInfo:async()=>({foregroundSystemNoticeKinds:['inventory','attendance','release','unsafe']})};
+  assert.deepEqual(Array.from((await window.VVNativeDevicePush.info()).foregroundSystemNoticeKinds),['inventory'],'Only the supported native inventory presentation capability crosses the bridge.');
+  const androidWindow={Capacitor:{isNativePlatform:()=>true,getPlatform:()=>'android',isPluginAvailable:()=>true,
+    Plugins:{PushNotifications:{async addListener(){}},VoxelVedaApp:{getAppInfo:async()=>({foregroundSystemNoticeKinds:['inventory']})}}}};
+  vm.runInNewContext(fs.readFileSync(path.join(root,'public/native-device-push.js'),'utf8'),{window:androidWindow,location:{origin:'https://app.voxelveda.com'},setTimeout,clearTimeout});
+  assert.deepEqual(Array.from((await androidWindow.VVNativeDevicePush.info()).foregroundSystemNoticeKinds),[],'The iOS-only capability cannot suppress Android foreground cards.');
 }
 (async()=>{await accountSwitch();await profilePreferences();await navigationClearsNotifications();await aiTeamFeed();await inventoryView();await inventoryPushPrivacy();console.log('PASS notification isolation, navigation cleanup, read/poll serialization, preferences and both AI Team bell anchors; eligible Production inventory filter, scoped marking, global unread, denied-account privacy, sanitized WebPush and native cold/warm inventory taps.');})().catch(error=>{console.error(error.stack);process.exitCode=1;});

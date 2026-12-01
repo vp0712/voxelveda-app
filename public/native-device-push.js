@@ -75,7 +75,9 @@
     info: async () => {
       const info = await cap.Plugins?.VoxelVedaApp?.getAppInfo?.();
       return { platform:nativePlatform, version:info?.versionName, build:info?.versionCode,
-        pushConfigured: nativePlatform === 'ios' || info?.pushConfigured === true };
+        pushConfigured: nativePlatform === 'ios' || info?.pushConfigured === true,
+        foregroundSystemNoticeKinds: nativePlatform === 'ios' && Array.isArray(info?.foregroundSystemNoticeKinds) &&
+          info.foregroundSystemNoticeKinds.includes('inventory') ? ['inventory'] : [] };
     },
     permission: () => permission('checkPermissions'),
     request: () => permission('requestPermissions'),

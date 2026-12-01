@@ -1,12 +1,24 @@
 import UIKit
 import WebKit
+import UserNotifications
 import Capacitor
 
-/// Keep Capacitor's authentication, bridge and WebKit delegates; intercept only navigation policy and new windows.
+/// Preserve Capacitor's bridge and delegates while applying the app's navigation and notification policy.
 @objc class VoxelVedaViewController: CAPBridgeViewController {
+    private var inventoryNotificationHandler: VoxelInventoryNotificationHandler?
     private var windowDelegate: VoxelWindowDelegate?
     private var pendingWindows: [ObjectIdentifier: VoxelPopupDelegate] = [:]
     private var pendingApplicationLink: URL?
+
+    // Capability only: the OS/user still controls actual banner presentation.
+    var foregroundSystemNoticeKinds: [String] {
+        guard let router = bridge?.notificationRouter,
+              UNUserNotificationCenter.current().delegate === router,
+              let retained = inventoryNotificationHandler,
+              let active = router.pushNotificationHandler as? VoxelInventoryNotificationHandler,
+              active === retained else { return [] }
+        return ["inventory"]
+    }
 
     override func capacitorDidLoad() {
         guard let web = webView else { return }
@@ -15,6 +27,14 @@ import Capacitor
         web.uiDelegate = forwarding
         bridge?.registerPluginInstance(VoxelNavigationPlugin(controller: self))
         bridge?.registerPluginInstance(VoxelAppPlugin(controller: self))
+        // Auto-registered Capacitor plugins have loaded before this hook. Keep
+        // its router as the UNUserNotificationCenter delegate, and retain our
+        // forwarding handler because the router holds its handler weakly.
+        if let router = bridge?.notificationRouter, let original = router.pushNotificationHandler {
+            let handler = VoxelInventoryNotificationHandler(original: original)
+            inventoryNotificationHandler = handler
+            router.pushNotificationHandler = handler
+        }
     }
 
     override func viewDidAppear(_ animated: Bool) {

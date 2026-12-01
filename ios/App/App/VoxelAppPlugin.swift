@@ -48,7 +48,8 @@ final class VoxelAppPlugin: CAPPlugin, CAPBridgedPlugin, UIDocumentPickerDelegat
                           "versionName": info["CFBundleShortVersionString"] as? String ?? "Unavailable",
                           "versionCode": info["CFBundleVersion"] as? String ?? "Unavailable",
                           "sourceCommit": info["VoxelVedaNativeSourceCommit"] as? String ?? "Unavailable",
-                          "platform": "iOS"])
+                          "platform": "iOS",
+                          "foregroundSystemNoticeKinds": self.controller?.foregroundSystemNoticeKinds ?? []])
         }
     }
 

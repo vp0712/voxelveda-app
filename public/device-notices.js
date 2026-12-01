@@ -42,7 +42,8 @@
     const info = await native()?.info?.().catch(() => null);
     if (info && ['ios', 'android'].includes(info.platform)) {
       const version = info.platform === 'android' ? info.build : info.version;
-      return { name: info.platform, version: version == null ? null : String(version), native: true, pushConfigured: info.pushConfigured };
+      return { name: info.platform, version: version == null ? null : String(version), native: true, pushConfigured: info.pushConfigured,
+        foregroundInventorySystemNotice: info.platform === 'ios' && Array.isArray(info.foregroundSystemNoticeKinds) && info.foregroundSystemNoticeKinds.includes('inventory') };
     }
     const shell = window.Capacitor?.isNativePlatform?.() || /VoxelVeda(?:Android|App)/i.test(navigator.userAgent);
     return { name: 'web', native: false, oldShell: Boolean(shell) };
@@ -502,7 +503,15 @@
     initialized = true;
     platform = await getPlatform();
     loggedIn = /^\/(?:dashboard|admin|client|portal|profile|account|security|document\/view|quality|shop-floor|careers-admin|employee-id|invoice\/view)(?:$|\/)/.test(location.pathname);
-    native()?.onTap?.(event => noticeTapped(event?.kind, { direct: event?.tapped === true }));
+    native()?.onTap?.(event => {
+      // New iOS shells request their own selective system presentation. Older
+      // shells keep the foreground card. Neither capability proves OS receipt.
+      if (event?.tapped === false && event.kind === 'inventory' && platform.foregroundInventorySystemNotice) {
+        void Promise.resolve().then(() => window.VoxelNotificationCenter?.refreshCount?.()).catch(() => {});
+        return;
+      }
+      noticeTapped(event?.kind, { direct: event?.tapped === true });
+    });
     native()?.onToken?.(() => reconcile());
     navigator.serviceWorker?.addEventListener('message', event => {
       if (event.data?.type === 'vv-notice-tap') noticeTapped(event.data.kind);

@@ -7,6 +7,7 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		ACD100000000000000000001 /* VoxelInventoryNotificationHandler.swift in Sources */ = {isa = PBXBuildFile; fileRef = ACD100000000000000000002 /* VoxelInventoryNotificationHandler.swift */; };
 		A92900000000000000000001 /* VoxelNavigationPolicy.swift in Sources */ = {isa = PBXBuildFile; fileRef = A92900000000000000000002 /* VoxelNavigationPolicy.swift */; };
 		A92900000000000000000003 /* VoxelVedaViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = A92900000000000000000004 /* VoxelVedaViewController.swift */; };
 		A92900000000000000000005 /* VoxelPdfPolicy.swift in Sources */ = {isa = PBXBuildFile; fileRef = A92900000000000000000006 /* VoxelPdfPolicy.swift */; };
@@ -22,6 +23,7 @@
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
+		ACD100000000000000000002 /* VoxelInventoryNotificationHandler.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VoxelInventoryNotificationHandler.swift; sourceTree = "<group>"; };
 		A92900000000000000000002 /* VoxelNavigationPolicy.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VoxelNavigationPolicy.swift; sourceTree = "<group>"; };
 		A92900000000000000000004 /* VoxelVedaViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VoxelVedaViewController.swift; sourceTree = "<group>"; };
 		A92900000000000000000006 /* VoxelPdfPolicy.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VoxelPdfPolicy.swift; sourceTree = "<group>"; };
@@ -76,6 +78,7 @@
 				A92900000000000000000004 /* VoxelVedaViewController.swift */,
 				A92900000000000000000006 /* VoxelPdfPolicy.swift */,
 				A92900000000000000000008 /* VoxelAppPlugin.swift */,
+				ACD100000000000000000002 /* VoxelInventoryNotificationHandler.swift */,
 				504EC30B1FED79650016851F /* Main.storyboard */,
 				504EC30E1FED79650016851F /* Assets.xcassets */,
 				504EC3101FED79650016851F /* LaunchScreen.storyboard */,
@@ -175,6 +178,7 @@
 				A92900000000000000000003 /* VoxelVedaViewController.swift in Sources */,
 				A92900000000000000000005 /* VoxelPdfPolicy.swift in Sources */,
 				A92900000000000000000007 /* VoxelAppPlugin.swift in Sources */,
+				ACD100000000000000000001 /* VoxelInventoryNotificationHandler.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

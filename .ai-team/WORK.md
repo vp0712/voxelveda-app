@@ -93,3 +93,9 @@ checks, obtain independent review and record observed results here. Use matching
 - Fixed ordinary 96-hour sessions, shorter access and privileged assurance, UI surfaces, retained sidebar and chart behaviour, device opt-ins, verified release notices and recipient-scoped AI Team activity.
 - Local evidence includes UTC and Melbourne regression builds, responsive Chromium sign-in and chart comparisons, real MySQL delivery/session checks and simulated provider/device behaviour. Setup and signing requirements are in [Device notices](../docs/DEVICE_NOTICES.md).
 - Pending activation requires reviewed deployment, provider and producer configuration, signed push-enabled mobile builds and receipt checks on enrolled test devices.
+
+## iPhone foreground inventory alerts
+
+- The owner verified a real inventory alert in the existing bell and foreground card on iPhone. The current native shell suppresses foreground iOS banners.
+- The coordinator integrates the iOS notification router and its web bridge on `fix/ios-inventory-foreground-push-20261201`. Inventory requests the system banner, Notification Centre and sound when the app is open. The web bridge retains the foreground card on older builds.
+- Verify the native source build and existing tap paths, then prepare the checked build with the existing distribution identity. Verify foreground and locked delivery separately on the physical iPhone using a new qualifying event in each state.
