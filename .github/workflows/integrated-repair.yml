@@ -44,12 +44,6 @@ jobs:
           node scripts/core-audit-isolation-test.js
       - name: Disposable MySQL original schema, record preservation, PDF grants and atomic email claims
         run: node scripts/retained-mysql-test.js
-      - name: Verify QR phone check-in, retries and weekly timesheets through HTTP
-        run: |
-          node scripts/qr-staff-timesheet-mysql-test.js
-          node scripts/qr-staff-timesheet-mysql-test.js --remote
-      - name: Verify durable release and private device alert isolation in MySQL
-        run: node scripts/device-notices-mysql-test.js
       - name: Verify owner inventory writes, private alerts and atomic rollback through authenticated HTTP
         env:
           OWNER_INVENTORY_PROOF_DIR: ${{ runner.temp }}/owner-inventory-proof
@@ -61,6 +55,12 @@ jobs:
           name: owner-inventory-${{ github.sha }}
           path: ${{ runner.temp }}/owner-inventory-proof
           retention-days: 30
+      - name: Verify QR phone check-in, retries and weekly timesheets through HTTP
+        run: |
+          node scripts/qr-staff-timesheet-mysql-test.js
+          node scripts/qr-staff-timesheet-mysql-test.js --remote
+      - name: Verify durable release and private device alert isolation in MySQL
+        run: node scripts/device-notices-mysql-test.js
       - name: Complete QMS registers, full authorised PDFs and targeted alerts in real MySQL
         env:
           QMS_PROOF_DIR: ${{ runner.temp }}/qms-register-proof

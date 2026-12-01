@@ -73,7 +73,14 @@ async function prepareInventoryHttpCompatibility() {
     }
     // Unknown legacy creation times stay NULL; new HTTP-created rows use the
     // current controller's normal database creation timestamp.
-    if (!names.includes('created_at')) await pool.query('ALTER TABLE ' + table + ' ALTER COLUMN created_at SET DEFAULT CURRENT_TIMESTAMP');
+    if (!names.includes('created_at')) {
+      await pool.query('ALTER TABLE ' + table + ' MODIFY COLUMN created_at DATETIME NULL DEFAULT CURRENT_TIMESTAMP');
+      if (original.length) {
+        const [creationTimes] = await pool.query('SELECT id,created_at FROM ' + table + ' WHERE id IN (' + original.map(() => '?').join(',') + ') ORDER BY id', original.map(row => row.id));
+        assert.equal(creationTimes.length, original.length);
+        assert(creationTimes.every(row => row.created_at === null), 'A future timestamp default must not invent creation times for the historical ' + table + ' fixtures.');
+      }
+    }
     assert.deepEqual((await pool.query('SELECT ' + selection + ' FROM ' + table + ' ORDER BY id'))[0], original,
       'Disposable compatibility setup preserves every pre-existing ' + table + ' value and ID.');
   }
