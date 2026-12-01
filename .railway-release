@@ -1,13 +1,14 @@
-application-release: 20261201-owner-inventory-alerts
-candidate-commit: 61bc281078c64373b629ce8aa6a51ff5a16eb481
-merged-commit: ad95eab8709fc71c166f494a04cb2d543ab36a96
+application-release: 20261201-ios-inventory-foreground
+candidate-commit: d628ead41c1a33bec175dab69e6c89b74302f04c
+merged-commit: f05c425a068e1d8499b198b32d52cd6b8b39655b
 production-branch: main
-previous-live-commit: 2dfc03a3753fe2c6cdeeff8b605365f67ee51a0b
-scope: Release private owner inventory alerts in the existing Notification Centre with explicit per-installation push consent
+previous-live-commit: 21e5740e71de16966a9a0af5ddee327339a0dc86
+scope: Publish the web compatibility layer for selective iOS system presentation of foreground inventory pushes
 preserved: unchanged-original-logo-ea69c23f603a79ae6e077798e7ceea6186f139ad2433e364591b1f4054b68312; navy-light-dark-theme; existing-records-IDs-attachments-audit-encryption-keys-security-domain-and-startup-guards
 notifications: single-focused-responsive-centre; authorised-unread-count-and-specific-record-links; durable-per-recipient-read-state-and-event-version-deduplication; retained-original-invoice-expense-events; retired-links-blocked; mixed-schema-collations-compatible; profile-preferences-only
 inventory-alerts: Owner-only Stock, Raw Material and Packaging alerts on creation and threshold crossings, transactional with inventory writes. Restocking rearms the threshold. Historical records generate no alerts.
 inventory-device-push: Separate explicit opt-in through the existing Web Push and native transports. Lock Screen text is generic. Full MySQL and simulated device journeys passed. Physical iPhone inventory delivery is pending.
+inventory-ios-foreground: New iOS shells request a system banner for live inventory push. The existing card remains available to earlier shells. Actual presentation on a locked and active iPhone is an independent device check.
 attendance-device-push: Explicit per-installation consent restored by full same-account sign-in, current session required for new delivery, logout and revocation enforced, fresh generation and no expired-session backfill, tested iPhone Lock Screen receipt with confirmed APNs credentials
 avatars: one-authenticated-byte-and-Blob-renderer; genuine-image-decode-EXIF-orientation-square-crop-size-pixel-scan-validation; private-S3-first-or-retained-database-storage; audited-references; immediate-refresh-and-account-isolation; settled-failure-cache-and-controlled-retry
 attendance: authoritative-original-staff-attendance-and-weekly-timesheet-records; signed-expiring-site-purpose-user-session-QR-proof; explicit-clock-actions-with-server-time; durable-UUID-receipts-user-locks-and-reconciliation; actual-breaks; no-location-selfie-biometric-collection
@@ -17,9 +18,9 @@ mobile: 44px-icon-targets-wrapping-toolbars; retained-accessible-names-contextua
 weekly-delivery: worked-shifts-only; explicit-REGISTERED_EMAIL-policy-v2-using-users.email; no-designated-address-fallback; exactly-one-To-no-CC-no-BCC-or-manager-copy; current-account-and-source-rechecked; durable-staff-week-revision-idempotency; historical-accepted-recipients-preserved
 weekly-schedule: retained-Monday-0700-Australia-Sydney-default-and-configured-Australian-IANA-timezone; bounded-latest-completed-week; no-zero-hour-email-or-historical-backfill
 pdf-delivery: retained-immutable-source-and-parser-validated-PDF-bytes-hash-version; at-least-one-valid-page-and-identity; application-pdf-safe-pdf-filename-and-disposition; non-PDF-and-error-downloads-rejected; uncertain-provider-outcomes-held-for-review
-ci: Exact merged main passed production builds, Chromium and WebKit browser coverage, installed Android, full MySQL, security and existing preservation checks.
-ci-candidate-release-run: 46661403330 Application Release Candidate CI on identical application source, 46669007537 Current sidebar and charts, 46669007623 installed Android, 46669007568 Original Application MySQL Regression
-ci-merged-release-run: 46671625268 Application Release Candidate CI, 46671625443 Current sidebar and charts, 46671625308 installed Android, 46671625124 Original Application MySQL Regression, 46671625320 Security CI
+ci: Checked application builds, browser and native device SDK fixtures, MySQL, security and retained workflows passed before this marker.
+ci-candidate-release-run: 46685579361 Application Release Candidate CI, 46685579501 iOS simulator source, 46685579368 Xcode device SDK preflight, 46685579427 MySQL, 46685579388 installed Android, 46685579305 current sidebar and charts
+ci-merged-release-run: 46689707389 Prepare existing-identity signed iOS archive, 46689272859 Enterprise Audit Evidence, 46689273123 AI team setup integrity, 46689272117 Security CI, 46689272868 Final System Consolidation, 46689272726 Original Application MySQL Regression, 46689273100 iOS native navigation and source build, 46689272133 Current sidebar, charts and internal content, 46689272800 Android installed application verification, 46689272548 Application Release Candidate CI
 failed-release-attempt: a886e793e9247fa5406a2d71e83d38a8376a682b-Railway-4f7e2ee5-2378-430f-bc41-665b38b152eb; build-fixture-mocked-unconfigured-scanner; repaired-clean-scanner-fixture-and-required-production-CI; production-upload-security-unchanged
 failed-private-storage-attempt: 618f0cd79796a2458d7065347a7bedcb6acc1da3-Railway-65dbe8f2-76e2-42b3-a06e-51da11bdbc1c; legacy-database-fixture-inherited-selected-private-provider; scoped-environment-restoration-and-explicit-unavailable-storage-rejection-verified; production-private-storage-guard-unchanged
 browser-evidence: populated-75-invoice-backend-paging-null-vs-zero-full-filtered-totals-errors-retry-edit-revision-and-payment-receipt-reconciliation; 16-invoice-and-16-staff-width-theme-cases-plus-14-procurement-cases; 80-public-account-layout-cases; real-local-PDFjs-renderer-and-exact-parser-validated-PDF-download; retained-RFQ-edit-history-archive-restore-import-private-source-report-workflows; actual-branded-QR-decoder-rotations-outage-reconnect-and-240-mandatory-samples
