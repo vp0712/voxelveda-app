@@ -101,6 +101,7 @@ async function testStartup() {
     dependencies['./services/profilePhotoService']={ensureProfilePhotoSchema:async()=>calls.push('profilePhotoSchema')};
     dependencies['./services/workflowEscalationService']={startWorkflowSlaScheduler:()=>{calls.push('workflow.start');return false},stopWorkflowSlaScheduler:()=>calls.push('workflow.stop')};
     dependencies['./services/procurementImportService']={startProcurementImportWorker:()=>{calls.push('import.start');return true},stopProcurementImportWorker:()=>calls.push('import.stop')};
+    dependencies['./services/whatsappInventoryAlerts']={start:async()=>{calls.push('whatsapp.start');return false},stop:async()=>calls.push('whatsapp.stop')};
     dependencies['./services/deviceNoticeService']={startDeviceNoticeWorker:()=>false,stopDeviceNoticeWorker:async()=>{}};
     dependencies['./services/releasePdfVerificationService']={queueAuthorisedReleasePdf:async()=>({enabled:false})};
     dependencies['./services/releaseResendVerificationService']={queueAuthorisedResendVerification:async()=>({enabled:false})};
@@ -116,7 +117,7 @@ async function testStartup() {
       await server.bootstrap();
       assert.deepEqual(calls, [
         'database', 'capacity', 'migrations', 'retained.migrations', 'original.preflight', ...Object.keys(schemas), ...Object.keys(originalSchemas),'profilePhotoSchema',...Object.keys(originalControllers),'documentDeliverySchema','weeklyTimesheetDeliverySchema','original.preflight',
-        'attestation', 'limiter', 'jobs', 'email.start', 'timesheet.start','workflow.start','import.start', 'listen'
+        'attestation', 'limiter', 'jobs', 'email.start', 'timesheet.start','workflow.start','import.start', 'whatsapp.start', 'listen'
       ]);
       assert.equal(runtime.publicReadiness().ready, true);
       assert.deepEqual(Object.keys(runtime.publicReadiness().critical_services).sort(), [
@@ -126,7 +127,7 @@ async function testStartup() {
       ].sort());
       assert.equal(runtime.publicReadiness().critical_services.weekly_timesheet_worker,'OPERATIONAL');
       await server.shutdown();
-      assert.deepEqual(calls.slice(-6), ['email.stop','timesheet.stop','workflow.stop','import.stop', 'limiter.close', 'pool.close']);
+      assert.deepEqual(calls.slice(-7), ['email.stop','timesheet.stop','workflow.stop','import.stop', 'whatsapp.stop', 'limiter.close', 'pool.close']);
     }
   }
 }
