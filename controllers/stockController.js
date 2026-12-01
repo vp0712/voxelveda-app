@@ -1,4 +1,11 @@
 const pool = require('../config/db');
+const { queueInventoryChange, stockThreshold } = require('../services/whatsappInventoryAlerts');
+function alertStock(connection, item, quantity, previousQuantity) {
+  const limit = stockThreshold();
+  return queueInventoryChange(connection, { source: 'operations-hub', item, quantity, limit, unit: 'units',
+    previous: previousQuantity == null ? null : { quantity: Number(previousQuantity), limit } });
+}
+const batchLabel = row => row.batch_code ? `${row.product_name} (batch ${row.batch_code})` : row.product_name;
 const crypto = require('crypto');
 const { logAudit } = require('../services/auditService');
 
@@ -214,6 +221,7 @@ exports.saveStock = async (req, res) => {
       stockId = result.insertId;
     }
     await stockAudit(connection, req, id ? 'UPDATE' : 'CREATE', 'stock_batch', stockId, previous, { id: stockId, ...fields, current_unit_qty: currentQty });
+    await alertStock(connection, batchLabel(fields), currentQty, previous?.current_unit_qty);
     await connection.commit();
     res.json({ message: id ? 'Stock batch updated successfully' : 'Stock batch created successfully', stock_id: stockId });
   } catch (error) { if (connection) await connection.rollback(); failure(res, error, 'Failed to save stock'); }
@@ -259,6 +267,7 @@ exports.issueStock = async (req, res) => {
       VALUES (?, 'issue', ?, ?, ?, ?, ?, ?, ?)`, [fields.stock_id, fields.quantity, unitPrice, totalPrice, fields.issued_to, fields.notes, req.user.id, requestKey]);
     await stockAudit(connection, req, 'ISSUE', 'stock_movement', movement.insertId, { stock_id: stock.id, current_unit_qty: stock.current_unit_qty },
       { id: movement.insertId, ...fields, unit_price: unitPrice, total_price: totalPrice, current_unit_qty: Number(stock.current_unit_qty) - fields.quantity });
+    await alertStock(connection, batchLabel(stock), Number(stock.current_unit_qty) - fields.quantity, stock.current_unit_qty);
     await connection.commit();
     res.json({ message: 'Stock issued successfully', movement_id: movement.insertId, total_price: totalPrice });
   } catch (error) {
@@ -297,6 +306,7 @@ exports.updateStockMovement = async (req, res) => {
     await connection.query(`UPDATE stock_movements SET stock_id = ?, quantity = ?, unit_price = ?, total_price = ?, issued_to = ?, notes = ? WHERE id = ?`,
       [fields.stock_id, fields.quantity, unitPrice, totalPrice, fields.issued_to, fields.notes, id]);
     await stockAudit(connection, req, 'UPDATE', 'stock_movement', id, movement, { id, ...fields, unit_price: unitPrice, total_price: totalPrice });
+    await alertStock(connection, batchLabel(target), restoredQuantity - fields.quantity, target.current_unit_qty);
     await connection.commit();
     res.json({ message: 'Stock out entry updated successfully', movement_id: id });
   } catch (error) { if (connection) await connection.rollback(); failure(res, error, 'Failed to update stock out entry'); }

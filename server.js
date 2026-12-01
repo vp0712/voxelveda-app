@@ -49,6 +49,7 @@ const {
 
 const PORT = Number(process.env.PORT || 5001);
 const HOST = '0.0.0.0';
+const whatsappInventory = require('./services/whatsappInventoryAlerts');
 let server = null;
 let shuttingDown = false;
 
@@ -234,9 +235,10 @@ async function initializeWorkers() {
   const emailStarted=startEmailQueueWorker(),weeklyStarted=startWeeklyTimesheetScheduler(),workflowStarted=startWorkflowSlaScheduler();
   const importStarted=startProcurementImportWorker();
   const noticesStarted=startDeviceNoticeWorker();
+  const whatsappStarted=await whatsappInventory.start(pool);
   setCriticalService('procurement_import_worker',importStarted?CONTROL_STATES.OPERATIONAL:CONTROL_STATES.DEGRADED,
     'Durable source extraction registered with bounded parsers and fenced per-file leases; no automatic business-record confirmation');
-  const started = [emailStarted,weeklyStarted,workflowStarted,importStarted,noticesStarted].filter(Boolean).length;
+  const started = [emailStarted,weeklyStarted,workflowStarted,importStarted,noticesStarted,whatsappStarted].filter(Boolean).length;
   setCriticalService('weekly_timesheet_worker',weeklyStarted?CONTROL_STATES.OPERATIONAL:CONTROL_STATES.DEGRADED,
     `Worked-only weekly timesheet email job ${weeklyStarted?'registered and scheduled':'disabled'}; registered recipient; ${weeklySchedule.timezone}; next due ${weeklySchedule.next_due_utc || 'none'}`);
   console.log('Weekly timesheet runtime configuration',JSON.stringify(weeklySchedule));
@@ -339,6 +341,7 @@ async function bootstrap() {
     stopWorkflowSlaScheduler();
     await stopProcurementImportWorker();
     await stopDeviceNoticeWorker();
+    await whatsappInventory.stop();
     await getRateLimitService().close().catch(() => {});
     await pool.end().catch(() => {});
     const migrationContext = error?.details?.migration_id
@@ -358,6 +361,7 @@ async function shutdown(signal = 'shutdown', exitCode = 0) {
   stopWorkflowSlaScheduler();
   await stopProcurementImportWorker();
   await stopDeviceNoticeWorker();
+  await whatsappInventory.stop();
   await getRateLimitService().close().catch(() => {});
   if (server?.listening) await new Promise((resolve) => server.close(resolve));
   await pool.end().catch(() => {});

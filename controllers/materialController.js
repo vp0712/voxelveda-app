@@ -1,4 +1,5 @@
 const pool = require('../config/db');
+const { queueInventoryChange } = require('../services/whatsappInventoryAlerts');
 const { createDocumentPdf, sendPdfResponse } = require('../services/documentPdfService');
 const path = require('path');
 const urls = require('../config/urls');
@@ -230,6 +231,9 @@ exports.saveMaterial = async (req, res) => {
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`, [recordId, id ? 'adjustment' : 'opening', Math.round((currentQty - currentBefore) * 1000) / 1000, inputBefore, inputQty, currentBefore, currentQty, fields.notes, req.user.id]);
     }
     await materialAudit(connection, req, id ? 'UPDATE' : 'CREATE', recordId, previous, { id: recordId, inventory_type: type, ...fields });
+    await queueInventoryChange(connection, { source: 'operations-hub', item: fields.item_name, unit: fields.unit_label,
+      quantity: currentQty, limit: fields.reorder_level,
+      previous: previous && { quantity: previous.current_qty, limit: previous.reorder_level } });
     await connection.commit();
     res.json({ message: id ? 'Inventory item updated successfully' : 'Inventory item saved successfully', material_id: recordId });
   } catch (error) { if (connection) await connection.rollback(); materialFailure(res, error, 'Failed to save inventory item'); }
