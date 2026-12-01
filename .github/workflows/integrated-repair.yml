@@ -44,6 +44,17 @@ jobs:
           node scripts/core-audit-isolation-test.js
       - name: Disposable MySQL original schema, record preservation, PDF grants and atomic email claims
         run: node scripts/retained-mysql-test.js
+      - name: Verify owner inventory writes, private alerts and atomic rollback through authenticated HTTP
+        env:
+          OWNER_INVENTORY_PROOF_DIR: ${{ runner.temp }}/owner-inventory-proof
+        run: node scripts/owner-inventory-alerts-mysql-test.js
+      - name: Preserve owner inventory HTTP and MySQL evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: owner-inventory-${{ github.sha }}
+          path: ${{ runner.temp }}/owner-inventory-proof
+          retention-days: 30
       - name: Verify QR phone check-in, retries and weekly timesheets through HTTP
         run: |
           node scripts/qr-staff-timesheet-mysql-test.js

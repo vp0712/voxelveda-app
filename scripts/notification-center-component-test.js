@@ -25,7 +25,7 @@ function fixture({profile=false,bellId='staffNotificationBell',search=''}={}) {
     closest(selector){return selector.split(',').some(value=>this.matches(value.trim()))?this:this.parentElement?.closest(selector) || null;}
     getClientRects(){return this.hidden?[]:[{}];}getBoundingClientRect(){return {right:800,bottom:60};}focus(){document.activeElement=this;}scrollIntoView(){}
     set innerHTML(value){this.replaceChildren();this._html='';const add=(parent,tag,attribute)=>{const element=new Element(tag);if(attribute)element.setAttribute(attribute,'');parent.append(element);return element;};
-      if(value.includes('data-notification-list')){const head=add(this,'header');add(head,'h2').id='vvNotificationTitle';add(head,'span','data-notification-count');add(head,'button','data-notification-close');const scroll=add(this,'div');scroll.className='vv-notification-scroll';scroll.setAttribute('tabindex','0');add(scroll,'ul','data-notification-list');add(scroll,'div','data-notification-status');const foot=add(this,'footer');add(foot,'button','data-notification-read-all');}
+      if(value.includes('data-notification-list')){const head=add(this,'header');head.className='vv-notification-head';add(head,'h2').id='vvNotificationTitle';add(head,'span','data-notification-count');add(head,'button','data-notification-close');const scroll=add(this,'div');scroll.className='vv-notification-scroll';scroll.setAttribute('tabindex','0');add(scroll,'ul','data-notification-list');add(scroll,'div','data-notification-status');const foot=add(this,'footer');add(foot,'button','data-notification-read-all');}
       else if(value.includes('data-notification-preferences')){add(this,'h2');add(this,'form','data-notification-preferences');add(this,'p','data-preference-status');}
       else if(value.includes('data-record-close')){const head=add(this,'header');add(head,'h2').id='vvNotificationRecordTitle';add(head,'button','data-record-close');const content=add(this,'div');content.className='vv-notification-record-content';content.setAttribute('tabindex','0');content._html=value;}
       else this._html=value;
@@ -112,4 +112,53 @@ async function aiTeamFeed() {
   staff.document.querySelector('[data-ai-team-close]').dispatchEvent(new Event('click'));
   assert.equal(staff.window.VoxelOverlay.active,null);assert.equal(staff.document.activeElement,staffTeam);
 }
-(async()=>{await accountSwitch();await profilePreferences();await navigationClearsNotifications();await aiTeamFeed();console.log('PASS notification isolation, navigation cleanup, read/poll serialization, preferences and both AI Team bell anchors, deep links, unread counts, permitted detail and empty state.');})().catch(error=>{console.error(error.stack);process.exitCode=1;});
+async function inventoryView() {
+  const f=fixture();f.start();f.next('/api/notifications/unread-count').resolve({unread:4,inventory_view_available:true});f.next('/api/ai-team/status').resolve({eligible:false});await flush();
+  const controls=f.panel.querySelector('.vv-notification-views');assert.equal(controls.hidden,false);assert.equal(f.badge.textContent,'4');
+  const opening=f.window.VoxelNotificationCenter.open(f.bell);f.next('/api/notifications?page=1&limit=30').resolve({...listing(701,'All account work',4),inventory_view_available:true});await opening;
+  controls.querySelectorAll('button').find(button=>button.dataset.notificationView==='inventory').dispatchEvent(new Event('click'));
+  const filtered=f.next('/api/notifications?page=1&limit=30&view=inventory');assert.equal(f.panel.querySelector('[data-notification-read-all]').textContent,'Mark inventory read');
+  const firstPage=listing(702,'Synthetic permitted inventory item',4);firstPage.notifications[0].is_read=1;
+  filtered.resolve({...firstPage,pages:2,inventory_unread:1,inventory_view_available:true});await flush();assert.equal(f.badge.textContent,'4','Filtered lists preserve the all-visible unread badge.');assert.doesNotMatch(f.panel.textContent,/All account work/);assert.match(f.panel.textContent,/Synthetic permitted inventory/);
+  assert.equal(f.panel.querySelector('[data-notification-read-all]').hidden,false,'An unread alert on a later page can be marked read without paging.');
+  f.panel.querySelector('[data-notification-read-all]').dispatchEvent(new Event('click'));f.next('/api/notifications/mark-all-read?view=inventory').resolve({unread:3});await flush();
+  f.next('/api/notifications?page=1&limit=30&view=inventory').resolve({notifications:[],page:1,pages:1,unread:3,inventory_view_available:true});await flush();assert.equal(f.badge.textContent,'3');assert.match(f.panel.textContent,/no inventory alerts/);
+  controls.querySelectorAll('button').find(button=>button.dataset.notificationView==='all').dispatchEvent(new Event('click'));
+  f.next('/api/notifications?page=1&limit=30').resolve({...listing(703,'Other original work',3),inventory_view_available:true});await flush();assert.match(f.panel.textContent,/Other original work/);
+  controls.querySelectorAll('button').find(button=>button.dataset.notificationView==='inventory').dispatchEvent(new Event('click'));
+  f.next('/api/notifications?page=1&limit=30&view=inventory').resolve({notifications:[],page:1,pages:1,unread:3,inventory_unread:0,inventory_view_available:false});await flush();
+  assert.equal(controls.hidden,true,'Losing inventory permission hides the filter.');
+  f.next('/api/notifications?page=1&limit=30').resolve({...listing(703,'Other original work',3),inventory_view_available:false});await flush();
+  assert.match(f.panel.textContent,/Other original work/,'Losing inventory permission returns to the current All list.');
+  f.switchTo('B',2);assert.equal(controls.hidden,true,'An account switch hides owner-only inventory controls immediately.');assert.doesNotMatch(f.panel.textContent,/Synthetic permitted inventory/);
+  for(const row of f.requests)if(!row.done)row.resolve({unread:0,inventory_view_available:false});await flush();
+
+  const denied=fixture();denied.start();denied.next('/api/notifications/unread-count').resolve({unread:0,inventory_view_available:false});denied.next('/api/ai-team/status').resolve({eligible:false});await flush();assert.equal(denied.panel.querySelector('.vv-notification-views').hidden,true);
+  const pushed=denied.window.VoxelNotificationCenter.openFromInventoryNotice();denied.next('/api/auth/me').resolve({user:{id:1}});await flush();
+  for(const row of denied.requests)if(!row.done&&row.url==='/api/notifications/unread-count')row.resolve({unread:0,inventory_view_available:false});await flush();
+  assert.equal(await pushed,false);assert.equal(denied.panel.hidden,true);assert(!denied.requests.some(row=>row.url.includes('view=inventory')),'A generic push cannot override denied inventory eligibility.');
+  for(const row of denied.requests)if(!row.done)row.resolve({unread:0});await flush();
+}
+async function inventoryPushPrivacy() {
+  const handlers=new Map(),shown=[],opened=[],messages=[];
+  let clients=[];
+  const self={location:{origin:'https://app.voxelveda.com'},addEventListener:(name,callback)=>handlers.set(name,callback),
+    registration:{showNotification:(title,options)=>shown.push({title,options})},
+    clients:{matchAll:async()=>clients,openWindow:async url=>opened.push(url)}};
+  vm.runInNewContext(fs.readFileSync(path.join(root,'public/device-notices-sw.js'),'utf8'),{self,URL});
+  let operation;
+  handlers.get('push')({data:{json:()=>({kind:'inventory',title:'Private item name',body:'Private stock quantity',path:'https://evil.invalid',recipient:'private@example.invalid'})},waitUntil:promise=>{operation=promise;}});await operation;
+  assert.equal(shown[0].title,'Voxel Veda');assert.equal(shown[0].options.body,'New Voxel Veda alert');assert.deepEqual(Object.keys(shown[0].options.data),['kind']);assert.equal(shown[0].options.data.kind,'inventory');
+  const tap=async()=>{handlers.get('notificationclick')({notification:{close(){},data:{kind:'inventory',url:'https://evil.invalid'}},waitUntil:promise=>{operation=promise;}});await operation;};
+  await tap();assert.deepEqual(opened,['/dashboard?inventory_alert=1']);
+  clients=[{url:'https://app.voxelveda.com/profile',focus:async()=>{},postMessage:value=>messages.push(value)}];await tap();assert.equal(messages[0].kind,'inventory');assert.deepEqual(Object.keys(messages[0]),['type','kind']);
+
+  const hooks=new Map(),seen=[];
+  const window={Capacitor:{isNativePlatform:()=>true,getPlatform:()=>'ios',isPluginAvailable:()=>true,
+    Plugins:{PushNotifications:{async addListener(name,callback){hooks.set(name,callback);}}}}};
+  vm.runInNewContext(fs.readFileSync(path.join(root,'public/native-device-push.js'),'utf8'),{window,location:{origin:'https://app.voxelveda.com'},setTimeout,clearTimeout});
+  hooks.get('pushNotificationActionPerformed')({actionId:'tap',notification:{data:{kind:'inventory',title:'Private item',url:'https://evil.invalid'}}});
+  window.VVNativeDevicePush.onTap(value=>seen.push(value));hooks.get('pushNotificationReceived')({data:{kind:'inventory',body:'Private quantity'}});
+  assert.equal(seen.length,2);assert.deepEqual(seen.map(value=>value.kind),['inventory','inventory']);assert.deepEqual(seen.map(value=>value.tapped),[true,false]);assert(seen.every(value=>Object.keys(value).join(',')==='kind,tapped'));
+}
+(async()=>{await accountSwitch();await profilePreferences();await navigationClearsNotifications();await aiTeamFeed();await inventoryView();await inventoryPushPrivacy();console.log('PASS notification isolation, navigation cleanup, read/poll serialization, preferences and both AI Team bell anchors; eligible Production inventory filter, scoped marking, global unread, denied-account privacy, sanitized WebPush and native cold/warm inventory taps.');})().catch(error=>{console.error(error.stack);process.exitCode=1;});

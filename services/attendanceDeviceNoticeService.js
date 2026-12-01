@@ -62,7 +62,8 @@ function savedNativeDestination(device) {
 async function clearUnneededDestination(db,installationId) {
   await db.query(`UPDATE notice_installations d SET d.destination_hash=NULL,d.destination=NULL
     WHERE d.id=? AND d.release_opt_in=0 AND d.owner_id IS NULL
-    AND NOT EXISTS (SELECT 1 FROM notice_attendance_bindings b WHERE b.installation_id=d.id)`,[installationId]);
+    AND NOT EXISTS (SELECT 1 FROM notice_attendance_bindings b WHERE b.installation_id=d.id)
+    AND NOT EXISTS (SELECT 1 FROM notice_inventory_bindings ib WHERE ib.installation_id=d.id)`,[installationId]);
 }
 async function attendanceStatus(key,req) {
   if (!validKey(key) || !interactive(req)) return false;
@@ -264,7 +265,10 @@ async function disableDeadDestination(device) {
   const [result]=await pool.query(`UPDATE notice_installations SET destination_hash=NULL,destination=NULL,release_opt_in=0,opted_in_at=NULL,
     owner_id=NULL,owner_session_version=NULL,owner_session_id=NULL,retain_after_logout=0,bound_at=NULL
     WHERE id=? AND destination_hash=?`,[device.id,device.destination_hash]);
-  if (result.affectedRows) await clearDeadBinding(device.id);
+  if (result.affectedRows) {
+    await clearDeadBinding(device.id);
+    await require('./inventoryDeviceNoticeService').clearDeadBinding(device.id);
+  }
 }
 async function dispatchAttendanceNotices(env=process.env,send=sendDeviceNotice) {
   const enabled=nativePlatforms.filter(platform=>configured(platform,env));

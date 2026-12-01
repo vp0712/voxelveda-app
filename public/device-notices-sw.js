@@ -1,7 +1,7 @@
 /* This worker is notification-only. It never intercepts requests or caches app data. */
 'use strict';
 
-const paths = { release: '/updates', team: '/dashboard?team_activity=1' };
+const paths = { release: '/updates', team: '/dashboard?team_activity=1', inventory: '/dashboard?inventory_alert=1' };
 
 function openStore() {
   return new Promise((resolve,reject) => {
@@ -30,9 +30,9 @@ self.addEventListener('push', event => {
   let data;
   try { data = event.data.json(); } catch { return; }
   if (!Object.hasOwn(paths, data?.kind)) return;
-  const tag = typeof data.tag === 'string' && /^vv-(release|team)-\d+$/.test(data.tag) ? data.tag : 'vv-' + data.kind;
+  const tag = typeof data.tag === 'string' && /^vv-(release|team|inventory)-\d+$/.test(data.tag) ? data.tag : 'vv-' + data.kind;
   event.waitUntil(self.registration.showNotification('Voxel Veda', {
-    body: data.kind === 'team' ? 'Voxel Veda activity is ready' : 'An app update is available',
+    body: data.kind === 'team' ? 'Voxel Veda activity is ready' : data.kind === 'inventory' ? 'New Voxel Veda alert' : 'An app update is available',
     icon: '/favicon-192.png', badge: '/favicon-192.png', tag, renotify: false, data: { kind: data.kind }
   }));
 });

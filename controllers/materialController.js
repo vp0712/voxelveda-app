@@ -1,4 +1,5 @@
 const pool = require('../config/db');
+const { addOwnerInventoryAlert } = require('../services/ownerInventoryAlerts');
 const { createDocumentPdf, sendPdfResponse } = require('../services/documentPdfService');
 const path = require('path');
 const urls = require('../config/urls');
@@ -229,7 +230,10 @@ exports.saveMaterial = async (req, res) => {
         (material_id, movement_type, quantity_delta, input_qty_before, input_qty_after, current_qty_before, current_qty_after, notes, created_by)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`, [recordId, id ? 'adjustment' : 'opening', Math.round((currentQty - currentBefore) * 1000) / 1000, inputBefore, inputQty, currentBefore, currentQty, fields.notes, req.user.id]);
     }
-    await materialAudit(connection, req, id ? 'UPDATE' : 'CREATE', recordId, previous, { id: recordId, inventory_type: type, ...fields });
+    const auditId = await materialAudit(connection, req, id ? 'UPDATE' : 'CREATE', recordId, previous, { id: recordId, inventory_type: type, ...fields });
+    await addOwnerInventoryAlert(connection, { source: type, id: recordId, item: fields.item_name,
+      quantity: currentQty, limit: fields.reorder_level, unit: fields.unit_label,
+      eventId: auditId, previous: previous && { quantity: previous.current_qty, limit: previous.reorder_level } });
     await connection.commit();
     res.json({ message: id ? 'Inventory item updated successfully' : 'Inventory item saved successfully', material_id: recordId });
   } catch (error) { if (connection) await connection.rollback(); materialFailure(res, error, 'Failed to save inventory item'); }

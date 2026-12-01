@@ -3,11 +3,12 @@
   'use strict';
   const api = '/api/device-notices';
   const keyName = 'vv.noticeInstallation.v1';
-  const landing = { release: '/updates', team: '/dashboard?team_activity=1', attendance: '/dashboard?attendance_alert=1' };
+  const landing = { release: '/updates', team: '/dashboard?team_activity=1', attendance: '/dashboard?attendance_alert=1', inventory: '/dashboard?inventory_alert=1' };
   const native = () => window.VVNativeDevicePush;
   let device, configuration, platform, busy = false;
   let loggedIn = false;
   let attendance = { loaded: false, enabled: false, eligible: false, lastDelivery: null, error: '' };
+  let inventory = { loaded: false, enabled: false, eligible: false, error: '' };
   let settings;
   let initialized = false;
 
@@ -129,6 +130,20 @@
     const eligible = device?.eligible;
     device = { ...await call('/installation'), eligible };
   }
+  function acceptInventory(value) {
+    inventory = { loaded: true, enabled: value?.enabled === true, eligible: value?.eligible === true, error: '' };
+  }
+  async function refreshInventory() {
+    if (!loggedIn || !Object.hasOwn(configuration || {}, 'inventory_push_available')) {
+      inventory = { loaded: false, enabled: false, eligible: false, error: '' };
+      return;
+    }
+    try { acceptInventory(await call('/installation/inventory')); }
+    catch (error) {
+      inventory = { loaded: false, enabled: false, eligible: false, error: error.status === 401 || error.status === 403
+        ? '' : 'Could not check inventory alerts. Retry before changing this device.' };
+    }
+  }
   async function enrollAttendance() {
     const destination = await makeDestination({ request: true });
     if (!destination) throw new Error('Allow notifications on this device to enable attendance alerts.');
@@ -158,7 +173,7 @@
     return 'The latest attendance delivery status is unavailable. Refresh the status or contact an administrator.';
   }
   async function unsubscribeWhenUnused() {
-    if (device.registered || device.release_opt_in || device.team_linked || attendance.enabled) return;
+    if (device.registered || device.release_opt_in || device.team_linked || attendance.enabled || inventory.enabled) return;
     try {
       if (platform.native) await native()?.unregister?.();
       else if (webAvailable()) {
@@ -243,14 +258,15 @@
     if (direct) {
       if (document.querySelector('[data-native-dirty="true"]')) {
         offerNavigation(landing[kind], navigationTitle(kind));
-      } else if (kind === 'attendance' && window.VoxelNotificationCenter?.openFromAttendanceNotice) {
+      } else if (['attendance','inventory'].includes(kind) && window.VoxelNotificationCenter?.[kind === 'inventory' ? 'openFromInventoryNotice' : 'openFromAttendanceNotice']) {
         // The authenticated notification centre rechecks the current session;
         // no record identity or private details come from the push payload.
         const fallback = () => {
-          if (document.querySelector('[data-native-dirty="true"], [data-native-request-state="pending"]')) offerNavigation(landing.attendance, navigationTitle(kind));
-          else location.assign(landing.attendance);
+          if (document.querySelector('[data-native-dirty="true"], [data-native-request-state="pending"]')) offerNavigation(landing[kind], navigationTitle(kind));
+          else location.assign(landing[kind]);
         };
-        void Promise.resolve(window.VoxelNotificationCenter.openFromAttendanceNotice()).then(opened => {
+        const open = kind === 'inventory' ? window.VoxelNotificationCenter.openFromInventoryNotice : window.VoxelNotificationCenter.openFromAttendanceNotice;
+        void Promise.resolve(open()).then(opened => {
           if (!opened) fallback();
         }).catch(fallback);
       } else location.assign(landing[kind]);
@@ -259,16 +275,16 @@
     if (document.querySelector('[data-vv-notice-tap]')) return;
     const box = element('aside', '', 'vv-device-tap vv-device-release');
     box.dataset.vvNoticeTap = '';
-    const label = kind === 'release' ? 'An app update is available' : kind === 'attendance' ? 'Attendance activity' : 'Voxel Veda activity is ready';
+    const label = kind === 'release' ? 'An app update is available' : kind === 'attendance' ? 'Attendance activity' : kind === 'inventory' ? 'New Voxel Veda alert' : 'Voxel Veda activity is ready';
     const output = element('p', '', 'vv-device-status');
     output.setAttribute('role', 'status');
-    box.append(element('strong', label), button(kind === 'release' ? 'View update' : kind === 'attendance' ? 'Open notifications' : 'Open AI Team', () => {
+    box.append(element('strong', label), button(kind === 'release' ? 'View update' : ['attendance','inventory'].includes(kind) ? 'Open notifications' : 'Open AI Team', () => {
       offerNavigation(landing[kind], navigationTitle(kind));
     }), button('Dismiss', () => box.remove()), output);
     document.body.append(box);
   }
   function navigationTitle(kind) {
-    return kind === 'release' ? 'View the update?' : kind === 'attendance' ? 'Open attendance notifications?' : 'Open AI Team activity?';
+    return kind === 'release' ? 'View the update?' : kind === 'attendance' ? 'Open attendance notifications?' : kind === 'inventory' ? 'Open inventory notifications?' : 'Open AI Team activity?';
   }
   async function change(action, output) {
     if (busy) return;
@@ -388,6 +404,33 @@
         }, output)));
       }
     }
+    if (isSettings && loggedIn && (inventory.eligible || inventory.enabled || inventory.error)) {
+      panel.append(element('h3', 'Inventory alerts'));
+      panel.append(element('p', 'Receive a generic alert on this device when inventory work needs your attention. Sign in to view the details in Production inventory.'));
+      const available = configuration.inventory_push_available === true && (platform.native
+        ? native()?.available && platform.version && platform.pushConfigured : webAvailable());
+      if (inventory.error) panel.append(element('p', inventory.error), button('Retry inventory settings', () => change(async () => {
+        await refreshInventory();
+        if (inventory.error) throw new Error(inventory.error);
+        return 'Inventory settings refreshed.';
+      }, output)));
+      else if (inventory.enabled || available) panel.append(button(inventory.enabled ? 'Turn off inventory alerts' : 'Enable inventory alerts', () => change(async () => {
+        if (inventory.enabled) {
+          acceptInventory(await call('/installation/inventory', 'DELETE'));
+          await reloadInstallation();
+          await unsubscribeWhenUnused();
+          return 'Inventory alerts turned off for this device.';
+        }
+        const destination = await makeDestination({ request: true });
+        if (!destination) throw new Error('Allow notifications on this device to enable inventory alerts. On iPhone or iPad, use the installed Voxel Veda app or its Home Screen web app.');
+        await save(destination, undefined);
+        acceptInventory(await call('/installation/inventory', 'PUT', { enabled: true }));
+        if (!inventory.enabled) throw new Error('Inventory alerts were not enabled. Please try again.');
+        await reloadInstallation();
+        return 'Inventory alerts enabled for this signed-in account on this device.';
+      }, output)));
+      else panel.append(element('p', 'Inventory push is unavailable on this installation. You can view inventory alerts in Notifications. On iPhone or iPad, use the installed app or add Voxel Veda to your Home Screen.'));
+    }
     panel.append(output);
     host.replaceChildren(panel);
   }
@@ -429,10 +472,11 @@
             catch (error) { if (error.status !== 401 && error.status !== 403) throw error; }
           }
           await refreshAttendance();
-          if (device.registered && (device.release_opt_in || device.team_linked || attendance.enabled)) {
+          await refreshInventory();
+          if (device.registered && (device.release_opt_in || device.team_linked || attendance.enabled || inventory.enabled)) {
             const permission = await permissionState();
             if (permission === 'denied' || permission === 'default' || permission === 'prompt') await refreshDestination(null);
-            else if ((configuration.push_available || platform.native && configuration.attendance_push_available && attendance.enabled) && permission === 'granted') {
+            else if ((configuration.push_available || platform.native && configuration.attendance_push_available && attendance.enabled || configuration.inventory_push_available && inventory.enabled) && permission === 'granted') {
               const destination = await makeDestination({ request: false, refresh: true });
               if (destination) await refreshDestination(destination);
             }

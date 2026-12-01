@@ -1,6 +1,7 @@
 const pool = require('../config/db');
 const { ensureNotificationSchema } = require('../services/notificationSchema');
 const { NOTIFICATION_CATEGORIES, normaliseCategory, normaliseActionUrl, visibleNotificationWhere, resolveNotificationTarget } = require('../services/notificationService');
+const { canReceiveInventoryAlerts, inventoryAlertSession } = require('../services/ownerInventoryAlerts');
 const { findActiveTrashItem, moveToTrash, restoreTrashItem, TrashError } = require('../services/trashService');
 
 function activeNotificationWhere(respectPreferences = false) {
@@ -20,63 +21,67 @@ function respondError(res,error) {
   console.error('NOTIFICATION API ERROR:',error.code || error.name);
   return res.status(500).json({message:'Notifications could not be loaded. Please retry.',code:'NOTIFICATION_OPERATION_FAILED'});
 }
-async function unreadFor(db,user) {
-  const scope=visibleNotificationWhere(user);
+const notificationScope=req=>visibleNotificationWhere(req.user,{allowInventory:inventoryAlertSession(req)});
+const inventoryViewAvailable=req=>inventoryAlertSession(req) && canReceiveInventoryAlerts(req.user);
+async function unreadFor(db,req) {
+  const scope=notificationScope(req);
   const [[row]]=await db.query(`SELECT COUNT(*) AS unread FROM notifications WHERE ${scope.sql} AND is_read=0`,scope.params);
   return Number(row?.unread || 0);
 }
 function validId(value) {const id=Number(value);if(!Number.isSafeInteger(id) || id<1)throw Object.assign(new Error('Choose a valid notification.'),{status:400});return id;}
+const inventoryFilter=req=>req.query?.view==='inventory'?" AND UPPER(linked_module)='INVENTORY'":'';
 exports.list=async(req,res)=>{
   try {
     await ensureNotificationSchema();
     const page=Number(req.query.page || 1),limit=Number(req.query.limit || 30),offset=(page-1)*limit;
     if(!Number.isSafeInteger(page) || page<1 || !Number.isSafeInteger(limit) || limit<1 || limit>100 || !Number.isSafeInteger(offset) || offset>10000000)return res.status(400).json({message:'Choose a valid notification page and limit.'});
-    const scope=visibleNotificationWhere(req.user),where=[scope.sql],params=[...scope.params];
+    const scope=notificationScope(req),where=[scope.sql],params=[...scope.params];
     const tab=String(req.query.tab || 'all').toLowerCase(),category=String(req.query.category || '').toUpperCase(),priority=String(req.query.priority || '').toUpperCase();
     if(tab==='unread')where.push('is_read=0');
     if(tab==='important')where.push("UPPER(priority) IN ('HIGH','CRITICAL')");
     if(NOTIFICATION_CATEGORIES.has(category)){where.push('UPPER(category)=?');params.push(category);}
     if(['LOW','NORMAL','HIGH','CRITICAL'].includes(priority)){where.push('UPPER(priority)=?');params.push(priority);}
-    const sql=where.join(' AND ');
+    const inventory=inventoryFilter(req),sql=where.join(' AND ')+inventory;
     const [countResult,rowsResult,unread]=await Promise.all([
-      pool.query(`SELECT COUNT(*) AS total FROM notifications WHERE ${sql}`,params),
-      pool.query(`SELECT id,type,category,title,message,priority,linked_module,linked_record_id,action_url,is_read,read_at,expires_at,created_at FROM notifications WHERE ${sql} ORDER BY created_at DESC,id DESC LIMIT ? OFFSET ?`,[...params,limit,offset]),unreadFor(pool,req.user)
+      pool.query(`SELECT COUNT(*) AS total${inventory?', COALESCE(SUM(is_read=0),0) AS inventory_unread':''} FROM notifications WHERE ${sql}`,params),
+      pool.query(`SELECT id,type,category,title,message,priority,linked_module,linked_record_id,action_url,is_read,read_at,expires_at,created_at FROM notifications WHERE ${sql} ORDER BY created_at DESC,id DESC LIMIT ? OFFSET ?`,[...params,limit,offset]),unreadFor(pool,req)
     ]);
     const count=countResult[0][0],notifications=await Promise.all(rowsResult[0].map(async row=>({...row,...await resolveNotificationTarget(pool,row,req.user)})));
     const total=Number(count?.total || 0);
-    return res.json({notifications,page,limit,total,pages:Math.max(1,Math.ceil(total/limit)),unread});
+    return res.json({notifications,page,limit,total,pages:Math.max(1,Math.ceil(total/limit)),unread,inventory_view_available:inventoryViewAvailable(req),
+      ...(inventory?{inventory_unread:Number(count?.inventory_unread || 0)}:{})});
   }catch(error){return respondError(res,error);}
 };
-exports.unreadCount=async(req,res)=>{try{await ensureNotificationSchema();return res.json({unread:await unreadFor(pool,req.user)});}catch(error){return respondError(res,error);}};
+exports.unreadCount=async(req,res)=>{try{await ensureNotificationSchema();return res.json({unread:await unreadFor(pool,req),inventory_view_available:inventoryViewAvailable(req)});}catch(error){return respondError(res,error);}};
 async function setReadState(req,res,isRead) {
   try {
-    await ensureNotificationSchema();const id=validId(req.params.id),scope=visibleNotificationWhere(req.user);
+    await ensureNotificationSchema();const id=validId(req.params.id),scope=notificationScope(req);
     const [[visible]]=await pool.query(`SELECT id FROM notifications WHERE id=? AND ${scope.sql}`,[id,...scope.params]);
     if(!visible)return res.status(404).json({message:'Notification not found.'});
     await pool.query(`UPDATE notifications SET is_read=?,read_at=${isRead?'COALESCE(read_at,NOW())':'NULL'} WHERE id=? AND ${scope.sql}`,[isRead?1:0,id,...scope.params]);
-    return res.json({message:isRead?'Notification marked as read':'Notification marked as unread',id,is_read:isRead,unread:await unreadFor(pool,req.user)});
+    return res.json({message:isRead?'Notification marked as read':'Notification marked as unread',id,is_read:isRead,unread:await unreadFor(pool,req)});
   }catch(error){return respondError(res,error);}
 }
 exports.markRead=(req,res)=>setReadState(req,res,true);
 exports.markUnread=(req,res)=>setReadState(req,res,false);
 exports.markAllRead=async(req,res)=>{
   try {
-    await ensureNotificationSchema();const scope=visibleNotificationWhere(req.user);
-    const [result]=await pool.query(`UPDATE notifications SET is_read=1,read_at=COALESCE(read_at,NOW()) WHERE ${scope.sql} AND is_read=0`,scope.params);
-    return res.json({message:'Visible notifications marked as read',updated:Number(result.affectedRows || 0),unread:await unreadFor(pool,req.user)});
+    await ensureNotificationSchema();const scope=notificationScope(req);
+    const [result]=await pool.query(`UPDATE notifications SET is_read=1,read_at=COALESCE(read_at,NOW()) WHERE ${scope.sql} AND is_read=0${inventoryFilter(req)}`,scope.params);
+    return res.json({message:'Visible notifications marked as read',updated:Number(result.affectedRows || 0),unread:await unreadFor(pool,req)});
   }catch(error){return respondError(res,error);}
 };
 async function notificationTarget(req,res,markRead) {
   let connection;
   try {
-    await ensureNotificationSchema();const id=validId(req.params.id),scope=visibleNotificationWhere(req.user);
+    await ensureNotificationSchema();const id=validId(req.params.id),scope=notificationScope(req);
     connection=markRead?await pool.getConnection():pool;
     if(markRead)await connection.beginTransaction();
     const [[row]]=await connection.query(`SELECT id,type,category,title,message,priority,linked_module,linked_record_id,action_url,is_read,read_at,created_at FROM notifications WHERE id=? AND ${scope.sql}${markRead?' FOR UPDATE':''}`,[id,...scope.params]);
     if(!row){if(markRead)await connection.rollback();return res.status(404).json({message:'This notification is no longer available.'});}
     const target=await resolveNotificationTarget(connection,row,req.user);
     if(markRead){await connection.query(`UPDATE notifications SET is_read=1,read_at=COALESCE(read_at,NOW()) WHERE id=? AND ${scope.sql}`,[id,...scope.params]);const [[saved]]=await connection.query(`SELECT is_read,read_at FROM notifications WHERE id=? AND ${scope.sql}`,[id,...scope.params]);if(!saved || !Number(saved.is_read))throw Object.assign(new Error('This notification is no longer available.'),{status:404});await connection.commit();row.is_read=1;row.read_at=saved.read_at;}
-    return res.json({notification:{...row,...target},...target,unread:await unreadFor(pool,req.user)});
+    return res.json({notification:{...row,...target},...target,unread:await unreadFor(pool,req)});
   }catch(error){if(markRead && connection)await connection.rollback().catch(()=>{});return respondError(res,error);}finally{if(markRead)connection?.release();}
 }
 exports.open=(req,res)=>notificationTarget(req,res,true);
@@ -89,7 +94,8 @@ async function deleteNotificationById(id, req, reason) {
     actorId: req.user.id,
     reason,
     req,
-    authorize: (record) => Number(record.user_id) === Number(req.user.id)
+    authorize: (record) => Number(record.user_id) === Number(req.user.id) &&
+      (String(record.linked_module || '').toUpperCase()!=='INVENTORY' || inventoryViewAvailable(req))
   });
 }
 
@@ -108,8 +114,9 @@ async function clearNotifications(req, res, readOnly) {
   try {
     await ensureNotificationSchema();
     const params = [Number(req.user.id)];
+    const inventoryScope=inventoryViewAvailable(req)?'':" AND UPPER(COALESCE(linked_module,''))<>'INVENTORY'";
     const [rows] = await pool.query(
-      `SELECT id FROM notifications WHERE ${activeNotificationWhere()}${readOnly ? ' AND is_read = 1' : ''}
+      `SELECT id FROM notifications WHERE ${activeNotificationWhere()}${inventoryScope}${readOnly ? ' AND is_read = 1' : ''}
        ORDER BY id ASC LIMIT 500`,
       params
     );
