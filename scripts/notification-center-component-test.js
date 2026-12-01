@@ -118,11 +118,18 @@ async function inventoryView() {
   const opening=f.window.VoxelNotificationCenter.open(f.bell);f.next('/api/notifications?page=1&limit=30').resolve({...listing(701,'All account work',4),inventory_view_available:true});await opening;
   controls.querySelectorAll('button').find(button=>button.dataset.notificationView==='inventory').dispatchEvent(new Event('click'));
   const filtered=f.next('/api/notifications?page=1&limit=30&view=inventory');assert.equal(f.panel.querySelector('[data-notification-read-all]').textContent,'Mark inventory read');
-  filtered.resolve({...listing(702,'Synthetic permitted inventory item',4),inventory_view_available:true});await flush();assert.equal(f.badge.textContent,'4','Filtered lists preserve the all-visible unread badge.');assert.doesNotMatch(f.panel.textContent,/All account work/);assert.match(f.panel.textContent,/Synthetic permitted inventory/);
+  const firstPage=listing(702,'Synthetic permitted inventory item',4);firstPage.notifications[0].is_read=1;
+  filtered.resolve({...firstPage,pages:2,inventory_unread:1,inventory_view_available:true});await flush();assert.equal(f.badge.textContent,'4','Filtered lists preserve the all-visible unread badge.');assert.doesNotMatch(f.panel.textContent,/All account work/);assert.match(f.panel.textContent,/Synthetic permitted inventory/);
+  assert.equal(f.panel.querySelector('[data-notification-read-all]').hidden,false,'An unread alert on a later page can be marked read without paging.');
   f.panel.querySelector('[data-notification-read-all]').dispatchEvent(new Event('click'));f.next('/api/notifications/mark-all-read?view=inventory').resolve({unread:3});await flush();
   f.next('/api/notifications?page=1&limit=30&view=inventory').resolve({notifications:[],page:1,pages:1,unread:3,inventory_view_available:true});await flush();assert.equal(f.badge.textContent,'3');assert.match(f.panel.textContent,/no inventory alerts/);
   controls.querySelectorAll('button').find(button=>button.dataset.notificationView==='all').dispatchEvent(new Event('click'));
   f.next('/api/notifications?page=1&limit=30').resolve({...listing(703,'Other original work',3),inventory_view_available:true});await flush();assert.match(f.panel.textContent,/Other original work/);
+  controls.querySelectorAll('button').find(button=>button.dataset.notificationView==='inventory').dispatchEvent(new Event('click'));
+  f.next('/api/notifications?page=1&limit=30&view=inventory').resolve({notifications:[],page:1,pages:1,unread:3,inventory_unread:0,inventory_view_available:false});await flush();
+  assert.equal(controls.hidden,true,'Losing inventory permission hides the filter.');
+  f.next('/api/notifications?page=1&limit=30').resolve({...listing(703,'Other original work',3),inventory_view_available:false});await flush();
+  assert.match(f.panel.textContent,/Other original work/,'Losing inventory permission returns to the current All list.');
   f.switchTo('B',2);assert.equal(controls.hidden,true,'An account switch hides owner-only inventory controls immediately.');assert.doesNotMatch(f.panel.textContent,/Synthetic permitted inventory/);
   for(const row of f.requests)if(!row.done)row.resolve({unread:0,inventory_view_available:false});await flush();
 

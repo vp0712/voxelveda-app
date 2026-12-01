@@ -41,14 +41,15 @@ exports.list=async(req,res)=>{
     if(tab==='important')where.push("UPPER(priority) IN ('HIGH','CRITICAL')");
     if(NOTIFICATION_CATEGORIES.has(category)){where.push('UPPER(category)=?');params.push(category);}
     if(['LOW','NORMAL','HIGH','CRITICAL'].includes(priority)){where.push('UPPER(priority)=?');params.push(priority);}
-    const sql=where.join(' AND ')+inventoryFilter(req);
+    const inventory=inventoryFilter(req),sql=where.join(' AND ')+inventory;
     const [countResult,rowsResult,unread]=await Promise.all([
-      pool.query(`SELECT COUNT(*) AS total FROM notifications WHERE ${sql}`,params),
+      pool.query(`SELECT COUNT(*) AS total${inventory?', COALESCE(SUM(is_read=0),0) AS inventory_unread':''} FROM notifications WHERE ${sql}`,params),
       pool.query(`SELECT id,type,category,title,message,priority,linked_module,linked_record_id,action_url,is_read,read_at,expires_at,created_at FROM notifications WHERE ${sql} ORDER BY created_at DESC,id DESC LIMIT ? OFFSET ?`,[...params,limit,offset]),unreadFor(pool,req)
     ]);
     const count=countResult[0][0],notifications=await Promise.all(rowsResult[0].map(async row=>({...row,...await resolveNotificationTarget(pool,row,req.user)})));
     const total=Number(count?.total || 0);
-    return res.json({notifications,page,limit,total,pages:Math.max(1,Math.ceil(total/limit)),unread,inventory_view_available:inventoryViewAvailable(req)});
+    return res.json({notifications,page,limit,total,pages:Math.max(1,Math.ceil(total/limit)),unread,inventory_view_available:inventoryViewAvailable(req),
+      ...(inventory?{inventory_unread:Number(count?.inventory_unread || 0)}:{})});
   }catch(error){return respondError(res,error);}
 };
 exports.unreadCount=async(req,res)=>{try{await ensureNotificationSchema();return res.json({unread:await unreadFor(pool,req),inventory_view_available:inventoryViewAvailable(req)});}catch(error){return respondError(res,error);}};

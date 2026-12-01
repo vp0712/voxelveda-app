@@ -142,6 +142,7 @@ async function main() {
     for (const row of all) assert.equal(normaliseActionUrl(row.action_url), row.action_url);
     const list = ok(await inventoryList(actors.owner.cookie));
     assert.equal(list.inventory_view_available, true); assert.equal(list.total, all.length);
+    assert.equal(ok(await api('/api/notifications?view=inventory&limit=1')).inventory_unread, all.length);
     assert.deepEqual(list.notifications.map(row => Number(row.id)).sort((a,b) => a-b), all.map(row => Number(row.id)).sort((a,b) => a-b));
     assert.equal(ok(await inventoryList(actors.foreign.cookie)).notifications.length, 0);
     assert.equal(ok(await inventoryList(actors.foreign.cookie)).inventory_view_available, false);

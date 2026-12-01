@@ -121,7 +121,8 @@ async function main() {
     app.get('/api/notifications',auth,(req,res,next)=>{
       if(req.user.id!==owner.id)return next();
       const filtered=inventoryItems.filter(item=>req.query.view!=='inventory'||item.category==='PRODUCTION');
-      res.json({notifications:filtered,page:1,pages:1,unread:inventoryItems.filter(item=>!item.is_read).length,inventory_view_available:true});
+      res.json({notifications:filtered,page:1,pages:1,unread:inventoryItems.filter(item=>!item.is_read).length,inventory_view_available:true,
+        ...(req.query.view==='inventory'?{inventory_unread:filtered.filter(item=>!item.is_read).length}:{})});
     });
     app.post('/api/notifications/mark-all-read',auth,(req,res,next)=>{
       if(req.user.id!==owner.id)return next();
