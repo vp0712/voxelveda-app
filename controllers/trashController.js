@@ -24,6 +24,7 @@ exports.list = async (req, res) => {
     const result = await listTrash({
       user: req.user,
       organisationWide: organisationWide(req),
+      req,
       query: req.query.q,
       module: req.query.module,
       entityType: req.query.entity_type,
@@ -42,7 +43,7 @@ exports.list = async (req, res) => {
 
 exports.detail = async (req, res) => {
   try {
-    const item = await getTrashItem(req.params.trashId, { user: req.user, organisationWide: organisationWide(req) });
+    const item = await getTrashItem(req.params.trashId, { user: req.user, organisationWide: organisationWide(req), req });
     return res.json({ item });
   } catch (error) {
     return respondError(res, error);

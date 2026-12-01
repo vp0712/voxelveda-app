@@ -1,7 +1,7 @@
 'use strict';
 
 const assert = require('node:assert/strict');
-const { createHash, randomUUID } = require('node:crypto');
+const { createHash, createECDH, randomUUID } = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
 const jwt = require('jsonwebtoken');
@@ -52,17 +52,23 @@ async function main() {
   let optedIn = false;
   let attendanceAvailable = false;
   let attendanceIssue = null;
+  let inventoryAvailable = false;
+  const inventoryEnrollment={enabled:false,owner:null};
+  const inventoryItems=[{id:9951,title:'Synthetic authorised inventory work',category:'PRODUCTION',is_read:0,message:'Synthetic protected stock record',created_at:new Date().toISOString()},
+    {id:9952,title:'Other original account work',category:'TASKS',is_read:0,created_at:new Date().toISOString()}];
+  const vapid=createECDH('prime256v1');vapid.generateKeys();const vapidPublic=vapid.getPublicKey().toString('base64url');
   const enrollment = { enabled:false, owner:null, destination:null, revision:null, team:false, delivery:null, deliveryOwner:null, calls:[] };
   const installation = () => ({ registered:Boolean(enrollment.destination), release_opt_in:optedIn, team_linked:enrollment.team,
     destination_revision:enrollment.revision, keep_team_after_logout:false });
-  const clearUnused = () => { if (!optedIn && !enrollment.team && !enrollment.enabled) { enrollment.destination=null; enrollment.revision=null; } };
+  const clearUnused = () => { if (!optedIn && !enrollment.team && !enrollment.enabled && !inventoryEnrollment.enabled) { enrollment.destination=null; enrollment.revision=null; } };
   const read = new Set();
   const fixture = await fixtures.makeServer(publicDirectory, fs.readFileSync(path.join(publicDirectory, 'logo.png')), (app, { auth, brand, identities }) => {
     identities.set(owner.id, owner);
     app.get('/login', (_req, res) => res.type('html').send(brand.injectGlobalBrand(fs.readFileSync(path.join(publicDirectory, 'login.html'), 'utf8'))));
     app.get('/api/device-notices/configuration', (req, res) => res.json({ push_available:false,
       attendance_push_available:attendanceAvailable && ['ios','android'].includes(req.query.platform),
-      attendance_push_issue:req.query.platform==='ios'?attendanceIssue:null,latest_release:latest }));
+      attendance_push_issue:req.query.platform==='ios'?attendanceIssue:null,inventory_push_available:inventoryAvailable,
+      vapid_public_key:inventoryAvailable?vapidPublic:null,latest_release:latest }));
     app.get('/api/device-notices/installation', (_req, res) => res.json(installation()));
     app.put('/api/device-notices/installation', (req, res) => {
       enrollment.calls.push({method:'PUT',path:'destination',body:req.body});
@@ -98,6 +104,29 @@ async function main() {
       enrollment.calls.push({method:'DELETE',path:'attendance',actor:req.user.id});
       if(enrollment.owner===req.user.id){enrollment.enabled=false;enrollment.owner=null;clearUnused();}
       res.json({enabled:false,eligible:true});
+    });
+    app.get('/api/device-notices/installation/inventory',auth,(req,res)=>res.json({eligible:req.user.id===owner.id,
+      enabled:inventoryEnrollment.enabled&&inventoryEnrollment.owner===req.user.id}));
+    app.put('/api/device-notices/installation/inventory',auth,(req,res)=>{
+      enrollment.calls.push({method:'PUT',path:'inventory',actor:req.user.id,body:req.body});
+      if(req.user.id!==owner.id)return res.sendStatus(403);
+      if(req.body.enabled!==true||!enrollment.destination)return res.sendStatus(422);
+      inventoryEnrollment.enabled=true;inventoryEnrollment.owner=req.user.id;res.json({eligible:true,enabled:true});
+    });
+    app.delete('/api/device-notices/installation/inventory',auth,(req,res)=>{
+      if(req.user.id!==owner.id)return res.sendStatus(403);
+      inventoryEnrollment.enabled=false;inventoryEnrollment.owner=null;clearUnused();res.json({eligible:true,enabled:false});
+    });
+    app.get('/api/notifications/unread-count',auth,(req,res,next)=>req.user.id===owner.id?res.json({unread:inventoryItems.filter(item=>!item.is_read).length,inventory_view_available:true}):next());
+    app.get('/api/notifications',auth,(req,res,next)=>{
+      if(req.user.id!==owner.id)return next();
+      const filtered=inventoryItems.filter(item=>req.query.view!=='inventory'||item.category==='PRODUCTION');
+      res.json({notifications:filtered,page:1,pages:1,unread:inventoryItems.filter(item=>!item.is_read).length,inventory_view_available:true});
+    });
+    app.post('/api/notifications/mark-all-read',auth,(req,res,next)=>{
+      if(req.user.id!==owner.id)return next();
+      inventoryItems.filter(item=>req.query.view!=='inventory'||item.category==='PRODUCTION').forEach(item=>{item.is_read=1;});
+      res.json({unread:inventoryItems.filter(item=>!item.is_read).length});
     });
     app.use('/api/ai-team', auth);
     const unread = () => events.filter(event => !event.is_read && !read.has(event.id)).length;
@@ -228,6 +257,50 @@ async function main() {
       assert.equal(await page.getByRole('heading',{name:'Attendance alerts'}).count(),0);
       assert.equal(enrollment.calls.length,before,'A signed-out native installation cannot query private attendance consent.');
     });
+    inventoryAvailable=true;
+    for(const devicePlatform of ['ios','web']){
+      Object.assign(enrollment,{enabled:false,owner:null,destination:null,revision:null,team:false,calls:[]});Object.assign(inventoryEnrollment,{enabled:false,owner:null});optedIn=false;
+      inventoryItems.forEach(item=>{item.is_read=0;});
+      await view(browser,fixture,{width:390,height:844},devicePlatform==='ios'?'light':'dark',owner.id,async page=>{
+        await page.addInitScript(platform=>{
+          const proof=window.__inventoryDevice={requests:0,registrations:0,unregistrations:0,subscribed:false,endpoint:'https://fcm.googleapis.com/fcm/send/synthetic-inventory'};
+          if(platform==='ios')window.VVNativeDevicePush={available:true,info:async()=>({platform:'ios',version:'1.1.0',build:3,pushConfigured:true}),
+            permission:async()=>'granted',request:async()=>{proof.requests++;return 'granted';},register:async()=>{proof.registrations++;return {token:'ab'.repeat(32)};},
+            unregister:async()=>{proof.unregistrations++;},onTap:fn=>{proof.tap=fn;},onToken:fn=>{proof.rotate=fn;}};
+          else{
+            const subscription={get endpoint(){return proof.endpoint;},toJSON(){return {endpoint:proof.endpoint,keys:{p256dh:'synthetic-public-key',auth:'synthetic-auth'}};},async unsubscribe(){proof.subscribed=false;proof.unregistrations++;return true;}};
+            const registration={active:{postMessage(){}},pushManager:{async getSubscription(){return proof.subscribed?subscription:null;},async subscribe(){proof.subscribed=true;proof.registrations++;return subscription;}}};
+            Object.defineProperty(window,'Notification',{configurable:true,value:{permission:'granted',async requestPermission(){proof.requests++;return 'granted';}}});
+            Object.defineProperty(window,'PushManager',{configurable:true,value:function(){}});
+            Object.defineProperty(navigator,'serviceWorker',{configurable:true,value:{async register(){return registration;},ready:Promise.resolve(registration),async getRegistration(){return registration;},addEventListener(type,fn){if(type==='message')proof.message=fn;}}});
+          }
+        },devicePlatform);
+        await page.goto(fixture.origin+'/profile');await page.getByRole('button',{name:'Enable inventory alerts',exact:true}).waitFor();
+        assert.equal(await page.evaluate(()=>window.__inventoryDevice.requests),0,'Inventory settings do not ask OS permission before explicit consent.');
+        await page.getByRole('button',{name:'Enable inventory alerts',exact:true}).click();await page.getByRole('button',{name:'Turn off inventory alerts',exact:true}).waitFor();
+        assert.equal(inventoryEnrollment.owner,owner.id);assert.equal(optedIn,false);assert.equal(enrollment.team,false);assert.equal(enrollment.enabled,false);
+        const puts=enrollment.calls.filter(call=>call.method==='PUT');assert.deepEqual(puts.map(call=>call.path),['destination','inventory']);assert.equal(Object.hasOwn(puts[0].body,'release_opt_in'),false);assert.deepEqual(puts[1].body,{enabled:true});
+        assert.equal(await page.evaluate(()=>window.__inventoryDevice.requests),1);
+        const rotated=page.waitForResponse(response=>new URL(response.url()).pathname==='/api/device-notices/installation/destination'&&response.request().method()==='PATCH');
+        await page.evaluate(platform=>{if(platform==='ios')window.__inventoryDevice.rotate();else{window.__inventoryDevice.endpoint+='-rotated';document.dispatchEvent(new Event('visibilitychange'));}},devicePlatform);
+        assert.equal((await rotated).status(),200);assert.equal(await page.evaluate(()=>window.__inventoryDevice.requests),1,'Inventory-only token refresh never repeats the OS prompt.');
+        optedIn=true;await page.evaluate(()=>document.dispatchEvent(new Event('visibilitychange')));await page.getByRole('button',{name:'Turn off release notifications',exact:true}).waitFor();
+        await page.getByRole('button',{name:'Turn off inventory alerts',exact:true}).click();await page.getByRole('button',{name:'Enable inventory alerts',exact:true}).waitFor();
+        assert.equal(await page.evaluate(()=>window.__inventoryDevice.unregistrations),0,'Release consent preserves the shared registration.');assert(enrollment.destination);
+        await page.getByRole('button',{name:'Enable inventory alerts',exact:true}).click();await page.getByRole('button',{name:'Turn off inventory alerts',exact:true}).waitFor();
+        await page.getByRole('button',{name:'Turn off release notifications',exact:true}).click();await page.getByRole('button',{name:'Turn off release notifications',exact:true}).waitFor({state:'detached'});assert.equal(await page.evaluate(()=>window.__inventoryDevice.unregistrations),0,'Inventory consent preserves registration when release consent is removed.');
+        await page.getByRole('button',{name:'Turn off inventory alerts',exact:true}).click();await page.waitForFunction(()=>window.__inventoryDevice.unregistrations===1);
+        await page.goto(fixture.origin+'/admin?inventory_alert=1');
+        const bell=page.getByRole('dialog',{name:'Notifications',exact:true});await bell.getByText('Synthetic authorised inventory work',{exact:true}).waitFor();
+        assert.equal(await bell.getByText('Other original account work',{exact:true}).count(),0);assert.equal(new URL(page.url()).searchParams.has('inventory_alert'),false);
+        const marked=page.waitForResponse(response=>new URL(response.url()).pathname==='/api/notifications/mark-all-read'&&new URL(response.url()).searchParams.get('view')==='inventory'&&response.request().method()==='POST');
+        await bell.getByRole('button',{name:'Mark inventory read',exact:true}).click();assert.equal((await marked).status(),200);await bell.locator('.vv-notification-item.is-read').getByText('Synthetic authorised inventory work',{exact:true}).waitFor();
+        assert.equal(inventoryItems[0].is_read,1);assert.equal(inventoryItems[1].is_read,0,'Inventory marking leaves unrelated original alerts unread.');
+        await bell.getByRole('button',{name:'All',exact:true}).click();await bell.getByText('Other original account work',{exact:true}).waitFor();
+        await page.screenshot({path:path.join(output,'owner-inventory-'+devicePlatform+'-bell.png'),animations:'disabled'});
+      });
+    }
+    inventoryAvailable=false;
     await view(browser, fixture, {width:390,height:844}, 'light', 9401, async page => {
       await page.goto(fixture.origin + '/portal/staff');
       await page.locator('#staffHomeGreeting').waitFor();

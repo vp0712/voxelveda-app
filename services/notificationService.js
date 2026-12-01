@@ -2,9 +2,12 @@
 const crypto = require('node:crypto');
 const { ensureNotificationSchema } = require('./notificationSchema');
 const { retiredRequest, retiredAsset } = require('./applicationRetirement');
+const { canReceiveInventoryAlerts } = require('./ownerInventoryAlerts');
 const NOTIFICATION_CATEGORIES = new Set(['FINANCE', 'PRODUCTION', 'QUALITY', 'SECURITY', 'HR', 'TASKS', 'SYSTEM']);
 const NOTIFICATION_PRIORITIES = new Set(['LOW', 'NORMAL', 'HIGH', 'CRITICAL']);
 const RETIRED_MODULES = new Set(['BANKING','ERP','PERSONAL_FINANCE','FINANCE_OS','HIGH_RISK_FINANCE']);
+const INVENTORY_PATHS = new Set(['/stock','/raw-material','/packaging']);
+const INVENTORY_TYPES = new Set(['inventory_item_added','inventory_low_stock']);
 function normaliseCategory(value) {const category=String(value || 'SYSTEM').trim().toUpperCase();return NOTIFICATION_CATEGORIES.has(category)?category:'SYSTEM';}
 function normalisePriority(value) {const priority=String(value || 'NORMAL').trim().toUpperCase();return NOTIFICATION_PRIORITIES.has(priority)?priority:'NORMAL';}
 function normaliseActionUrl(value) {
@@ -52,9 +55,23 @@ function canReviewAttendanceNotices(user) {
   return ['admin','super_admin'].includes(role) && hasPermission(user,'VIEW_ATTENDANCE') &&
     hasAnyPermission(user,['EDIT_ATTENDANCE','VIEW_ALL_TIMESHEETS']);
 }
+function inventoryNoticeScope(alias='notifications') {
+  if(!/^[a-z_]+$/i.test(alias))throw new Error('Invalid notification query alias');
+  const id=`${alias}.linked_record_id`;
+  const path=`CAST(${alias}.action_url AS BINARY)`;
+  // Older notice IDs can be UUIDs. The guarded conversion prevents truncation
+  // warnings in queries which also read unrelated notification kinds.
+  const numericId=`CAST(CASE WHEN ${id} REGEXP '^[1-9][0-9]{0,15}$' THEN ${id} ELSE NULL END AS UNSIGNED)`;
+  return `(UPPER(${alias}.linked_module)='INVENTORY' AND UPPER(${alias}.category)='PRODUCTION'
+    AND LOWER(${alias}.type) IN ('inventory_item_added','inventory_low_stock') AND ${alias}.event_key IS NOT NULL
+    AND ((${path}='/stock' AND EXISTS (SELECT 1 FROM stock_batches ni WHERE ni.id=${numericId} AND IFNULL(ni.deleted,0)=0))
+      OR (${path} IN ('/raw-material','/packaging') AND EXISTS (SELECT 1 FROM material_inventory nm WHERE nm.id=${numericId}
+        AND nm.inventory_type=CASE WHEN ${path}='/packaging' THEN 'packaging' ELSE 'raw_material' END AND IFNULL(nm.deleted,0)=0))))`;
+}
 function notificationKind(row) {
   const module=String(row.linked_module || '').trim().toUpperCase(),type=String(row.type || '').toLowerCase(),url=normaliseActionUrl(row.action_url);
   if(RETIRED_MODULES.has(module))return 'RETIRED';
+  if(module==='INVENTORY')return 'INVENTORY';
   let path='',view='';if(url){const parsed=new URL(url,'https://app.voxelveda.com');path=parsed.pathname.toLowerCase();view=parsed.searchParams.get('view') || '';}
   if(['EXPENSE','EXPENSES'].includes(module) || type.includes('expense') || path==='/expenses' || view==='expenses')return 'EXPENSE';
   if(['INVOICE','INVOICES','FINANCE'].includes(module) || /^\/invoice(?:\/view)?$/.test(path) || path==='/invoices' || view==='invoices')return 'INVOICE';
@@ -72,7 +89,7 @@ function notificationKind(row) {
 }
 // The same predicate is used for list, count and read mutations. It never relies
 // on a role name or a notification recipient to grant access to another record.
-function visibleNotificationWhere(user,{alias='notifications',respectPreferences=true}={}) {
+function visibleNotificationWhere(user,{alias='notifications',respectPreferences=true,allowInventory=true}={}) {
   const {hasPermission,hasAnyPermission}=require('./authorizationService');
   const {customerScoped,customerEmail}=require('./customerRecordScope');
   const actor=Number(user?.id);if(!Number.isSafeInteger(actor) || actor<1)throw Object.assign(new Error('Authentication required'),{status:401});
@@ -80,6 +97,7 @@ function visibleNotificationWhere(user,{alias='notifications',respectPreferences
   const n=alias,rawModule=`UPPER(COALESCE(${n}.linked_module,''))`,rawUrl=`LOWER(COALESCE(${n}.action_url,''))`,params=[actor];
   const module=`(CASE
     WHEN ${rawModule} IN ('BANKING','ERP','PERSONAL_FINANCE','FINANCE_OS','HIGH_RISK_FINANCE') THEN 'RETIRED'
+    WHEN ${rawModule}='INVENTORY' THEN 'INVENTORY'
     WHEN ${rawModule} IN ('EXPENSE','EXPENSES') OR LOWER(COALESCE(${n}.type,'')) LIKE '%expense%' OR ${rawUrl} REGEXP '(^/expenses([?]|$)|[?&]view=expenses(&|$))' THEN 'EXPENSE'
     WHEN ${rawModule} IN ('INVOICE','INVOICES','FINANCE') OR ${rawUrl} REGEXP '(^/invoice(/view)?([?]|$)|^/invoices([?]|$)|[?&]view=invoices(&|$))' THEN 'INVOICE'
     WHEN ${rawModule} IN ('TASK','TASKS') OR ${rawUrl} REGEXP '(^/tasks([?]|$)|[?&]view=tasks(&|$))' THEN 'TASK'
@@ -107,6 +125,7 @@ function visibleNotificationWhere(user,{alias='notifications',respectPreferences
   const finance=hasPermission(user,'VIEW_FINANCE') && (!customerScoped(user) || Boolean(customerEmail(user)));
   rule(['INVOICE','INVOICES','FINANCE'],finance,customerScoped(user)?`(${linkedId} IS NULL OR EXISTS (SELECT 1 FROM invoices ni WHERE ni.id=${linkedId} AND LOWER(TRIM(ni.customer_email))=?))`:'',[customerEmail(user)].filter(()=>customerScoped(user)));
   rule(['EXPENSE','EXPENSES'],finance && !customerScoped(user));
+  rule(['INVENTORY'],allowInventory && canReceiveInventoryAlerts(user),inventoryNoticeScope(n));
   const jobsAll=hasPermission(user,'MANAGE_JOBS'),jobsTeam=hasPermission(user,'MANAGE_TEAM_JOBS'),jobsOwn=hasPermission(user,'VIEW_OWN_JOBS');
   const taskScope=jobsAll?'':`(${linkedId} IS NULL OR NOT EXISTS (SELECT 1 FROM tasks nt WHERE nt.id=${linkedId}) OR EXISTS (SELECT 1 FROM tasks nt LEFT JOIN users nu ON nu.id=nt.assigned_to WHERE nt.id=${linkedId} AND (nt.assigned_to=?${jobsTeam?' OR nu.manager_id=?':''})))`;
   rule(['TASK','TASKS'],jobsAll || jobsTeam || jobsOwn,taskScope,jobsAll?[]:jobsTeam?[actor,actor]:[actor]);
@@ -142,6 +161,11 @@ async function resolveNotificationTarget(db,row,user) {
   if(kind==='RETIRED')return unavailable;
   if(row.action_url && !normaliseActionUrl(row.action_url))return unavailable;
   if(row.linked_record_id!=null && String(row.linked_record_id)!=='' && !id)return unavailable;
+  if(kind==='INVENTORY') {
+    if(!canReceiveInventoryAlerts(user) || !/^[1-9]\d{0,15}$/.test(id || '') || !INVENTORY_PATHS.has(row.action_url) ||
+       !INVENTORY_TYPES.has(String(row.type || '').toLowerCase()))return unavailable;
+    return {action_url:row.action_url,target_status:'AVAILABLE'};
+  }
   if(kind==='INVOICE') {
     if(!hasPermission(user,'VIEW_FINANCE'))return unavailable;
     if(!id)return allowed('invoices');
@@ -216,4 +240,4 @@ async function resolveNotificationTarget(db,row,user) {
   if(url){const parsed=new URL(url,'https://app.voxelveda.com');if(['/profile','/security'].includes(parsed.pathname))return {action_url:parsed.pathname,target_status:'AVAILABLE'};const view=parsed.searchParams.get('view');const views={customers:'VIEW_CUSTOMERS',suppliers:'VIEW_SUPPLIERS',stock:'VIEW_INVENTORY',meetings:'VIEW_MEETINGS',compliance:'VIEW_COMPLIANCE',roster:'VIEW_OWN_ROSTER'};if(view && views[view] && hasPermission(user,views[view]))return allowed(view);if([base,'/dashboard'].includes(parsed.pathname) && !view)return {action_url:base,target_status:'AVAILABLE'};}
   return {action_url:null,target_status:'NONE'};
 }
-module.exports={NOTIFICATION_CATEGORIES,NOTIFICATION_PRIORITIES,RETIRED_MODULES,createNotification,normaliseActionUrl,normaliseCategory,normalisePriority,eventKey,portalPath,canReviewAttendanceNotices,notificationKind,visibleNotificationWhere,resolveNotificationTarget};
+module.exports={NOTIFICATION_CATEGORIES,NOTIFICATION_PRIORITIES,RETIRED_MODULES,createNotification,normaliseActionUrl,normaliseCategory,normalisePriority,eventKey,portalPath,canReviewAttendanceNotices,inventoryNoticeScope,notificationKind,visibleNotificationWhere,resolveNotificationTarget};

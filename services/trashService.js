@@ -3,6 +3,7 @@ const pool = require('../config/db');
 const { logAudit, stableJsonText } = require('./auditService');
 const { hasAnyPermission } = require('./authorizationService');
 const { ensureTrashEntitySchema, ensureTrashSchema } = require('./trashSchema');
+const { canReceiveInventoryAlerts, inventoryAlertSession } = require('./ownerInventoryAlerts');
 
 const RETENTION_DAYS = 15;
 
@@ -118,13 +119,15 @@ async function moveToTrash(options) {
     const purgeAt = new Date(deletedAt.getTime() + RETENTION_DAYS * 24 * 60 * 60 * 1000);
     const trashUuid = crypto.randomUUID();
     const retention = await retentionPolicy(connection, config, record);
+    const privateInventory = config.entityType === 'notification' && String(record.linked_module || '').toUpperCase() === 'INVENTORY';
     const metadata = {
       source_status: record.status || null,
       category: record.category || null,
       priority: record.priority || null,
       owner_user_id: record.user_id || record.assigned_to || null,
       retention_hold_reason: retention.reason,
-      ...(options.metadata && typeof options.metadata === 'object' ? options.metadata : {})
+      ...(options.metadata && typeof options.metadata === 'object' ? options.metadata : {}),
+      ...(privateInventory ? { private_inventory_notification: true } : {})
     };
     const metadataJson = stableJsonText(metadata);
     const deleteReason = normaliseReason(options.reason);
@@ -158,7 +161,7 @@ async function moveToTrash(options) {
         trashUuid,
         config.entityType,
         entityId,
-        normaliseDisplayName(record[config.displayColumn], config.entityType, entityId),
+        privateInventory ? 'Inventory alert' : normaliseDisplayName(record[config.displayColumn], config.entityType, entityId),
         config.module,
         options.parentType || null,
         options.parentId ? String(options.parentId) : null,
@@ -194,21 +197,27 @@ async function moveToTrash(options) {
   }
 }
 
-function buildTrashScope(user, organisationWide) {
-  if (organisationWide) return { sql: '', params: [] };
+function buildTrashScope(user, organisationWide, req) {
+  const actorId = Number(user?.id || 0);
+  const inventoryOwner = inventoryAlertSession(req) && canReceiveInventoryAlerts(user);
+  const metadata = "CASE WHEN JSON_VALID(ti.metadata_json) THEN ti.metadata_json ELSE '{}' END";
+  const privateInventoryScope = {
+    sql: ` AND (COALESCE(JSON_UNQUOTE(JSON_EXTRACT(${metadata},'$.private_inventory_notification')),'')<>'true'${inventoryOwner?' OR ti.deleted_by=?':''})`,
+    params: inventoryOwner ? [actorId] : []
+  };
+  if (organisationWide) return privateInventoryScope;
   const allowedTypes = Object.entries(ENTITY_CONFIGS)
     .filter(([, config]) => !config.permissions?.length || hasAnyPermission(user, config.permissions))
     .map(([entityType]) => entityType);
   if (!allowedTypes.length) return { sql: ' AND 1 = 0', params: [] };
-  const actorId = Number(user?.id || 0);
   const actorScope = hasAnyPermission(user, ['MANAGE_TEAM_JOBS'])
     ? '(ti.deleted_by = ? OR ti.deleted_by IN (SELECT id FROM users WHERE manager_id = ? AND active = 1 AND deleted_at IS NULL))'
     : 'ti.deleted_by = ?';
   return {
-    sql: ` AND ${actorScope} AND ti.entity_type IN (${allowedTypes.map(() => '?').join(',')})`,
+    sql: ` AND ${actorScope} AND ti.entity_type IN (${allowedTypes.map(() => '?').join(',')})${privateInventoryScope.sql}`,
     params: hasAnyPermission(user, ['MANAGE_TEAM_JOBS'])
-      ? [actorId, actorId, ...allowedTypes]
-      : [actorId, ...allowedTypes]
+      ? [actorId, actorId, ...allowedTypes, ...privateInventoryScope.params]
+      : [actorId, ...allowedTypes, ...privateInventoryScope.params]
   };
 }
 
@@ -219,7 +228,7 @@ async function listTrash(options = {}) {
   const offset = (page - 1) * limit;
   const where = ["ti.restore_status = 'ACTIVE'"];
   const params = [];
-  const scope = buildTrashScope(options.user, options.organisationWide);
+  const scope = buildTrashScope(options.user, options.organisationWide, options.req);
 
   if (options.query) {
     where.push('(ti.entity_display_name LIKE ? OR ti.entity_id LIKE ? OR ti.source_module LIKE ?)');
@@ -266,7 +275,7 @@ async function getTrashItem(trashId, options = {}, db = pool) {
   await ensureTrashSchema();
   const key = String(trashId || '').trim();
   const idPredicate = /^\d+$/.test(key) ? 'ti.id = ?' : 'ti.trash_uuid = ?';
-  const scope = buildTrashScope(options.user, options.organisationWide);
+  const scope = buildTrashScope(options.user, options.organisationWide, options.req);
   const [[item]] = await db.query(
     `SELECT ti.*, GREATEST(0, TIMESTAMPDIFF(SECOND, NOW(), ti.purge_at)) AS remaining_seconds,
             u.name AS deleted_by_name, u.email AS deleted_by_email
@@ -325,7 +334,7 @@ async function restoreTrashItem(trashId, options = {}) {
   const connection = await pool.getConnection();
   await connection.beginTransaction();
   try {
-    const item = await getTrashItem(trashId, { user: options.user, organisationWide: options.organisationWide, lock: true }, connection);
+    const item = await getTrashItem(trashId, { user: options.user, organisationWide: options.organisationWide, req: options.req, lock: true }, connection);
     if (item.restore_status !== 'ACTIVE') throw new TrashError('This item is no longer available to restore.', 'TRASH_NOT_ACTIVE', 409);
     verifyTrashIntegrity(item);
 

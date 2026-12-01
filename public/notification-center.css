@@ -6,6 +6,11 @@
 .vv-notification-head h2{margin:0;color:var(--text-primary,#172a43);font-size:18px;font-weight:750;line-height:1.35}
 .vv-notification-head [data-notification-count]{display:block;margin-top:3px;font-size:13px;line-height:1.4;color:var(--text-secondary,#536277)}
 .vv-notification-head button{display:grid;place-items:center;flex:none;min-width:44px;min-height:44px;margin:-5px -7px -5px 0;border:0;border-radius:10px;background:transparent;color:var(--text-primary,#172a43);cursor:pointer}
+.vv-notification-views[hidden]{display:none!important}
+.vv-notification-views{display:flex;flex-wrap:wrap;gap:6px;flex:none;padding:8px 12px;border-bottom:1px solid var(--border,#d8dee8)}
+.vv-notification-views button{min-height:44px;padding:8px 12px;border:1px solid transparent;border-radius:9px;background:transparent;color:var(--text-secondary,#536277);font:inherit;font-size:13px;line-height:1.35;cursor:pointer}
+.vv-notification-views button[aria-pressed="true"]{border-color:var(--border,#d8dee8);background:var(--surface-muted,#f3f6fa);color:var(--text-primary,#172a43);font-weight:700}
+.vv-notification-views button:focus-visible{outline:2px solid var(--primary,#2454d6);outline-offset:-3px}
 .vv-notification-scroll{flex:1;min-height:0;overflow-y:auto;overflow-x:hidden;overscroll-behavior:contain;touch-action:pan-y;scrollbar-gutter:stable}
 .vv-notification-scroll:focus-visible{outline:2px solid var(--primary,#2454d6);outline-offset:-3px}
 .vv-notification-scroll ul{list-style:none;margin:0;padding:0}

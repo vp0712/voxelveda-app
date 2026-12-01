@@ -234,6 +234,8 @@ async function attendanceRouteCheck() {
     router[method] = (path,...handlers) => endpoints.set(method+path,handlers);
   }
   let platform = 'ios', calls = 0, canUnlink = false, readiness='READY';
+  let inventoryAvailable=false, inventoryEnabled=false;
+  const inventoryEligible=async request=>inventoryAvailable && request.user?.id===4;
   const lastDelivery={status:'failed',reason:'server_configuration',provider_accepted:false,recipient_verified:false};
   const stub = {
     express:{Router:()=>router},
@@ -244,7 +246,11 @@ async function attendanceRouteCheck() {
       attendanceStatus:async()=>false,
       latestAttendanceDelivery:async()=>lastDelivery,
       bindAttendance:async()=>{calls++;return true;},
-      unlinkAttendance:async()=>canUnlink
+      unlinkAttendance:async()=>canUnlink,
+      inventoryFeatureAvailable:()=>inventoryAvailable,inventoryEligible,
+      inventoryStatus:async()=>inventoryEnabled,
+      bindInventory:async()=>{inventoryEnabled=true;return true;},
+      unlinkInventory:async()=>{inventoryEnabled=false;return true;}
     },
     '../services/devicePushTransport':{configured:provider=>provider!=='ios'||readiness==='READY',apnsReadiness:()=>readiness}
   };
@@ -286,7 +292,22 @@ async function attendanceRouteCheck() {
   readiness='INVALID_KEY';const badIos=await call('get','/configuration',{query:{platform:'ios'}});assert.equal(badIos.body.attendance_push_available,false);assert.equal(badIos.body.attendance_push_issue,'server_configuration');
   assert.equal((await call('get','/configuration',{query:{platform:'web'}})).body.attendance_push_issue,null);
   assert.equal((await call('get','/configuration',{query:{platform:'web'}})).body.attendance_push_available,false);
+  const inventoryPath='/installation/inventory';
+  assert.equal((await call('get','/configuration',{query:{platform:'web'}})).body.inventory_push_available,false);
+  assert.equal((await call('get',inventoryPath,{})).statusCode,401);
+  assert.equal((await call('put',inventoryPath,session)).statusCode,403);
+  inventoryAvailable=true;
+  assert.equal((await call('put',inventoryPath,{...session,user:{...session.user,id:5}})).statusCode,403);
+  assert.equal((await call('put',inventoryPath,{...session,authType:'api_token'})).statusCode,403);
+  assert.equal((await call('put',inventoryPath,{...session,body:{}})).statusCode,422);
+  assert.equal((await call('put',inventoryPath,session)).statusCode,503,'Invalid APNs credentials cannot enable iOS inventory push.');
+  platform='web';
+  assert.equal((await call('get','/configuration',{query:{platform:'web'}})).body.inventory_push_available,true);
+  assert.equal((await call('put',inventoryPath,session)).body.enabled,true);
+  assert.equal((await call('get',inventoryPath,session)).body.enabled,true);
+  assert.equal((await call('delete',inventoryPath,session)).body.enabled,false);
   console.log('Attendance push route fixture passed: cookie-session scope, explicit consent and native-only availability.');
+  console.log('Inventory consent route fixture passed: fail-closed flag, owner session, provider availability, Web Push enrollment and opt-out.');
 }
 
 policyChecks().then(workerChecks).then(nativeBridgeChecks).then(attendanceApnsCheck).then(attendanceRouteCheck)

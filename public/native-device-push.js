@@ -19,7 +19,7 @@
 
   function noticeType(notification) {
     const kind = notification?.data?.kind;
-    return kind === 'release' || kind === 'team' || kind === 'attendance' ? kind : null;
+    return kind === 'release' || kind === 'team' || kind === 'attendance' || kind === 'inventory' ? kind : null;
   }
   function publishTap(notice, tapped) {
     const kind = noticeType(notice);

@@ -50,6 +50,17 @@ jobs:
           node scripts/qr-staff-timesheet-mysql-test.js --remote
       - name: Verify durable release and private device alert isolation in MySQL
         run: node scripts/device-notices-mysql-test.js
+      - name: Verify owner inventory writes, private alerts and atomic rollback through authenticated HTTP
+        env:
+          OWNER_INVENTORY_PROOF_DIR: ${{ runner.temp }}/owner-inventory-proof
+        run: node scripts/owner-inventory-alerts-mysql-test.js
+      - name: Preserve owner inventory HTTP and MySQL evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: owner-inventory-${{ github.sha }}
+          path: ${{ runner.temp }}/owner-inventory-proof
+          retention-days: 30
       - name: Complete QMS registers, full authorised PDFs and targeted alerts in real MySQL
         env:
           QMS_PROOF_DIR: ${{ runner.temp }}/qms-register-proof

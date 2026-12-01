@@ -29,6 +29,7 @@ router.get('/configuration', endpoint(async (req,res) => {
     updateApplies(platform, req.query.installed_version, latest.version));
   const iosConfigurationProblem = platform==='ios' && process.env.DEVICE_PUSH_WORKER_ENABLED==='true' && apnsReadiness()!=='READY';
   res.json({ push_available: pushAvailable(platform), attendance_push_available: attendancePushAvailable(platform),
+    inventory_push_available: service.inventoryFeatureAvailable() && pushAvailable(platform),
     attendance_push_issue: iosConfigurationProblem ? 'server_configuration' : null,
     vapid_public_key: platform === 'web' && pushAvailable(platform) ? process.env.DEVICE_PUSH_VAPID_PUBLIC_KEY : null,
     latest_release: applicable ? { ...latest, platform } : null });
@@ -103,6 +104,24 @@ router.put('/installation/attendance', auth, browserSession, endpoint(async (req
 router.delete('/installation/attendance', auth, browserSession, endpoint(async (req,res) => {
   if (!(await service.unlinkAttendance(req.deviceKey, req))) return res.status(409).json({ message:'Sign in again to manage attendance push on this phone.' });
   res.json({ eligible: attendanceEligible(req.user), enabled: false });
+}));
+router.get('/installation/inventory', auth, browserSession, endpoint(async (req,res) => {
+  const eligible = await service.inventoryEligible(req);
+  const enabled = eligible && await service.inventoryStatus(req.deviceKey,req);
+  return res.json({ eligible, enabled });
+}));
+router.put('/installation/inventory', auth, browserSession, endpoint(async (req,res) => {
+  if (!(await service.inventoryEligible(req))) return res.status(403).json({ message:'Authorised owner inventory access is required.' });
+  if (req.body?.enabled !== true) return res.status(422).json({ message:'Confirm inventory alerts on this device.' });
+  const device = await service.findDevice(req.deviceKey);
+  if (!device?.destination_hash) return res.status(409).json({ message:'Allow notifications on this device first.' });
+  if (!service.inventoryFeatureAvailable() || !pushAvailable(device.platform)) return res.status(503).json({ message:'Inventory push is unavailable on this device.' });
+  if (!(await service.bindInventory(req.deviceKey,req))) return res.status(409).json({ message:'Check Production notification preferences and sign in again to enable inventory alerts.' });
+  return res.json({ eligible: true, enabled: true });
+}));
+router.delete('/installation/inventory', auth, browserSession, endpoint(async (req,res) => {
+  if (!(await service.unlinkInventory(req.deviceKey,req))) return res.status(409).json({ message:'Sign in again to manage inventory alerts on this device.' });
+  return res.json({ eligible: await service.inventoryEligible(req), enabled: false });
 }));
 router.post('/installation/account', auth, browserSession, endpoint(async (req,res) => {
   await service.reconcileBinding(req.deviceKey, req.user.id);

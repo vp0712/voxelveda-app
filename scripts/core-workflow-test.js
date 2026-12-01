@@ -17,6 +17,7 @@ function isolated(file, dependencies) {
       if (name === 'pdfkit') return function PDFDocument() {};
       if (name === '../config/urls') return { absolute: (route) => `https://app.voxelveda.com${route}` };
       if (name === '../services/documentPdfService') return {};
+      if (name === '../services/ownerInventoryAlerts') return { forStock: async () => null, addOwnerInventoryAlert: async () => null };
       if (name === '../services/originalRegisterSchema') return { assertOriginalRegisterSchema: async () => {} };
       throw new Error(`Unexpected dependency in ${file}: ${name}`);
     }
@@ -32,7 +33,7 @@ function stockFixture() {
   const state = { stocks: [
     { id: 1, product_name: 'Original product', category: 'Original', batch_code: 'BATCH-1', unit_qty: 10, current_unit_qty: 10, unit_price: 2, deleted: 0 },
     { id: 2, product_name: 'Second product', category: 'Original', batch_code: 'BATCH-2', unit_qty: 10, current_unit_qty: 5, unit_price: 3, deleted: 0 }
-  ], movements: [], audits: [], queries: [], releases: 0, auditFailure: false };
+  ], movements: [], audits: [], inventoryAlerts: [], queries: [], releases: 0, auditFailure: false, alertFailure: false };
   let queue = Promise.resolve();
   async function read(sql, params, transactional) {
     const normalized = sql.replace(/\s+/g, ' ').trim();
@@ -84,16 +85,25 @@ function stockFixture() {
       return {
         async beginTransaction() {
           const previous = queue; queue = new Promise((resolve) => { unlock = resolve; }); await previous;
-          snapshot = plain({ stocks: state.stocks, movements: state.movements, audits: state.audits }); held = true;
+          snapshot = plain({ stocks: state.stocks, movements: state.movements, audits: state.audits, inventoryAlerts: state.inventoryAlerts }); held = true;
         },
         query: (sql, params = []) => read(sql, params, held),
+        inTransaction: () => held,
         async commit() { assert(held); held = false; unlock(); },
-        async rollback() { if (held) { state.stocks = snapshot.stocks; state.movements = snapshot.movements; state.audits = snapshot.audits; held = false; unlock(); } },
+        async rollback() { if (held) { state.stocks = snapshot.stocks; state.movements = snapshot.movements; state.audits = snapshot.audits; state.inventoryAlerts = snapshot.inventoryAlerts; held = false; unlock(); } },
         release() { assert(!held, 'connection must not leak a held transaction'); state.releases += 1; }
       };
     }
   };
-  const controller = isolated('controllers/stockController.js', { '../config/db': db, '../services/auditService': { async logAudit(connection, entry) { if (state.auditFailure) throw new Error('Audit unavailable'); state.audits.push(plain(entry)); } } });
+  const controller = isolated('controllers/stockController.js', { '../config/db': db,
+    '../services/auditService': { async logAudit(connection, entry) { if (state.auditFailure) throw new Error('Audit unavailable'); state.audits.push(plain(entry)); return `saved-audit-${state.audits.length}`; } },
+    '../services/ownerInventoryAlerts': { async forStock(connection, row, id, quantity, previousQuantity, eventId) {
+      assert(connection.inTransaction(),'The alert hook must share the active source transaction.');
+      assert.equal(eventId,`saved-audit-${state.audits.length}`,'The persisted audit identity must precede alert insertion.');
+      state.inventoryAlerts.push(plain({id,quantity,previousQuantity,eventId}));
+      if(state.alertFailure)throw new Error('The inventory alert could not be recorded.');
+    } }
+  });
   return { controller, state };
 }
 
@@ -113,23 +123,33 @@ async function stockSafety() {
   assert.equal(state.movements.length, 1);
   assert.equal(state.audits.length, 1);
   assert.equal(state.audits[0].actorId, 99);
+  assert.deepEqual(state.inventoryAlerts[0],{id:1,quantity:3,previousQuantity:10,eventId:'saved-audit-1'});
   const resaved = await invoke(controller, 'saveStock', { id: 1, product_name: 'Original product edited', batch_code: 'BATCH-1', unit_qty: 6, unit_price: 2 });
   assert.equal(resaved.statusCode, 400, 'batch input edit must account for the already issued quantity');
   assert.equal(state.stocks[0].current_unit_qty, 3);
   const successfulSave = await invoke(controller, 'saveStock', { id: 1, product_name: 'Original product edited', batch_code: 'BATCH-1', unit_qty: 12, unit_price: 2 });
   assert.equal(successfulSave.statusCode, 200);
   assert.equal(state.stocks[0].current_unit_qty, 5, 'editing opening units must preserve units already issued');
+  assert.deepEqual(state.inventoryAlerts.at(-1),{id:1,quantity:5,previousQuantity:3,eventId:'saved-audit-2'},'A save supplies the real pre-save balance for policy to suppress replenishment.');
   state.auditFailure = true;
   const failed = await invoke(controller, 'issueStock', { ...issue, quantity: 2 });
   assert.equal(failed.statusCode, 500);
   assert.equal(state.stocks[0].current_unit_qty, 5, 'audit failure must roll back quantity');
   assert.equal(state.movements.length, 1, 'audit failure must roll back the issue record');
   state.auditFailure = false;
+  const beforeAlertFailure=plain({stocks:state.stocks,movements:state.movements,audits:state.audits,inventoryAlerts:state.inventoryAlerts});
+  state.alertFailure=true;
+  const alertFailed=await invoke(controller,'issueStock',{...issue,quantity:2});
+  assert.equal(alertFailed.statusCode,500);
+  assert.deepEqual(plain({stocks:state.stocks,movements:state.movements,audits:state.audits,inventoryAlerts:state.inventoryAlerts}),beforeAlertFailure,'An alert failure rolls source, movement, audit and inserted alert back together.');
+  state.alertFailure=false;
   const correction = await invoke(controller, 'updateStockMovement', { id: 1, stock_id: 2, quantity: 4, issued_to: 'Internal production', notes: 'Correction' });
   assert.equal(correction.statusCode, 200);
   assert.equal(state.stocks[0].current_unit_qty, 12);
   assert.equal(state.stocks[1].current_unit_qty, 1);
   assert.equal(state.movements[0].stock_id, 2);
+  assert.deepEqual(state.inventoryAlerts.at(-1),{id:2,quantity:1,previousQuantity:5,eventId:'saved-audit-3'},'A cross-batch correction evaluates only target pre-event to final availability.');
+  const alertCountBeforeRestore=state.inventoryAlerts.length;
   const archived = await invoke(controller, 'deleteStock', { id: 2 });
   assert.equal(archived.statusCode, 200);
   const blocked = await invoke(controller, 'deleteStockMovement', { id: 1 });
@@ -145,18 +165,21 @@ async function stockSafety() {
   assert.equal(replay.statusCode, 200);
   assert.equal(replay.body.replayed, true);
   assert.equal(state.stocks[1].current_unit_qty, 5, 'repeating void must not inflate stock');
+  assert.equal(state.inventoryAlerts.length,alertCountBeforeRestore,'Archive, restore and issue void do not generate decrement alerts.');
   const retryBody = { stock_id: 1, quantity: 2, issued_to: 'Internal production', notes: 'Retry fixture', idempotency_key: crypto.randomUUID() };
+  const alertCountBeforeRetry=state.inventoryAlerts.length;
   const first = await invoke(controller, 'issueStock', retryBody), retry = await invoke(controller, 'issueStock', retryBody);
   assert.equal(first.statusCode, 200); assert.equal(retry.statusCode, 200);
   assert.equal(first.body.movement_id, retry.body.movement_id);
   assert.equal(retry.body.replayed, true);
   assert.equal(state.stocks[0].current_unit_qty, 10, 'safe retry must issue once');
+  assert.equal(state.inventoryAlerts.length,alertCountBeforeRetry+1,'An exact issue retry never reaches the alert hook twice.');
   assert.equal((await invoke(controller, 'issueStock', { ...retryBody, quantity: 3 })).statusCode, 409, 'different payload cannot reuse a successful retry key');
   assert(!state.queries.some(({ sql }) => /^DELETE FROM stock_movements/.test(sql)), 'historical stock movements cannot be erased');
 }
 
 function simpleFixture(file, existing = null) {
-  const queries = [], audits = [], movements = [];
+  const queries = [], audits = [], movements = [], inventoryAlerts = [];
   let rollbacks = 0, commits = 0;
   const db = {
     async query(sql, params = []) {
@@ -172,8 +195,11 @@ function simpleFixture(file, existing = null) {
     },
     async getConnection() { return { query: db.query.bind(db), async beginTransaction() {}, async commit() { commits += 1; }, async rollback() { rollbacks += 1; }, release() {} }; }
   };
-  const controller = isolated(file, { '../config/db': db, '../services/trashService': { moveToTrash: async () => ({}) }, '../services/auditService': { logAudit: async (_db, entry) => audits.push(plain(entry)) } });
-  return { controller, queries, audits, movements, stats: () => ({ rollbacks, commits }) };
+  const controller = isolated(file, { '../config/db': db, '../services/trashService': { moveToTrash: async () => ({}) },
+    '../services/auditService': { logAudit: async (_db, entry) => { audits.push(plain(entry));return `saved-audit-${audits.length}`; } },
+    '../services/ownerInventoryAlerts': { addOwnerInventoryAlert: async (_db,event) => inventoryAlerts.push(plain(event)), forStock: async () => null }
+  });
+  return { controller, queries, audits, movements, inventoryAlerts, stats: () => ({ rollbacks, commits }) };
 }
 
 async function validationAndLists() {
@@ -201,6 +227,10 @@ async function validationAndLists() {
   assert.equal((await invoke(material.controller, 'saveMaterial', materialBody)).statusCode, 200);
   assert.equal(material.movements.length, 1); assert.deepEqual(material.movements[0].slice(0, 7), [44, 'opening', 5, 0, 8, 0, 5]);
   assert.equal(material.audits[0].actorId, 99); assert.equal(material.stats().commits, 1);
+  assert.equal(material.inventoryAlerts.length,1);assert.deepEqual(material.inventoryAlerts[0],{source:'raw_material',id:44,item:'Original raw material',quantity:5,limit:0,unit:'pcs',eventId:'saved-audit-1',previous:null},'Material create uses its saved source identity and audit in the transaction.');
+  const materialEdit=simpleFixture('controllers/materialController.js',{id:1,inventory_type:'packaging',input_qty:'8.000',current_qty:'5.000',reorder_level:'3.000'});
+  assert.equal((await invoke(materialEdit.controller,'saveMaterial',{...materialBody,id:1,inventory_type:'packaging',current_qty:2,reorder_level:3})).statusCode,200);
+  assert.deepEqual(materialEdit.inventoryAlerts[0].previous,{quantity:'5.000',limit:'3.000'});assert.equal(materialEdit.inventoryAlerts[0].quantity,2);assert.equal(materialEdit.inventoryAlerts[0].source,'packaging');
   const materialList = await invoke(material.controller, 'getMaterials', {}, { type: 'raw_material', stock_status: 'low', page: 1, limit: 10 });
   assert.equal(materialList.statusCode, 200); assert.equal(materialList.body.pagination.total, 2);
   assert(material.queries.some(({ sql }) => /current_qty <= m.reorder_level/.test(sql)));

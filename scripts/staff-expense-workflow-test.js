@@ -123,7 +123,8 @@ function fixture(type) {
   if(type==='attendance'){
     const notifications=load('services/notificationService.js',{
       'node:crypto':crypto,'./notificationSchema':{ensureNotificationSchema:async()=>{}},
-      './applicationRetirement':require('../services/applicationRetirement'),'./authorizationService':auth
+      './applicationRetirement':require('../services/applicationRetirement'),'./authorizationService':auth,
+      './ownerInventoryAlerts':require('../services/ownerInventoryAlerts')
     });
     const actionService=load('services/attendanceActionService.js',{
       '../config/db':db,'./attendanceMobileSchema':{ensureAttendanceMobileSchema:async()=>{}},

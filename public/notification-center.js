@@ -1,7 +1,7 @@
 (() => {
   'use strict';
-  const state={open:false,items:[],unread:null,page:1,pages:1,loading:false,error:'',moreError:'',notice:'',pending:new Set(),request:null,returnFocus:null};
-  let panel,list,status,markAll,count,backdrop,started=false,countRequest=null,countRevision=0;
+  const state={open:false,items:[],unread:null,page:1,pages:1,view:'all',inventoryAvailable:false,loading:false,error:'',moreError:'',notice:'',pending:new Set(),request:null,returnFocus:null};
+  let panel,list,status,markAll,count,backdrop,viewControls,started=false,countRequest=null,countRevision=0;
   const teamState={open:false,profile:null,items:[],before:null,detail:null,view:'feed',error:'',busy:false,revision:0,trigger:null};
   let teamPanel,teamContent,teamCount,teamBackdrop,teamStatusRequest;
   let accountEpoch=0,profileUserId='',accountIdentity=fingerprint(),preferenceForm,preferenceStatus,preferenceReload,notificationDialogClose;
@@ -14,7 +14,7 @@
     accountEpoch+=1;accountIdentity=fingerprint();countRevision+=1;
     for(const controller of requests)controller.abort();requests.clear();
     notificationDialogClose?.();notificationDialogClose=null;
-    close('account-change');state.items=[];state.unread=null;state.page=1;state.pages=1;state.loading=false;state.error='';state.moreError='';state.notice='';state.pending.clear();state.request=null;state.returnFocus=null;countRequest=null;render();badges();
+    close('account-change');state.items=[];state.unread=null;state.page=1;state.pages=1;state.view='all';state.inventoryAvailable=false;state.loading=false;state.error='';state.moreError='';state.notice='';state.pending.clear();state.request=null;state.returnFocus=null;countRequest=null;render();badges();
     closeTeam('account-change');
     Object.assign(teamState,{profile:null,items:[],before:null,detail:null,view:'feed',error:'',busy:false,revision:teamState.revision+1,trigger:null});
     teamStatusRequest=null;renderTeam();teamBadges();
@@ -30,7 +30,7 @@
     return accountEpoch;
   }
   function refreshAccountNotices(){
-    if(panel)Promise.resolve().then(()=>{void refreshCount();void refreshTeamStatus();void followTeamNotice();void followAttendanceNotice();});
+    if(panel)Promise.resolve().then(()=>{void refreshCount();void refreshTeamStatus();void followTeamNotice();void followAttendanceNotice();void followInventoryNotice();});
   }
   function sameAccount(epoch){return checkAccount()===epoch;}
   function accountChanged(){return Object.assign(new Error('Your account changed. Reopen notifications for your current account.'),{code:'NOTIFICATION_ACCOUNT_CHANGED'});}
@@ -54,7 +54,8 @@
     document.querySelectorAll('#notificationBadge,#staffNotificationBadge,[data-notification-badge]').forEach(element=>{if(state.unread===null){element.hidden=true;return;}element.textContent=state.unread>99?'99+':String(state.unread);element.hidden=state.unread===0;element.classList.toggle('hidden-section',state.unread===0);});
     triggers().forEach(trigger=>{trigger.setAttribute('aria-expanded',String(state.open));trigger.setAttribute('aria-controls',panel?.id || '');trigger.setAttribute('aria-label',state.unread===null?'Open notifications':`Open notifications${state.unread?`, ${state.unread} unread`:''}`);});
     if(count)count.textContent=state.loading?'Loading…':state.unread===null?'':state.unread?`${state.unread} unread`:'All read';
-    if(markAll){markAll.hidden=!(state.unread>0);markAll.parentElement.hidden=!(state.unread>0);markAll.disabled=state.loading || state.pending.size>0;}
+    if(markAll){const applicable=state.view==='inventory'?state.items.some(item=>!Number(item.is_read)):state.unread>0;markAll.hidden=!applicable;markAll.parentElement.hidden=!applicable;markAll.disabled=state.loading || state.pending.size>0;markAll.textContent=state.view==='inventory'?'Mark inventory read':'Mark all read';}
+    if(viewControls){viewControls.hidden=!state.inventoryAvailable;viewControls.querySelectorAll('[data-notification-view]').forEach(button=>{button.setAttribute('aria-pressed',String(button.dataset.notificationView===state.view));button.disabled=state.loading || state.pending.size>0;});}
   }
   function age(value){const time=new Date(value);if(Number.isNaN(time.getTime()))return '';const minutes=Math.floor(Math.max(0,Date.now()-time.getTime())/60000);return minutes<1?'Now':minutes<60?`${minutes}m ago`:minutes<1440?`${Math.floor(minutes/60)}h ago`:time.toLocaleDateString('en-AU',{day:'numeric',month:'short'});}
   function statusMessage(message,retry=false) {
@@ -74,9 +75,14 @@
       const time=document.createElement('time');time.textContent=age(item.created_at);if(item.created_at)time.dateTime=String(item.created_at);
       content.append(title,message,time);button.append(dot,content);article.append(button);list.append(article);
     }
-    const message=state.error || state.moreError || state.notice || (state.loading?'Loading notifications…':!state.items.length?'You have no notifications.':'');statusMessage(message,Boolean(state.error || state.moreError));
+    const message=state.error || state.moreError || state.notice || (state.loading?'Loading notifications…':!state.items.length?(state.view==='inventory'?'You have no inventory alerts.':'You have no notifications.'):'');statusMessage(message,Boolean(state.error || state.moreError));
   }
   function acceptCount(value){if(Number.isSafeInteger(Number(value)) && Number(value)>=0)state.unread=Number(value);}
+  function acceptViews(data){if(typeof data.inventory_view_available==='boolean')state.inventoryAvailable=data.inventory_view_available;}
+  async function selectView(value) {
+    if(!['all','inventory'].includes(value) || value==='inventory' && !state.inventoryAvailable || state.loading || state.pending.size || value===state.view)return;
+    state.view=value;state.items=[];state.page=1;state.pages=1;state.error='';state.moreError='';state.notice='';await refresh();
+  }
   async function refresh(more=false,afterWrite=false) {
     const epoch=checkAccount();
     if(!init())return;
@@ -84,7 +90,7 @@
     if(!state.open && !more)return refreshCount();
     if(state.request)return state.request;
     countRevision+=1;state.loading=true;state.error='';state.moreError='';state.notice='';render();
-    state.request=(async()=>{try{const next=more?state.page+1:1,data=await api(`?page=${next}&limit=30`);if(!sameAccount(epoch))return;if(!Array.isArray(data.notifications) || !Number.isSafeInteger(Number(data.unread)))throw new Error('Notification status is unavailable. Please retry.');state.items=more?[...new Map([...state.items,...data.notifications].map(item=>[String(item.id),item])).values()]:data.notifications;state.page=Number(data.page || next);state.pages=Number(data.pages || 1);acceptCount(data.unread);}catch(error){if(!sameAccount(epoch))return;if(more)state.moreError=error.message;else state.error=error.message;}finally{if(sameAccount(epoch)){state.loading=false;state.request=null;render();}}})();
+    state.request=(async()=>{try{const next=more?state.page+1:1,data=await api(`?page=${next}&limit=30${state.view==='inventory'?'&view=inventory':''}`);if(!sameAccount(epoch))return;if(!Array.isArray(data.notifications) || !Number.isSafeInteger(Number(data.unread)))throw new Error('Notification status is unavailable. Please retry.');acceptViews(data);state.items=more?[...new Map([...state.items,...data.notifications].map(item=>[String(item.id),item])).values()]:data.notifications;state.page=Number(data.page || next);state.pages=Number(data.pages || 1);acceptCount(data.unread);}catch(error){if(!sameAccount(epoch))return;if(more)state.moreError=error.message;else state.error=error.message;}finally{if(sameAccount(epoch)){state.loading=false;state.request=null;render();}}})();
     return state.request;
   }
   async function refreshCount() {
@@ -92,7 +98,7 @@
     if(state.pending.size)return;
     if(state.open)return refresh();
     if(countRequest)return countRequest;
-    const revision=++countRevision;countRequest=(async()=>{try{const data=await api('/unread-count');if(sameAccount(epoch) && revision===countRevision){acceptCount(data.unread);badges();}}catch{ /* Keep the last known count; opening the center exposes a retry state. */ }finally{if(sameAccount(epoch))countRequest=null;}})();return countRequest;
+    const revision=++countRevision;countRequest=(async()=>{try{const data=await api('/unread-count');if(sameAccount(epoch) && revision===countRevision){acceptCount(data.unread);acceptViews(data);badges();}}catch{ /* Keep the last known count; opening the center exposes a retry state. */ }finally{if(sameAccount(epoch))countRequest=null;}})();return countRequest;
   }
   function positionPanel(element,trigger) {
     if(!element || !trigger || innerWidth<=640)return;
@@ -170,7 +176,7 @@
   async function allRead() {
     const epoch=checkAccount();
     if(state.loading || state.pending.size || !(state.unread>0))return;state.pending.add('all');countRevision+=1;render();
-    try{const data=await api('/mark-all-read',{method:'POST',body:'{}'});if(!sameAccount(epoch))return;acceptCount(data.unread);state.error='';await refresh(false,true);}catch(error){if(sameAccount(epoch)){state.error=error.message;render();}}finally{if(sameAccount(epoch)){state.pending.delete('all');render();}}
+    try{const data=await api('/mark-all-read'+(state.view==='inventory'?'?view=inventory':''),{method:'POST',body:'{}'});if(!sameAccount(epoch))return;acceptCount(data.unread);state.error='';await refresh(false,true);}catch(error){if(sameAccount(epoch)){state.error=error.message;render();}}finally{if(sameAccount(epoch)){state.pending.delete('all');render();}}
   }
 
   const teamApi=(path,options)=>requestJson('/api/ai-team'+path,options);
@@ -439,12 +445,36 @@
     const remaining=new URLSearchParams(location.search);remaining.delete('attendance_alert');
     const query=remaining.toString();window.history?.replaceState(window.history.state,'',location.pathname+(query?'?'+query:'')+location.hash);
   }
+  async function openFromInventoryNotice() {
+    if(!init())return false;
+    const epoch=checkAccount();
+    try {
+      const current=await requestJson('/api/auth/me');
+      if(!sameAccount(epoch) || !Number.isSafeInteger(Number(current.user?.id)) || Number(current.user.id)<1)return false;
+      if(document.querySelector('[data-native-dirty="true"], [data-native-request-state="pending"]'))return false;
+      if(profileUserId!==String(current.user.id)){profileUserId=String(current.user.id);checkAccount();}
+      const owner=checkAccount(),available=await api('/unread-count');
+      if(!sameAccount(owner) || available.inventory_view_available!==true)return false;
+      acceptCount(available.unread);acceptViews(available);
+      state.view='inventory';state.items=[];state.page=1;state.pages=1;
+      await open(triggers().find(trigger=>!trigger.hidden && trigger.getClientRects().length));
+      return sameAccount(owner) && state.open;
+    }catch{return false;}
+  }
+  async function followInventoryNotice() {
+    if(new URLSearchParams(location.search).get('inventory_alert')!=='1' || !await openFromInventoryNotice())return;
+    const remaining=new URLSearchParams(location.search);remaining.delete('inventory_alert');
+    const query=remaining.toString();window.history?.replaceState(window.history.state,'',location.pathname+(query?'?'+query:'')+location.hash);
+  }
   function init() {
     if(started)return Boolean(panel);
     panel=document.querySelector('[data-notification-panel],#notificationPanel,#staffNotificationPanel');if(!panel)return false;started=true;
     panel.classList.remove('notification-panel');panel.classList.add('vv-notification-panel');panel.hidden=true;panel.setAttribute('role','dialog');panel.setAttribute('aria-modal','true');panel.setAttribute('aria-labelledby','vvNotificationTitle');
     panel.innerHTML='<header class="vv-notification-head"><div><h2 id="vvNotificationTitle">Notifications</h2><span data-notification-count></span></div><button type="button" data-notification-close aria-label="Close notifications"><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="m6 6 12 12M6 18 18 6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg></button></header><div class="vv-notification-scroll" tabindex="0" aria-label="Notification list"><ul data-notification-list></ul><div data-notification-status></div></div><footer class="vv-notification-foot"><button type="button" data-notification-read-all hidden>Mark all read</button></footer>';
     list=panel.querySelector('[data-notification-list]');status=panel.querySelector('[data-notification-status]');count=panel.querySelector('[data-notification-count]');markAll=panel.querySelector('[data-notification-read-all]');
+    viewControls=document.createElement('nav');viewControls.className='vv-notification-views';viewControls.setAttribute('aria-label','Notification view');viewControls.hidden=true;
+    for(const [value,label]of [['all','All'],['inventory','Production inventory']]){const button=document.createElement('button');button.type='button';button.textContent=label;button.dataset.notificationView=value;button.addEventListener('click',()=>void selectView(value));viewControls.append(button);}
+    panel.querySelector('.vv-notification-head').insertAdjacentElement('afterend',viewControls);
     backdrop=document.createElement('div');backdrop.className='vv-notification-backdrop';backdrop.hidden=true;backdrop.setAttribute('aria-hidden','true');document.body.append(backdrop);document.body.append(panel);
     triggers().forEach(trigger=>{trigger.dataset.notificationToggle='';trigger.removeAttribute('onclick');});
     panel.querySelector('[data-notification-close]').addEventListener('click',()=>close());backdrop.addEventListener('click',()=>close());markAll.addEventListener('click',allRead);
@@ -454,7 +484,7 @@
     document.addEventListener('keydown',event=>{if(!state.open)return;if(event.key==='Escape'){event.preventDefault();event.stopImmediatePropagation();close('escape');return;}if(event.key==='Tab'){const controls=[...panel.querySelectorAll('button,[tabindex="0"]')].filter(el=>!el.disabled && !el.hidden && el.getClientRects().length),first=controls[0],last=controls.at(-1);if(event.shiftKey && (document.activeElement===first || !panel.contains(document.activeElement))){event.preventDefault();last?.focus();}else if(!event.shiftKey && (document.activeElement===last || !panel.contains(document.activeElement))){event.preventDefault();first?.focus();}}},true);
     window.addEventListener('resize',position);window.addEventListener('pagehide',()=>{close('navigation');closeTeam('navigation');});
     document.addEventListener('visibilitychange',()=>{if(!document.hidden){void refreshCount();void refreshTeamStatus();}});
-    addTeamTriggers();badges();void refreshCount();void refreshTeamStatus();void followTeamNotice();void followAttendanceNotice();
+    addTeamTriggers();badges();void refreshCount();void refreshTeamStatus();void followTeamNotice();void followAttendanceNotice();void followInventoryNotice();
     const selected=new URLSearchParams(location.search).get('notification_id'),epoch=checkAccount();if(/^[1-9]\d{0,15}$/.test(selected || ''))void api('/'+selected+'/target').then(result=>sameAccount(epoch)?openSpecific(result,selected):undefined).catch(error=>{if(sameAccount(epoch))window.showToast?.(error.message);});
     return true;
   }
@@ -466,7 +496,7 @@
     preferenceReload=load;
     await load();if(location.hash==='#notifications')section.scrollIntoView({block:'start'});
   }
-  window.VoxelNotificationCenter={open,toggle,close,refresh,refreshCount,openFromAttendanceNotice,get ready(){return Boolean(panel);}};
+  window.VoxelNotificationCenter={open,toggle,close,refresh,refreshCount,openFromAttendanceNotice,openFromInventoryNotice,get ready(){return Boolean(panel);}};
   window.VoxelAITeam={openFromNotice};
   window.addEventListener('vv:avatar-clear',event=>{
     profileUserId='';resetAccount();
