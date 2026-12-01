@@ -6,7 +6,7 @@ on:
         description: Generate a CSR, assemble the distribution PKCS12, verify signing and optionally deliver a checked iOS IPA
         required: true
         type: choice
-        options: [csr, certificate, profile-check, p12-check, archive-preflight, upload-preflight, upload, asc-status, asc-inventory]
+        options: [csr, certificate, profile-check, p12-check, archive-preflight, upload-preflight, upload, asc-status, asc-inventory, tf-1-1-1-4-preflight, tf-1-1-1-4-upload, tf-1-1-1-4-status]
       team_id:
         description: Existing Apple Developer Team ID, required for the certificate phase
         required: false
@@ -1362,3 +1362,400 @@ jobs:
           path: ${{ runner.temp }}/voxel-ios-version-inventory/inventory.json
           if-no-files-found: ignore
           retention-days: 30
+
+  # Separate exact TestFlight 1.1.1 (4) operations; existing build-3 jobs remain unchanged.
+  validate-ios-inventory-delivery:
+    name: Validate exact TestFlight iOS 1.1.1 (4)
+    if: github.event_name == 'workflow_dispatch' && github.repository == 'vp0712/voxelveda-app' && github.ref == 'refs/heads/ops/ios-signing-setup-20261129' && (inputs.phase == 'tf-1-1-1-4-preflight' || inputs.phase == 'tf-1-1-1-4-upload')
+    runs-on: macos-26-intel
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      actions: read
+    defaults:
+      run:
+        shell: bash
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
+      SOURCE_RUN_ID: ${{ inputs.source_run_id }}
+      EXPECTED_SOURCE_SHA: ${{ inputs.source_sha }}
+      EXPECTED_TEAM: ${{ inputs.team_id }}
+      EXPECTED_CERT_SHA256: ${{ inputs.certificate_sha256 }}
+      GH_TOKEN: ${{ github.token }}
+    outputs:
+      artifact_id: ${{ steps.retained.outputs.artifact-id }}
+      ipa_sha256: ${{ steps.verify.outputs.ipa_sha256 }}
+    steps:
+    - name: Validate source provenance, immutable bytes, signatures and production identity
+      id: verify
+      run: |
+        set -euo pipefail
+        umask 077
+        python3 <<'PY'
+        import datetime, hashlib, json, os, pathlib, plistlib, re, stat, subprocess, zipfile
+        env = os.environ
+        repo = 'vp0712/voxelveda-app'
+        source, run_id = env['EXPECTED_SOURCE_SHA'], env['SOURCE_RUN_ID']
+        team = env['EXPECTED_TEAM']
+        fingerprint = env['EXPECTED_CERT_SHA256'].replace(':', '').lower()
+        bundle, version, build = 'com.voxelveda.app', '1.1.1', '4'
+        work = pathlib.Path(env['RUNNER_TEMP'])/'voxel-ios-delivery-check'
+        output = pathlib.Path(env['RUNNER_TEMP'])/'voxel-ios-reviewed-ipa'
+        work.mkdir(mode=0o700)
+        output.mkdir(mode=0o700)
+        def require(condition, message):
+            if not condition: raise SystemExit(message)
+        def command(args, target=None):
+            result = subprocess.run(args, capture_output=True)
+            require(result.returncode == 0, 'A required GitHub, Xcode or signature verification command failed; no uploader was invoked.')
+            if target is not None: target.write_bytes(result.stdout)
+            return result.stdout
+        def api(path):
+            return json.loads(command(['gh','api',path]))
+        def digest(path):
+            with path.open('rb') as stream: return hashlib.file_digest(stream,'sha256').hexdigest()
+        require(re.fullmatch(r'[a-f0-9]{40}',source) and re.fullmatch(r'[1-9][0-9]{0,19}',run_id), 'Supply the exact successful main source SHA and numeric signing run ID.')
+        require(re.fullmatch(r'[A-Z0-9]{10}',team) and re.fullmatch(r'[a-f0-9]{64}',fingerprint), 'Supply the verified Apple team and distribution certificate SHA-256.')
+        require(team == 'H7YQH4PGS7' and fingerprint == '0251c04b5a1e88a0d383028d4e618fdb8caef56899b05abfaf0acff8810e5249', 'Use the existing verified Voxel Veda distribution identity for this exact candidate.')
+        require(api(f'repos/{repo}/git/ref/heads/main')['object']['sha'] == source, 'The requested signed source is no longer current main.')
+        run = api(f'repos/{repo}/actions/runs/{run_id}')
+        require((run.get('repository') or {}).get('id') == 1226427806 and (run.get('head_repository') or {}).get('id') == 1226427806 and
+                run.get('head_sha') == source and run.get('head_branch') == 'main' and run.get('event') == 'workflow_dispatch' and
+                run.get('path') == '.github/workflows/ios-signed-build.yml' and run.get('status') == 'completed' and run.get('conclusion') == 'success',
+                'Only the exact successful main ios-signed-build.yml dispatch is eligible.')
+        expected_name = f'ios-existing-identity-{version}-{build}-{source}'
+        artifacts = api(f'repos/{repo}/actions/runs/{run_id}/artifacts?per_page=100').get('artifacts',[])
+        matches = [a for a in artifacts if a.get('name') == expected_name and not a.get('expired')]
+        require(len(matches) == 1, 'Exactly one unexpired signed artifact for this source/version/build is required.')
+        artifact = matches[0]
+        require((artifact.get('workflow_run') or {}).get('id') == int(run_id) and artifact['workflow_run'].get('head_sha') == source and
+                artifact['workflow_run'].get('head_branch') == 'main' and 0 < artifact.get('size_in_bytes',0) < 1024**3,
+                'Signed artifact provenance or size is invalid.')
+        archive_zip = work/'signed-artifact.zip'
+        with archive_zip.open('wb') as target:
+            result = subprocess.run(['gh','api',f'repos/{repo}/actions/artifacts/{artifact["id"]}/zip'],stdout=target,stderr=subprocess.PIPE)
+        require(result.returncode == 0, 'The source artifact could not be downloaded; no uploader was invoked.')
+        artifact_digest = artifact.get('digest')
+        if artifact_digest is not None:
+            require(artifact_digest == 'sha256:'+digest(archive_zip), 'GitHub artifact archive digest mismatch.')
+        def inspect_zip(path, expected=None):
+            with zipfile.ZipFile(path) as package:
+                entries = package.infolist()
+                names = [item.filename for item in entries]
+                require(len(entries) <= 100000 and len(names) == len(set(names)) and sum(item.file_size for item in entries) < 3*1024**3,
+                        'Archive has duplicate entries or exceeds the extraction bounds.')
+                for item in entries:
+                    name = pathlib.PurePosixPath(item.filename)
+                    require(not name.is_absolute() and '..' not in name.parts and '\\' not in item.filename and '\x00' not in item.filename and
+                            not stat.S_ISLNK(item.external_attr >> 16), 'Unsafe archive path or link; review the source artifact.')
+                if expected is not None:
+                    require(set(names) == expected, 'The signing artifact contains unexpected files.')
+                    require(next(item.file_size for item in entries if item.filename == 'verification.json') <= 65536, 'Verification metadata exceeds its size bound.')
+        inspect_zip(archive_zip, {'VoxelVeda.ipa','VoxelVeda.xcarchive.zip','verification.json'})
+        with zipfile.ZipFile(archive_zip) as package: package.extractall(work)
+        proof = json.loads((work/'verification.json').read_text())
+        application_source=proof.get('sourceCommit')
+        require(isinstance(application_source,str) and re.fullmatch(r'[a-f0-9]{40}',application_source), 'Signed application source is invalid.')
+        marker_mapping_verified=False
+        if application_source!=source:
+            import base64
+            marker=api(f'repos/{repo}/contents/.railway-release?ref={source}')
+            require(marker.get('type')=='file' and marker.get('encoding')=='base64' and marker.get('size',0)<=65536,
+                    'Only a bounded marker-only source mapping is accepted.')
+            try: marker_text=base64.b64decode(''.join(marker.get('content','').split()),validate=True).decode('utf-8')
+            except Exception: raise SystemExit('The release marker could not be decoded safely.')
+            require(re.findall(r'^merged-commit: ([a-f0-9]{40})$',marker_text,re.MULTILINE)==[application_source],
+                    'Release marker does not identify the signed application source.')
+            comparison=api(f'repos/{repo}/compare/{application_source}...{source}')
+            require(comparison.get('status')=='ahead' and comparison.get('merge_base_commit',{}).get('sha')==application_source and
+                    isinstance(comparison.get('files'),list) and [item.get('filename') for item in comparison['files']]==['.railway-release'],
+                    'Workflow head must descend from the signed source and differ only in the release marker.')
+            marker_mapping_verified=True
+        require(all(proof.get(k) == v for k,v in {'sourceCommit':application_source,'bundleId':bundle,'version':version,'build':build}.items()) and
+                all(proof.get(k) is True for k in ['productionAPNs','signedArchiveVerified','signedIpaVerified']) and
+                proof.get('uploadedToAppStoreConnect') is False,
+                'Signed verification metadata does not match this release.')
+        for filename in ['VoxelVeda.ipa','VoxelVeda.xcarchive.zip']:
+            require(proof.get('sha256',{}).get(filename) == digest(work/filename), 'Signed output hash mismatch.')
+            inspect_zip(work/filename)
+        xcode = command(['xcodebuild','-version']).decode()
+        require('Xcode 26.6' in xcode.splitlines(), 'This delivery requires the pinned Xcode 26.6 toolchain.')
+        command(['xcrun','--find','altool'])
+        help_result = subprocess.run(['xcrun','altool','--help'],capture_output=True)
+        help_text = (help_result.stdout+help_result.stderr).decode(errors='replace')
+        require(help_result.returncode == 0 and all(flag in help_text for flag in ['--upload-app','--apiKey','--apiIssuer','--output-format']),
+                'The pinned vendor altool does not expose the required upload/authentication options.')
+        for filename,folder in [('VoxelVeda.ipa','ipa'),('VoxelVeda.xcarchive.zip','archive')]:
+            command(['ditto','-x','-k',str(work/filename),str(work/folder)])
+        ipa_apps = list((work/'ipa'/'Payload').glob('*.app'))
+        archives = list((work/'archive').glob('*.xcarchive'))
+        require(len(ipa_apps) == 1 and len(archives) == 1, 'Expected exactly one signed IPA app and xcarchive.')
+        archive_apps = list((archives[0]/'Products'/'Applications').glob('*.app'))
+        require(len(archive_apps) == 1, 'Expected exactly one archived application.')
+        def plist(path):
+            with path.open('rb') as stream: return plistlib.load(stream)
+        for index,app in enumerate([ipa_apps[0],archive_apps[0]]):
+            command(['codesign','--verify','--deep','--strict','-R=anchor apple generic',str(app)])
+            entitlement_file = work/f'entitlements-{index}.plist'
+            command(['codesign','-d','--entitlements',':-',str(app)],entitlement_file)
+            prefix = work/f'certificate-{index}-'
+            command(['codesign','-d',f'--extract-certificates={prefix}',str(app)])
+            profile_file = work/f'profile-{index}.plist'
+            command(['security','cms','-D','-i',str(app/'embedded.mobileprovision')],profile_file)
+            info, signed, profile = plist(app/'Info.plist'), plist(entitlement_file), plist(profile_file)
+            profile_entitlements = profile.get('Entitlements',{})
+            expiration = profile.get('ExpirationDate')
+            require(isinstance(expiration,datetime.datetime) and expiration.replace(tzinfo=datetime.timezone.utc) > datetime.datetime.now(datetime.timezone.utc),
+                    'The App Store distribution profile has expired.')
+            require(profile.get('TeamIdentifier') == [team] and profile_entitlements.get('com.apple.developer.team-identifier') == team and
+                    profile_entitlements.get('get-task-allow') is False and profile_entitlements.get('beta-reports-active') is True and
+                    'ProvisionedDevices' not in profile and profile.get('ProvisionsAllDevices') is not True and 'iOS' in profile.get('Platform',[]),
+                    'The embedded profile is not the selected team App Store Connect distribution profile.')
+            app_id = profile_entitlements.get('application-identifier')
+            require(app_id in [p+'.'+bundle for p in profile.get('ApplicationIdentifierPrefix',[])] and
+                    signed.get('application-identifier') == app_id and signed.get('com.apple.developer.team-identifier') == team and
+                    signed.get('get-task-allow') is not True and signed.get('aps-environment') == 'production' and
+                    profile_entitlements.get('aps-environment') == 'production', 'Signed production APNs/bundle entitlements do not match.')
+            certificates = profile.get('DeveloperCertificates',[])
+            require(len(certificates) == 1 and hashlib.sha256(certificates[0]).hexdigest() == fingerprint and
+                    digest(pathlib.Path(str(prefix)+'0')) == fingerprint, 'The signed certificate differs from the selected distribution identity.')
+            require(info.get('CFBundleIdentifier') == bundle and info.get('CFBundleShortVersionString') == version and info.get('CFBundleVersion') == build and
+                    info.get('VoxelVedaNativeSourceCommit') == application_source and re.match(r'iphoneos(?:2[6-9]|[3-9][0-9])(?:\.|$)',info.get('DTSDKName','')),
+                    'Signed package version, build, SDK or source is incorrect.')
+        ipa = output/'VoxelVeda.ipa'
+        ipa.write_bytes((work/'VoxelVeda.ipa').read_bytes())
+        evidence = dict(sourceRunId=int(run_id),sourceArtifactId=artifact['id'],sourceCommit=application_source,workflowHeadSha=source,
+                        applicationSourceSha=application_source,markerSourceMappingVerified=marker_mapping_verified,appleAppId='6822991795',
+                        bundleId=bundle,version=version,build=build,uploadAttempted=False,providerReadContactAttempted=False,
+                        teamId=team,distributionCertificateSha256=fingerprint,ipaSha256=digest(ipa),archiveSha256=digest(work/'VoxelVeda.xcarchive.zip'),
+                        signedIpaVerified=True,signedArchiveVerified=True,productionAPNs=True,vendorCliVerified=True,
+                        providerContactAttempted=False,uploadedToAppStoreConnect=False,appStoreProcessingVerified=False,physicalPushReceiptVerified=False)
+        (output/'preflight.json').write_text(json.dumps(evidence,indent=2)+'\n')
+        with open(env['GITHUB_OUTPUT'],'a') as stream: stream.write('ipa_sha256='+evidence['ipaSha256']+'\n')
+        print('Verified exact main signing artifact, hashes, both signed packages, production APNs and offline Xcode/altool capability. No App Store Connect authentication or upload command was invoked.')
+        PY
+    - name: Preserve only the reviewed IPA and non-secret delivery proof
+      id: retained
+      uses: actions/upload-artifact@v4
+      with:
+        name: ios-reviewed-ipa-1-1-1-4-${{ github.run_id }}-${{ github.run_attempt }}
+        path: ${{ runner.temp }}/voxel-ios-reviewed-ipa
+        if-no-files-found: error
+        retention-days: 14
+    - name: Clean extracted archives and profiles
+      if: always()
+      run: rm -rf "$RUNNER_TEMP/voxel-ios-delivery-check" "$RUNNER_TEMP/voxel-ios-reviewed-ipa"
+  submit-ios-inventory-delivery:
+    name: Deliver exact TestFlight iOS 1.1.1 (4)
+    needs: validate-ios-inventory-delivery
+    if: github.event_name == 'workflow_dispatch' && github.repository == 'vp0712/voxelveda-app' && github.ref == 'refs/heads/ops/ios-signing-setup-20261129' && inputs.phase == 'tf-1-1-1-4-upload'
+    runs-on: macos-26-intel
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      actions: read
+    concurrency:
+      group: voxel-veda-ios-1-1-1-build-4-asc
+      cancel-in-progress: false
+    defaults:
+      run:
+        shell: bash
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
+      EXPECTED_SOURCE_SHA: ${{ inputs.source_sha }}
+      EXPECTED_IPA_SHA256: ${{ needs.validate-ios-inventory-delivery.outputs.ipa_sha256 }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+    - name: Check out the exact isolated operations reader
+      uses: actions/checkout@v4
+      with:
+        repository: vp0712/voxelveda-app
+        ref: ${{ github.sha }}
+        fetch-depth: 1
+        persist-credentials: false
+        path: ops-delivery
+        sparse-checkout: .github/scripts/asc-testflight-candidate.py
+        sparse-checkout-cone-mode: false
+    - name: Fetch the reviewed bytes from this workflow run
+      uses: actions/download-artifact@v4
+      with:
+        artifact-ids: ${{ needs.validate-ios-inventory-delivery.outputs.artifact_id }}
+        path: ${{ runner.temp }}/voxel-ios-submit
+        merge-multiple: true
+    - name: Refuse repeated or uncertain prior submissions and stale source
+      run: |
+        set -euo pipefail
+        [[ "$GITHUB_RUN_ATTEMPT" == 1 ]] || { echo 'Do not rerun an uploader. Reconcile App Store Connect and the prior outcome first.' >&2; exit 1; }
+        python3 <<'PY'
+        import hashlib,json,os,pathlib,subprocess,urllib.parse
+        env=os.environ
+        def require(condition,message):
+            if not condition: raise SystemExit(message)
+        def api(path,paginate=False):
+            args=['gh','api',path]+(['--paginate','--slurp'] if paginate else [])
+            response=subprocess.run(args,capture_output=True,text=True)
+            require(response.returncode==0,'GitHub submission-history verification failed; no Apple request was made.')
+            return json.loads(response.stdout)
+        repo='vp0712/voxelveda-app'
+        current=api(f'repos/{repo}/actions/runs/{env["GITHUB_RUN_ID"]}')
+        branch=urllib.parse.quote(env['GITHUB_REF_NAME'],safe='')
+        pages=api(f'repos/{repo}/actions/runs?event=workflow_dispatch&branch={branch}&per_page=100',True)
+        for page in pages:
+            for run in page.get('workflow_runs',[]):
+                if str(run['id'])==env['GITHUB_RUN_ID'] or run.get('path')!=current.get('path'): continue
+                for jobs in api(f'repos/{repo}/actions/runs/{run["id"]}/jobs?filter=all&per_page=100',True):
+                    for job in jobs.get('jobs',[]):
+                        if job.get('name')!='Deliver exact TestFlight iOS 1.1.1 (4)': continue
+                        for step in job.get('steps',[]):
+                            require(not(step.get('name')=='Submit exact TestFlight iOS 1.1.1 (4) once' and step.get('started_at') and step.get('conclusion')!='skipped'),
+                                    'A previous submission of this build started. Review its evidence and App Store Connect before any further submission; no automatic retry is allowed.')
+        require(api(f'repos/{repo}/git/ref/heads/main')['object']['sha']==env['EXPECTED_SOURCE_SHA'],'Main moved after review; regenerate/verify the intended source before submitting.')
+        root=pathlib.Path(env['RUNNER_TEMP'])/'voxel-ios-submit'
+        proof=json.loads((root/'preflight.json').read_text())
+        with (root/'VoxelVeda.ipa').open('rb') as stream: actual=hashlib.file_digest(stream,'sha256').hexdigest()
+        require(proof.get('workflowHeadSha')==env['EXPECTED_SOURCE_SHA'] and proof.get('sourceCommit')==proof.get('applicationSourceSha') and proof.get('bundleId')=='com.voxelveda.app' and
+                proof.get('version')=='1.1.1' and proof.get('build')=='4' and proof.get('appleAppId')=='6822991795' and
+                proof.get('teamId')=='H7YQH4PGS7' and proof.get('distributionCertificateSha256')=='0251c04b5a1e88a0d383028d4e618fdb8caef56899b05abfaf0acff8810e5249' and proof.get('signedIpaVerified') is True and
+                actual==env['EXPECTED_IPA_SHA256']==proof.get('ipaSha256'),'Reviewed IPA identity/hash mismatch.')
+        evidence=pathlib.Path(env['RUNNER_TEMP'])/'voxel-ios-submit-evidence'
+        evidence.mkdir(mode=0o700)
+        (evidence/'result.json').write_text(json.dumps({**proof,'intent':'upload','status':'validated-not-submitted'},indent=2)+'\n')
+        print('Submission history, current main and the exact reviewed IPA bytes verified. No uploader credentials read yet.')
+        PY
+    - name: Validate the secure App Store Connect team key locally
+      env:
+        IOS_ASC_API_KEY_ID: ${{ secrets.IOS_ASC_API_KEY_ID }}
+        IOS_ASC_API_ISSUER_ID: ${{ secrets.IOS_ASC_API_ISSUER_ID }}
+        IOS_ASC_API_PRIVATE_KEY_BASE64: ${{ secrets.IOS_ASC_API_PRIVATE_KEY_BASE64 }}
+      run: |
+        set -euo pipefail
+        umask 077
+        python3 <<'PY'
+        import base64,os,pathlib,re,subprocess
+        env=os.environ
+        def require(condition,message):
+            if not condition: raise SystemExit(message)
+        key_id,issuer=env.get('IOS_ASC_API_KEY_ID',''),env.get('IOS_ASC_API_ISSUER_ID','')
+        require(re.fullmatch(r'[A-Z0-9]{10}',key_id) and re.fullmatch(r'[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}',issuer),'Configure the App Store Connect team API Key ID and Issuer ID securely; do not use APNs credentials.')
+        encoded=''.join(env.get('IOS_ASC_API_PRIVATE_KEY_BASE64','').split())
+        require(0<len(encoded)<32768,'Configure the App Store Connect private P8 bytes as a base64 repository secret.')
+        try: data=base64.b64decode(encoded,validate=True)
+        except Exception: raise SystemExit('The private-key binding is not valid base64.')
+        require(data.startswith(b'-----BEGIN PRIVATE KEY-----') and len(data)<16384,'Use the original App Store Connect PKCS8 P8 file.')
+        root=pathlib.Path(env['RUNNER_TEMP'])/'voxel-ios-uploader-private'
+        root.mkdir(mode=0o700)
+        path=root/f'AuthKey_{key_id}.p8'
+        path.write_bytes(data)
+        path.chmod(0o600)
+        result=subprocess.run(['openssl','pkey','-in',str(path),'-text_pub','-noout'],capture_output=True)
+        require(result.returncode==0 and b'prime256v1' in result.stdout,'The App Store Connect key must be a valid P-256 private key.')
+        print('Secure team-key shape verified locally. No credential contents or private values are emitted.')
+        PY
+    - name: Read fresh App Store Connect inventory and refuse duplicate or newer builds
+      env:
+        IOS_ASC_API_KEY_ID: ${{ secrets.IOS_ASC_API_KEY_ID }}
+        IOS_ASC_API_ISSUER_ID: ${{ secrets.IOS_ASC_API_ISSUER_ID }}
+        IOS_ASC_API_PRIVATE_KEY_BASE64: ${{ secrets.IOS_ASC_API_PRIVATE_KEY_BASE64 }}
+      run: |
+        set -euo pipefail
+        umask 077
+        python3 "$GITHUB_WORKSPACE/ops-delivery/.github/scripts/asc-testflight-candidate.py" duplicate-precheck
+    - name: Submit exact TestFlight iOS 1.1.1 (4) once
+      env:
+        IOS_ASC_API_KEY_ID: ${{ secrets.IOS_ASC_API_KEY_ID }}
+        IOS_ASC_API_ISSUER_ID: ${{ secrets.IOS_ASC_API_ISSUER_ID }}
+      run: |
+        set -euo pipefail
+        python3 <<'PY'
+        import hashlib,json,os,pathlib,signal,subprocess,datetime
+        env=os.environ
+        root=pathlib.Path(env['RUNNER_TEMP'])
+        target=root/'voxel-ios-submit-evidence'/'result.json'
+        proof=json.loads(target.read_text())
+        try:
+            observed=datetime.datetime.fromisoformat(proof['duplicateCheckObservedAt'])
+            age=(datetime.datetime.now(datetime.timezone.utc)-observed).total_seconds()
+        except Exception: raise SystemExit('A fresh complete duplicate check is required; no uploader was invoked.')
+        if proof.get('duplicateCheckPassed') is not True or not 0<=age<=180:
+            raise SystemExit('The duplicate check is absent, failed or stale; no uploader was invoked.')
+        def save(): target.write_text(json.dumps(proof,indent=2)+'\n')
+        response=subprocess.run(['gh','api','repos/vp0712/voxelveda-app/git/ref/heads/main','--jq','.object.sha'],capture_output=True,text=True)
+        if response.returncode or response.stdout.strip()!=env['EXPECTED_SOURCE_SHA']: raise SystemExit('Main changed before submission; no Apple request was made.')
+        ipa=root/'voxel-ios-submit'/'VoxelVeda.ipa'
+        with ipa.open('rb') as stream: actual=hashlib.file_digest(stream,'sha256').hexdigest()
+        if actual!=env['EXPECTED_IPA_SHA256']: raise SystemExit('IPA changed before submission; no Apple request was made.')
+        proof.update(status='outcome-uncertain',providerContactAttempted=True,uploadAttempted=True,startedAt=datetime.datetime.now(datetime.timezone.utc).isoformat())
+        save()
+        child_env=dict(env,API_PRIVATE_KEYS_DIR=str(root/'voxel-ios-uploader-private'))
+        for name in ('GH_TOKEN','IOS_ASC_API_KEY_ID','IOS_ASC_API_ISSUER_ID'):
+            child_env.pop(name,None)
+        command=['xcrun','altool','--upload-app','--type','ios','--file',str(ipa),'--apiKey',env['IOS_ASC_API_KEY_ID'],'--apiIssuer',env['IOS_ASC_API_ISSUER_ID'],'--output-format','json']
+        process=subprocess.Popen(command,stdout=subprocess.PIPE,stderr=subprocess.PIPE,env=child_env,start_new_session=True)
+        try: stdout,stderr=process.communicate(timeout=1200)
+        except subprocess.TimeoutExpired:
+            os.killpg(process.pid,signal.SIGTERM)
+            try: process.communicate(timeout=15)
+            except subprocess.TimeoutExpired: os.killpg(process.pid,signal.SIGKILL);process.communicate()
+            proof['status']='outcome-uncertain-timeout';save()
+            raise SystemExit('Upload outcome is uncertain. Review App Store Connect and this attempt before any further submission.')
+        proof['cliExitCode']=process.returncode
+        try: result=json.loads(stdout)
+        except Exception: result={}
+        errors=result.get('product-errors',[]) if isinstance(result,dict) else []
+        proof['providerErrorCodes']=[str(error.get('code')) for error in errors if isinstance(error,dict) and str(error.get('code','')).lstrip('-').isdigit()]
+        if process.returncode==0 and isinstance(result,dict) and result.get('success-message') and not errors:
+            proof.update(status='accepted-by-altool',uploadedToAppStoreConnect=True,appStoreProcessingVerified=False,physicalPushReceiptVerified=False)
+            save();print('altool reports successful upload of the verified IPA. Apple processing, TestFlight distribution and device receipt remain unverified.')
+        else:
+            proof['status']='provider-rejected' if errors else 'outcome-uncertain'
+            save();raise SystemExit('Upload was rejected or acceptance could not be established. Review the redacted outcome and App Store Connect; no automatic retry or release was performed.')
+        PY
+    - name: Remove private uploader key and temporary IPA
+      if: always()
+      run: rm -rf "$RUNNER_TEMP/voxel-ios-uploader-private" "$RUNNER_TEMP/voxel-ios-submit" "$RUNNER_TEMP/voxel-ios-1-1-1-4-duplicate-check"
+    - name: Preserve redacted provider outcome only
+      if: always()
+      uses: actions/upload-artifact@v4
+      with:
+        name: ios-delivery-outcome-1-1-1-4-${{ github.run_id }}-${{ github.run_attempt }}
+        path: ${{ runner.temp }}/voxel-ios-submit-evidence/result.json
+        if-no-files-found: ignore
+        retention-days: 30
+  inspect-ios-inventory-processing:
+    name: Inspect exact TestFlight iOS 1.1.1 (4) processing only
+    if: github.event_name == 'workflow_dispatch' && github.repository == 'vp0712/voxelveda-app' && github.ref == 'refs/heads/ops/ios-signing-setup-20261129' && inputs.phase == 'tf-1-1-1-4-status'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    defaults:
+      run:
+        shell: bash
+    steps:
+    - name: Check out the exact isolated operations reader
+      uses: actions/checkout@v4
+      with:
+        repository: vp0712/voxelveda-app
+        ref: ${{ github.sha }}
+        fetch-depth: 1
+        persist-credentials: false
+        path: ops-delivery
+        sparse-checkout: .github/scripts/asc-testflight-candidate.py
+        sparse-checkout-cone-mode: false
+    - name: Read exact candidate processing and beta state without changing review or distribution
+      env:
+        IOS_ASC_API_KEY_ID: ${{ secrets.IOS_ASC_API_KEY_ID }}
+        IOS_ASC_API_ISSUER_ID: ${{ secrets.IOS_ASC_API_ISSUER_ID }}
+        IOS_ASC_API_PRIVATE_KEY_BASE64: ${{ secrets.IOS_ASC_API_PRIVATE_KEY_BASE64 }}
+      run: |
+        set -euo pipefail
+        umask 077
+        python3 "$GITHUB_WORKSPACE/ops-delivery/.github/scripts/asc-testflight-candidate.py" status
+    - name: Preserve allowlisted version and build inventory evidence
+      if: always()
+      uses: actions/upload-artifact@v4
+      with:
+        name: ios-processing-1-1-1-4-${{ github.run_id }}-${{ github.run_attempt }}
+        path: ${{ runner.temp }}/voxel-ios-1-1-1-4-processing/processing.json
+        if-no-files-found: ignore
+        retention-days: 30
