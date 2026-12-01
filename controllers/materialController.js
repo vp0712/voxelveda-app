@@ -233,7 +233,8 @@ exports.saveMaterial = async (req, res) => {
     const auditId = await materialAudit(connection, req, id ? 'UPDATE' : 'CREATE', recordId, previous, { id: recordId, inventory_type: type, ...fields });
     await addOwnerInventoryAlert(connection, { source: type, id: recordId, item: fields.item_name,
       quantity: currentQty, limit: fields.reorder_level, unit: fields.unit_label,
-      eventId: auditId, previous: previous && { quantity: previous.current_qty, limit: previous.reorder_level } });
+      inputQuantity: inputQty, eventId: auditId, actorId: req.user.id,
+      previous: previous && { quantity: previous.current_qty, limit: previous.reorder_level, inputQuantity: previous.input_qty } });
     await connection.commit();
     res.json({ message: id ? 'Inventory item updated successfully' : 'Inventory item saved successfully', material_id: recordId });
   } catch (error) { if (connection) await connection.rollback(); materialFailure(res, error, 'Failed to save inventory item'); }

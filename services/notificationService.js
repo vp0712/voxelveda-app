@@ -7,7 +7,7 @@ const NOTIFICATION_CATEGORIES = new Set(['FINANCE', 'PRODUCTION', 'QUALITY', 'SE
 const NOTIFICATION_PRIORITIES = new Set(['LOW', 'NORMAL', 'HIGH', 'CRITICAL']);
 const RETIRED_MODULES = new Set(['BANKING','ERP','PERSONAL_FINANCE','FINANCE_OS','HIGH_RISK_FINANCE']);
 const INVENTORY_PATHS = new Set(['/stock','/raw-material','/packaging']);
-const INVENTORY_TYPES = new Set(['inventory_item_added','inventory_low_stock']);
+const INVENTORY_TYPES = new Set(['inventory_item_added','inventory_low_stock','inventory_item_updated']);
 function normaliseCategory(value) {const category=String(value || 'SYSTEM').trim().toUpperCase();return NOTIFICATION_CATEGORIES.has(category)?category:'SYSTEM';}
 function normalisePriority(value) {const priority=String(value || 'NORMAL').trim().toUpperCase();return NOTIFICATION_PRIORITIES.has(priority)?priority:'NORMAL';}
 function normaliseActionUrl(value) {
@@ -63,7 +63,7 @@ function inventoryNoticeScope(alias='notifications') {
   // warnings in queries which also read unrelated notification kinds.
   const numericId=`CAST(CASE WHEN ${id} REGEXP '^[1-9][0-9]{0,15}$' THEN ${id} ELSE NULL END AS UNSIGNED)`;
   return `(UPPER(${alias}.linked_module)='INVENTORY' AND UPPER(${alias}.category)='PRODUCTION'
-    AND LOWER(${alias}.type) IN ('inventory_item_added','inventory_low_stock') AND ${alias}.event_key IS NOT NULL
+    AND LOWER(${alias}.type) IN ('inventory_item_added','inventory_low_stock','inventory_item_updated') AND ${alias}.event_key IS NOT NULL
     AND ((${path}='/stock' AND EXISTS (SELECT 1 FROM stock_batches ni WHERE ni.id=${numericId} AND IFNULL(ni.deleted,0)=0))
       OR (${path} IN ('/raw-material','/packaging') AND EXISTS (SELECT 1 FROM material_inventory nm WHERE nm.id=${numericId}
         AND nm.inventory_type=CASE WHEN ${path}='/packaging' THEN 'packaging' ELSE 'raw_material' END AND IFNULL(nm.deleted,0)=0))))`;

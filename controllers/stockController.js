@@ -215,7 +215,7 @@ exports.saveStock = async (req, res) => {
       stockId = result.insertId;
     }
     const auditId = await stockAudit(connection, req, id ? 'UPDATE' : 'CREATE', 'stock_batch', stockId, previous, { id: stockId, ...fields, current_unit_qty: currentQty });
-    await forStock(connection, fields, stockId, currentQty, previous?.current_unit_qty, auditId);
+    await forStock(connection, fields, stockId, currentQty, previous?.current_unit_qty, auditId, req.user.id);
     await connection.commit();
     res.json({ message: id ? 'Stock batch updated successfully' : 'Stock batch created successfully', stock_id: stockId });
   } catch (error) { if (connection) await connection.rollback(); failure(res, error, 'Failed to save stock'); }
@@ -261,7 +261,7 @@ exports.issueStock = async (req, res) => {
       VALUES (?, 'issue', ?, ?, ?, ?, ?, ?, ?)`, [fields.stock_id, fields.quantity, unitPrice, totalPrice, fields.issued_to, fields.notes, req.user.id, requestKey]);
     const auditId = await stockAudit(connection, req, 'ISSUE', 'stock_movement', movement.insertId, { stock_id: stock.id, current_unit_qty: stock.current_unit_qty },
       { id: movement.insertId, ...fields, unit_price: unitPrice, total_price: totalPrice, current_unit_qty: Number(stock.current_unit_qty) - fields.quantity });
-    await forStock(connection, stock, stock.id, Number(stock.current_unit_qty) - fields.quantity, stock.current_unit_qty, auditId);
+    await forStock(connection, stock, stock.id, Number(stock.current_unit_qty) - fields.quantity, stock.current_unit_qty, auditId, req.user.id);
     await connection.commit();
     res.json({ message: 'Stock issued successfully', movement_id: movement.insertId, total_price: totalPrice });
   } catch (error) {
@@ -300,7 +300,11 @@ exports.updateStockMovement = async (req, res) => {
     await connection.query(`UPDATE stock_movements SET stock_id = ?, quantity = ?, unit_price = ?, total_price = ?, issued_to = ?, notes = ? WHERE id = ?`,
       [fields.stock_id, fields.quantity, unitPrice, totalPrice, fields.issued_to, fields.notes, id]);
     const auditId = await stockAudit(connection, req, 'UPDATE', 'stock_movement', id, movement, { id, ...fields, unit_price: unitPrice, total_price: totalPrice });
-    await forStock(connection, target, target.id, restoredQuantity - fields.quantity, target.current_unit_qty, auditId);
+    if (Number(movement.stock_id) !== fields.stock_id) {
+      const original = stocks.get(Number(movement.stock_id));
+      await forStock(connection, original, original.id, Number(original.current_unit_qty) + Number(movement.quantity), original.current_unit_qty, auditId, req.user.id);
+    }
+    await forStock(connection, target, target.id, restoredQuantity - fields.quantity, target.current_unit_qty, auditId, req.user.id);
     await connection.commit();
     res.json({ message: 'Stock out entry updated successfully', movement_id: id });
   } catch (error) { if (connection) await connection.rollback(); failure(res, error, 'Failed to update stock out entry'); }
@@ -320,10 +324,12 @@ exports.deleteStockMovement = async (req, res) => {
       await connection.commit();
       return res.json({ message: 'Stock out entry already voided; quantity was restored', movement_id: id, replayed: true });
     }
-    await lockMovementStocks(connection, movement);
+    const stocks = await lockMovementStocks(connection, movement);
+    const stock = stocks.get(Number(movement.stock_id));
     await connection.query('UPDATE stock_batches SET current_unit_qty = current_unit_qty + ?, updated_by = ? WHERE id = ?', [Number(movement.quantity), req.user.id, movement.stock_id]);
     await connection.query('UPDATE stock_movements SET voided_at = CURRENT_TIMESTAMP, voided_by = ? WHERE id = ? AND voided_at IS NULL', [req.user.id, id]);
-    await stockAudit(connection, req, 'VOID', 'stock_movement', id, movement, { ...movement, voided_by: req.user.id, voided: true });
+    const auditId = await stockAudit(connection, req, 'VOID', 'stock_movement', id, movement, { ...movement, voided_by: req.user.id, voided: true });
+    await forStock(connection, stock, stock.id, Number(stock.current_unit_qty) + Number(movement.quantity), stock.current_unit_qty, auditId, req.user.id);
     await connection.commit();
     res.json({ message: 'Stock out entry voided and quantity restored', movement_id: id });
   } catch (error) { if (connection) await connection.rollback(); failure(res, error, 'Failed to void stock out entry'); }

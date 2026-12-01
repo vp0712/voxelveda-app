@@ -99,3 +99,9 @@ checks, obtain independent review and record observed results here. Use matching
 - The owner verified a real inventory alert in the existing bell and foreground card on iPhone. The current native shell suppresses foreground iOS banners.
 - The coordinator integrates the iOS notification router and its web bridge on `fix/ios-inventory-foreground-push-20261201`. Inventory requests the system banner, Notification Centre and sound when the app is open. The web bridge retains the foreground card on older builds.
 - Verify the native source build and existing tap paths, then prepare the checked build with the existing distribution identity. Verify foreground and locked delivery separately on the physical iPhone using a new qualifying event in each state.
+
+## Inventory alert previews and quantity changes
+
+- Baseline `4df7f86d2cdbcb3ef70b3bbefac43a3e769dd06c`. The user confirmed real system banners in foreground and on the Lock Screen on iOS 1.1.1 (4), then requested action, item and actor in the preview and pushes for every actual quantity change.
+- The coordinator integrates the inventory writer, existing delivery worker and older client presentation on `fix/inventory-push-preview-20261202`. The preview uses the audited user's saved display name. Quantities and batch references stay in the authenticated inbox.
+- Focused inventory, notification and Chromium checks passed. Verify the release and authenticated MySQL suites for the candidate and merged source, then deploy through the existing Railway marker. Physical receipt of the new preview requires a fresh inventory event on the enrolled iPhone.

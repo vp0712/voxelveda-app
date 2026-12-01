@@ -68,9 +68,20 @@ function updateApplies(platform, installed, release) {
   return false;
 }
 
-function noticePayload(kind, id) {
+function inventoryPreview(title) {
+  // Only the current authorised notification title is supplied by dispatch.
+  // Never use its message (which can contain quantities or private notes),
+  // and retain a generic preview for historical or incomplete title formats.
+  if (typeof title !== 'string' || title.length > 4096) return 'New Voxel Veda alert';
+  const text = title.replace(/[\p{C}\s]+/gu, ' ').trim();
+  if (text.length > 180) return 'New Voxel Veda alert';
+  const parts = /^(?:New stock added|New raw material added|New packaging added|Low stock|Low raw material|Low packaging|Stock updated|Raw material updated|Packaging updated) · (.+) by (.+)$/u.exec(text);
+  return parts && parts[1].trim() && parts[2].trim() ? text : 'New Voxel Veda alert';
+}
+
+function noticePayload(kind, id, previewTitle) {
   if (kind === 'team') return { kind, title: 'Voxel Veda', body: 'Voxel Veda activity is ready', tag: 'vv-team-' + id };
-  if (kind === 'inventory') return { kind, title: 'Voxel Veda', body: 'New Voxel Veda alert', tag: 'vv-inventory-' + id };
+  if (kind === 'inventory') return { kind, title: 'Voxel Veda', body: inventoryPreview(previewTitle), tag: 'vv-inventory-' + id };
   if (kind === 'attendance') return { kind, title: 'Voxel Veda', body: 'Attendance activity', tag: 'vv-attendance-' + id };
   return { kind: 'release', title: 'Voxel Veda', body: 'An app update is available', tag: 'vv-release-' + id };
 }

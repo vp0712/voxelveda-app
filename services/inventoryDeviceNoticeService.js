@@ -226,7 +226,7 @@ async function materialize(platforms,owner) {
   }
 }
 async function verifyCandidate(row,env) {
-  const [[candidate]]=await pool.query(`SELECT d.id,d.platform,d.destination,d.destination_hash,u.id AS user_id,u.role,u.permissions,u.active,u.deleted_at,u.account_status FROM notice_inventory_bindings b
+  const [[candidate]]=await pool.query(`SELECT d.id,d.platform,d.destination,d.destination_hash,u.id AS user_id,u.role,u.permissions,u.active,u.deleted_at,u.account_status,n.title AS notification_title FROM notice_inventory_bindings b
     JOIN notice_installations d ON d.id=b.installation_id JOIN users u ON u.id=b.user_id ${sessionJoin} ${sourceJoins}
     WHERE d.id=? AND n.id=? AND b.binding_id=? AND b.user_id=? AND d.platform IN ('web','android','ios')
       AND d.destination_hash IS NOT NULL AND d.last_seen_at>=UTC_TIMESTAMP()-INTERVAL 120 DAY
@@ -267,7 +267,7 @@ async function dispatchInventoryNotices(env=process.env,send=sendDeviceNotice) {
     let destination;
     try { destination=device&&normalizeDestination(device.platform,typeof device.destination==='string'?JSON.parse(device.destination):device.destination); } catch {}
     const result=!device?{status:'skipped',code:'NO_LONGER_ELIGIBLE'}:!destination?{status:'failed',code:'DESTINATION_INVALID',dead:true}:
-      await send(device.platform,destination,noticePayload('inventory',row.notification_id),env);
+      await send(device.platform,destination,noticePayload('inventory',row.notification_id,device.notification_title),env);
     const status=result.status==='retry'?(Number(row.attempts)<3?'queued':'failed'):result.status;
     await pool.query(`UPDATE notice_inventory_deliveries SET status=?,provider_code=?,next_attempt_at=DATE_ADD(UTC_TIMESTAMP(3),INTERVAL ? SECOND)
       WHERE installation_id=? AND notification_id=? AND claim_id=? AND status='sending'`,

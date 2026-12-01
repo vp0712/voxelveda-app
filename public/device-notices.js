@@ -253,7 +253,14 @@
     document.body.append(modal);
     modal.showModal();
   }
-  function noticeTapped(kind, { direct = false } = {}) {
+  function inventoryPreview(value) {
+    if (typeof value !== 'string' || value.length > 4096) return 'New Voxel Veda alert';
+    const text = value.replace(/[\p{C}\s]+/gu, ' ').trim();
+    if (text.length > 180) return 'New Voxel Veda alert';
+    const parts = /^(?:New stock added|New raw material added|New packaging added|Low stock|Low raw material|Low packaging|Stock updated|Raw material updated|Packaging updated) · (.+) by (.+)$/u.exec(text);
+    return parts && parts[1].trim() && parts[2].trim() ? text : 'New Voxel Veda alert';
+  }
+  function noticeTapped(kind, { direct = false, body } = {}) {
     if (!Object.hasOwn(landing, kind)) return;
     if (direct && document.querySelector('[data-native-request-state="pending"]')) direct = false;
     if (direct) {
@@ -276,7 +283,7 @@
     if (document.querySelector('[data-vv-notice-tap]')) return;
     const box = element('aside', '', 'vv-device-tap vv-device-release');
     box.dataset.vvNoticeTap = '';
-    const label = kind === 'release' ? 'An app update is available' : kind === 'attendance' ? 'Attendance activity' : kind === 'inventory' ? 'New Voxel Veda alert' : 'Voxel Veda activity is ready';
+    const label = kind === 'release' ? 'An app update is available' : kind === 'attendance' ? 'Attendance activity' : kind === 'inventory' ? inventoryPreview(body) : 'Voxel Veda activity is ready';
     const output = element('p', '', 'vv-device-status');
     output.setAttribute('role', 'status');
     box.append(element('strong', label), button(kind === 'release' ? 'View update' : ['attendance','inventory'].includes(kind) ? 'Open notifications' : 'Open AI Team', () => {
@@ -510,7 +517,7 @@
         void Promise.resolve().then(() => window.VoxelNotificationCenter?.refreshCount?.()).catch(() => {});
         return;
       }
-      noticeTapped(event?.kind, { direct: event?.tapped === true });
+      noticeTapped(event?.kind, { direct: event?.tapped === true, body: event?.tapped === false ? event.body : undefined });
     });
     native()?.onToken?.(() => reconcile());
     navigator.serviceWorker?.addEventListener('message', event => {

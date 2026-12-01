@@ -39,6 +39,14 @@ async function policyChecks() {
   assert(!updateApplies('android','52','52'));
   assert.deepEqual(noticePayload('team',7),{kind:'team',title:'Voxel Veda',body:'Voxel Veda activity is ready',tag:'vv-team-7'});
   assert.deepEqual(noticePayload('attendance',7),{kind:'attendance',title:'Voxel Veda',body:'Attendance activity',tag:'vv-attendance-7'});
+  const preview = 'New stock added · PLA by Admin';
+  assert.deepEqual(noticePayload('inventory',7,preview),{kind:'inventory',title:'Voxel Veda',body:preview,tag:'vv-inventory-7'});
+  assert.equal(noticePayload('inventory',7,'Stock updated · PLA\nBlue by Warehouse Operator').body,'Stock updated · PLA Blue by Warehouse Operator');
+  for (const title of ['New item: PLA (batch 12)', 'Low stock: PLA', 'Stock updated · PLA', 'Unknown · PLA by Admin', 'Stock updated · ' + 'x'.repeat(180) + ' by Admin']) {
+    assert.equal(noticePayload('inventory',7,title).body,'New Voxel Veda alert');
+  }
+  assert.equal(noticePayload('attendance',7,preview).body,'Attendance activity');
+  assert.equal(noticePayload('team',7,preview).body,'Voxel Veda activity is ready');
   const liveRevision = 'b'.repeat(40);
   let sent = 0;
   const fetcher = async (url, options) => {
@@ -126,6 +134,7 @@ async function attendanceApnsCheck() {
   const baseEnv={DEVICE_PUSH_APNS_KEY_ID:keyId,DEVICE_PUSH_APNS_TEAM_ID:teamId,DEVICE_PUSH_APNS_PRIVATE_KEY:pem};
   let observed=0,expectedPublicKey=publicKey,expectedHost='https://api.push.apple.com',clock=Date.now(),lastClaims,lastBearer;
   let simulation={status:200};
+  let payload=noticePayload('attendance',7);
   const pendingReplies=[];
   class FixtureDate extends Date { static now(){return clock;} }
   const fakeHttp2 = {connect(host){
@@ -139,7 +148,7 @@ async function attendanceApnsCheck() {
       assert.equal(headers['apns-topic'],'com.voxelveda.app');
       assert.equal(headers['apns-push-type'],'alert');
       assert.equal(headers['apns-priority'],'10');
-      assert.equal(headers['apns-collapse-id'],'vv-attendance-7');
+      assert.equal(headers['apns-collapse-id'],payload.tag);
       const [header,claims,signature] = headers.authorization.replace(/^bearer /,'').split('.');
       assert.deepEqual(JSON.parse(Buffer.from(header,'base64url')),{alg:'ES256',kid:keyId});
       lastClaims=JSON.parse(Buffer.from(claims,'base64url'));lastBearer=headers.authorization;
@@ -148,7 +157,7 @@ async function attendanceApnsCheck() {
       const request = new EventEmitter();
       request.end = content => {
         const reply={...simulation};
-        assert.deepEqual(JSON.parse(content),{aps:{alert:{title:'Voxel Veda',body:'Attendance activity'},sound:'default'},kind:'attendance'});
+        assert.deepEqual(JSON.parse(content),{aps:{alert:{title:'Voxel Veda',body:payload.body},sound:'default'},kind:payload.kind});
         observed++;
         if(reply.endError)throw new Error('Synthetic write outcome unknown');
         const respond=()=>{
@@ -169,7 +178,7 @@ async function attendanceApnsCheck() {
     Date:FixtureDate,
     fetch:()=>{throw new Error('The APNs fixture cannot contact a real provider.');}
   });
-  const transport=service.exports,send=(env=baseEnv)=>transport.sendDeviceNotice('ios',{token:deviceToken},noticePayload('attendance',7),env);
+  const transport=service.exports,send=(env=baseEnv)=>transport.sendDeviceNotice('ios',{token:deviceToken},payload,env);
   for(const key of [pem,pem.replaceAll('\n','\\n'),pem.replaceAll('\n','\\r\\n'),JSON.stringify(pem),
     Buffer.from(pem).toString('base64'),Buffer.from(pem.replaceAll('\n','\\n')).toString('base64'),der.toString('base64'),der.toString('base64').replace(/=+$/,'')]){
     const env={...baseEnv,DEVICE_PUSH_APNS_KEY_ID:' '+keyId+'\n',DEVICE_PUSH_APNS_TEAM_ID:'\t'+teamId+' ',DEVICE_PUSH_APNS_PRIVATE_KEY:key};
@@ -222,6 +231,10 @@ async function attendanceApnsCheck() {
   expectedHost='https://api.sandbox.push.apple.com';assert.equal((await send({...baseEnv,DEVICE_PUSH_APNS_SANDBOX:'true'})).status,'accepted');expectedHost='https://api.push.apple.com';
   for(const fault of ['streamError','connectError','endError']){simulation={[fault]:true};const result=await send();assert.equal(result.status,'uncertain');assert.equal(result.code,'APNS_TRANSPORT_UNKNOWN');assert.equal(Boolean(result.dead),false);}
   simulation={status:400,body:'not JSON private provider body'};assert.equal((await send()).code,'APNS_HTTP_400');
+  simulation={status:200};
+  payload=noticePayload('inventory',8,'Stock updated · PLA by Admin');
+  assert.equal(payload.body,'Stock updated · PLA by Admin');
+  assert.equal((await send()).status,'accepted');
   console.log('Attendance APNs fixtures passed: validated EC P-256 PEM/escaped/base64/DER, safe readiness, no-network config rejection, trimmed IDs, priority10, real JWT verification/key rotation, allowlisted provider outcomes and uncertainty without consent loss. No external request.');
 }
 
