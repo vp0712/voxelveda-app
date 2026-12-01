@@ -159,7 +159,24 @@ async function inventoryPushPrivacy() {
   vm.runInNewContext(fs.readFileSync(path.join(root,'public/native-device-push.js'),'utf8'),{window,location:{origin:'https://app.voxelveda.com'},setTimeout,clearTimeout});
   hooks.get('pushNotificationActionPerformed')({actionId:'tap',notification:{data:{kind:'inventory',title:'Private item',url:'https://evil.invalid'}}});
   window.VVNativeDevicePush.onTap(value=>seen.push(value));hooks.get('pushNotificationReceived')({data:{kind:'inventory',body:'Private quantity'}});
-  assert.equal(seen.length,2);assert.deepEqual(seen.map(value=>value.kind),['inventory','inventory']);assert.deepEqual(seen.map(value=>value.tapped),[true,false]);assert(seen.every(value=>Object.keys(value).join(',')==='kind,tapped'));
+  assert.equal(seen.length,2);assert.deepEqual(seen.map(value=>value.kind),['inventory','inventory']);assert.deepEqual(seen.map(value=>value.tapped),[true,false]);assert.equal(Object.keys(seen[0]).join(','),'kind,tapped');assert.equal(seen[1].body,'New Voxel Veda alert');assert.equal(Object.keys(seen[1]).join(','),'kind,tapped,body');
+  const actions=['New stock added','New raw material added','New packaging added','Low stock','Low raw material','Low packaging','Stock updated','Raw material updated','Packaging updated'];
+  const prefix='New stock added · ',suffix=' by A',boundary=prefix+'x'.repeat(180-prefix.length-suffix.length)+suffix;
+  const previews=[...actions.map(action=>[action+' · Synthetic item by Alice',action+' · Synthetic item by Alice']),
+    ['Stock updated · Sold by weight by Alex by Night shift','Stock updated · Sold by weight by Alex by Night shift'],
+    ['New stock added · પાઉડર 🧪 by Zoë','New stock added · પાઉડર 🧪 by Zoë'],
+    ['Low stock · <b>literal & safe</b> by A < B','Low stock · <b>literal & safe</b> by A < B'],
+    ['New stock added · Dry\u202Emix\n by Alice','New stock added · Dry mix by Alice'],[boundary,boundary],
+    [boundary+'x','New Voxel Veda alert'],['Low stock · Item','New Voxel Veda alert'],['Stock updated · Item by   ','New Voxel Veda alert'],
+    ['Transfer money · Item by Actor','New Voxel Veda alert'],['Private arbitrary stock details','New Voxel Veda alert'],['x'.repeat(4097),'New Voxel Veda alert'],[null,'New Voxel Veda alert']];
+  for(const [body,expected]of previews){
+    handlers.get('push')({data:{json:()=>({kind:'inventory',body,title:'Untrusted title',url:'https://evil.invalid',recipient:'private@example.invalid'})},waitUntil:promise=>{operation=promise;}});await operation;
+    assert.equal(shown.at(-1).options.body,expected);assert.deepEqual(Object.keys(shown.at(-1).options.data),['kind']);
+    hooks.get('pushNotificationReceived')({body,data:{kind:'inventory',url:'https://evil.invalid',recipient:'private@example.invalid'}});
+    assert.equal(seen.at(-1).body,expected);assert.equal(Object.keys(seen.at(-1)).join(','),'kind,tapped,body');
+  }
+  hooks.get('pushNotificationActionPerformed')({actionId:'tap',notification:{body:'Low stock · Sensitive item by Actor',data:{kind:'inventory',recipient:'private@example.invalid',record_id:'17'}}});
+  assert.equal(Object.keys(seen.at(-1)).join(','),'kind,tapped','A native tap never carries its display preview, recipient or record metadata into navigation.');
   assert.deepEqual(Array.from((await window.VVNativeDevicePush.info()).foregroundSystemNoticeKinds),[],'Old iOS builds do not acquire a foreground presentation capability from web code.');
   window.Capacitor.Plugins.VoxelVedaApp={getAppInfo:async()=>({foregroundSystemNoticeKinds:['inventory','attendance','release','unsafe']})};
   assert.deepEqual(Array.from((await window.VVNativeDevicePush.info()).foregroundSystemNoticeKinds),['inventory'],'Only the supported native inventory presentation capability crosses the bridge.');

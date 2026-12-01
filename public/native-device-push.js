@@ -21,13 +21,23 @@
     const kind = notification?.data?.kind;
     return kind === 'release' || kind === 'team' || kind === 'attendance' || kind === 'inventory' ? kind : null;
   }
+  function inventoryPreview(value) {
+    if (typeof value !== 'string' || value.length > 4096) return 'New Voxel Veda alert';
+    const text = value.replace(/[\p{C}\s]+/gu, ' ').trim();
+    if (text.length > 180) return 'New Voxel Veda alert';
+    const parts = /^(?:New stock added|New raw material added|New packaging added|Low stock|Low raw material|Low packaging|Stock updated|Raw material updated|Packaging updated) · (.+) by (.+)$/u.exec(text);
+    return parts && parts[1].trim() && parts[2].trim() ? text : 'New Voxel Veda alert';
+  }
   function publishTap(notice, tapped) {
     const kind = noticeType(notice);
     if (!kind) return;
+    // Preview text is only for foreground display. Actual tap callbacks retain
+    // the kind-only navigation contract, irrespective of provider payload.
+    const event = kind === 'inventory' && !tapped ? { kind, tapped, body: inventoryPreview(notice?.body) } : { kind, tapped };
     if (!listeners.size) {
-      if (tapped || !pendingTap?.tapped) pendingTap = { kind, tapped };
+      if (tapped || !pendingTap?.tapped) pendingTap = event;
     }
-    else for (const listener of listeners) listener({kind, tapped});
+    else for (const listener of listeners) listener(event);
   }
   function attach() {
     if (!push || handleReady) return;

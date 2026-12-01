@@ -3,6 +3,14 @@
 
 const paths = { release: '/updates', team: '/dashboard?team_activity=1', inventory: '/dashboard?inventory_alert=1' };
 
+function inventoryPreview(value) {
+  if (typeof value !== 'string' || value.length > 4096) return 'New Voxel Veda alert';
+  const text = value.replace(/[\p{C}\s]+/gu, ' ').trim();
+  if (text.length > 180) return 'New Voxel Veda alert';
+  const parts = /^(?:New stock added|New raw material added|New packaging added|Low stock|Low raw material|Low packaging|Stock updated|Raw material updated|Packaging updated) · (.+) by (.+)$/u.exec(text);
+  return parts && parts[1].trim() && parts[2].trim() ? text : 'New Voxel Veda alert';
+}
+
 function openStore() {
   return new Promise((resolve,reject) => {
     const request = indexedDB.open('vv-device-notices', 1);
@@ -32,7 +40,7 @@ self.addEventListener('push', event => {
   if (!Object.hasOwn(paths, data?.kind)) return;
   const tag = typeof data.tag === 'string' && /^vv-(release|team|inventory)-\d+$/.test(data.tag) ? data.tag : 'vv-' + data.kind;
   event.waitUntil(self.registration.showNotification('Voxel Veda', {
-    body: data.kind === 'team' ? 'Voxel Veda activity is ready' : data.kind === 'inventory' ? 'New Voxel Veda alert' : 'An app update is available',
+    body: data.kind === 'team' ? 'Voxel Veda activity is ready' : data.kind === 'inventory' ? inventoryPreview(data.body) : 'An app update is available',
     icon: '/favicon-192.png', badge: '/favicon-192.png', tag, renotify: false, data: { kind: data.kind }
   }));
 });

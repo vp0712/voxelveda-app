@@ -75,6 +75,18 @@ async function foregroundNativeNotices(browser,fixture) {
         await card.getByRole('button',{name:'Dismiss',exact:true}).click();
       }
       assert.equal(page.url(),originalUrl,'Receiving an inventory notification never navigates away from current work.');
+      const preview='New stock added · <b>Synthetic powder</b> by Alice by Night shift';
+      const previewRefresh=scenario.suppressed?page.waitForResponse(response=>new URL(response.url()).pathname==='/api/notifications/unread-count'):null;
+      await page.evaluate(body=>window.__foregroundNative.receive({kind:'inventory',tapped:false,body,record_id:'never-forward',recipient:'never-forward@example.invalid'}),preview);
+      if(scenario.suppressed){assert.equal((await previewRefresh).status(),200);assert.equal(await card.count(),0,'A detailed preview does not bypass selective iOS duplicate-card suppression.');}
+      else{
+        await card.getByText(preview,{exact:true}).waitFor();assert.equal(await card.locator('b,img,script').count(),0,'Inventory preview text cannot create markup or handlers.');
+        assert.equal((await card.textContent()).includes('never-forward'),false);
+        await page.screenshot({path:path.join(output,'inventory-preview-'+scenario.name+'.png'),animations:'disabled'});
+        await card.getByRole('button',{name:'Dismiss',exact:true}).click();
+        await page.evaluate(()=>window.__foregroundNative.receive({kind:'inventory',tapped:false,body:'Unrecognised private notes and quantities'}));
+        await card.getByText('New Voxel Veda alert',{exact:true}).waitFor();await card.getByRole('button',{name:'Dismiss',exact:true}).click();
+      }
       if(scenario.suppressed){
         for(const [kind,label]of [['attendance','Attendance activity'],['team','Voxel Veda activity is ready'],['release','An app update is available']]){
           await page.evaluate(kind=>window.__foregroundNative.receive({kind,tapped:false}),kind);
@@ -83,9 +95,10 @@ async function foregroundNativeNotices(browser,fixture) {
         await page.evaluate(()=>navigator.serviceWorker.dispatchEvent(new MessageEvent('message',{data:{type:'vv-notice-tap',kind:'inventory'}})));
         await card.getByText('New Voxel Veda alert',{exact:true}).waitFor();await card.getByRole('button',{name:'Dismiss',exact:true}).click();
       }
-      await page.evaluate(()=>window.__foregroundNative.receive({kind:'inventory',tapped:true}));
+      await page.evaluate(()=>window.__foregroundNative.receive({kind:'inventory',tapped:true,body:'New stock added · Never render tap preview by Actor'}));
       const bell=page.getByRole('dialog',{name:'Notifications',exact:true});await bell.getByText('Synthetic authorised inventory work',{exact:true}).waitFor();
       assert.equal(await bell.getByText('Other original account work',{exact:true}).count(),0,'System taps still open only the protected inventory Bell view.');
+      assert.equal(await card.count(),0);assert.equal((await bell.textContent()).includes('Never render tap preview'),false,'A native tap gets current authorised Bell data rather than displaying provider text.');
       await page.keyboard.press('Escape');
     });
   }
