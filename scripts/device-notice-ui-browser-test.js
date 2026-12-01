@@ -46,6 +46,51 @@ async function view(browser, fixture, viewport, theme, id, action) {
   } finally { await context.close(); }
 }
 
+async function foregroundNativeNotices(browser,fixture) {
+  // Native capabilities and receipt events are emulated. The current product
+  // scripts, cookie-authenticated bell and HTTP requests remain real; no OS
+  // banner or physical push receipt is claimed by this browser fixture.
+  for(const scenario of [{name:'old-ios',platform:'ios',kinds:[],suppressed:false},
+    {name:'selective-ios',platform:'ios',kinds:['inventory'],suppressed:true},
+    {name:'android-unaffected',platform:'android',kinds:['inventory'],suppressed:false}]){
+    await view(browser,fixture,{width:390,height:844},'light',owner.id,async page=>{
+      await page.addInitScript(scenario=>{
+        const proof=window.__foregroundNative={scenario};
+        window.VVNativeDevicePush={available:true,info:async()=>({platform:scenario.platform,version:'1.1.0',build:4,pushConfigured:true,foregroundSystemNoticeKinds:scenario.kinds}),
+          onTap:listener=>{proof.receive=listener;},onToken(){}};
+      },scenario);
+      await page.goto(fixture.origin+'/admin');
+      await page.waitForFunction(()=>typeof window.__foregroundNative?.receive==='function'&&window.VoxelNotificationCenter?.ready);
+      const originalUrl=page.url(),card=page.locator('[data-vv-notice-tap]');
+      const countRequest=scenario.suppressed?page.waitForResponse(response=>new URL(response.url()).pathname==='/api/notifications/unread-count'):null;
+      await page.evaluate(()=>window.__foregroundNative.receive({kind:'inventory',tapped:false,foregroundSystemNoticeKinds:['inventory'],body:'Never show private fixture stock details'}));
+      if(scenario.suppressed){
+        assert.equal((await countRequest).status(),200);
+        await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
+        assert.equal(await card.count(),0,'A supported new iOS shell requests system presentation without a duplicate foreground card.');
+        assert.equal(await page.getByRole('dialog',{name:'Notifications',exact:true}).isVisible(),false,'A foreground receipt refreshes counts without opening private details.');
+      }else{
+        await card.getByText('New Voxel Veda alert',{exact:true}).waitFor();
+        assert.equal((await card.textContent()).includes('Never show private fixture'),false);
+        await card.getByRole('button',{name:'Dismiss',exact:true}).click();
+      }
+      assert.equal(page.url(),originalUrl,'Receiving an inventory notification never navigates away from current work.');
+      if(scenario.suppressed){
+        for(const [kind,label]of [['attendance','Attendance activity'],['team','Voxel Veda activity is ready'],['release','An app update is available']]){
+          await page.evaluate(kind=>window.__foregroundNative.receive({kind,tapped:false}),kind);
+          await card.getByText(label,{exact:true}).waitFor();await card.getByRole('button',{name:'Dismiss',exact:true}).click();
+        }
+        await page.evaluate(()=>navigator.serviceWorker.dispatchEvent(new MessageEvent('message',{data:{type:'vv-notice-tap',kind:'inventory'}})));
+        await card.getByText('New Voxel Veda alert',{exact:true}).waitFor();await card.getByRole('button',{name:'Dismiss',exact:true}).click();
+      }
+      await page.evaluate(()=>window.__foregroundNative.receive({kind:'inventory',tapped:true}));
+      const bell=page.getByRole('dialog',{name:'Notifications',exact:true});await bell.getByText('Synthetic authorised inventory work',{exact:true}).waitFor();
+      assert.equal(await bell.getByText('Other original account work',{exact:true}).count(),0,'System taps still open only the protected inventory Bell view.');
+      await page.keyboard.press('Escape');
+    });
+  }
+}
+
 async function main() {
   fs.mkdirSync(output, { recursive:true });
   let latest = null;
@@ -333,7 +378,8 @@ async function main() {
         await trigger.getByText('1', {exact:true}).waitFor();
       });
     }
-    console.log(`Device notices browser passed signed-out release fallback, staff scope, separate iOS/Android-emulated attendance consent and token rotation, scoped queued/sending/uncertain/failed/accepted delivery states, read-only status refresh, credential versus phone-registration repair, disabled-history retention, generic warm attendance taps, and two responsive AI Team feed/detail journeys. Native OS delivery is not verified. Screenshots: ${output}`);
+    await foregroundNativeNotices(browser,fixture);
+    console.log(`Device notices browser passed signed-out release fallback, staff scope, separate attendance/inventory consent and token rotation, scoped delivery states, generic taps, owner inventory views, and new-iOS-only foreground inventory card suppression with old-iOS/Android/other-kind/SW compatibility. Native OS presentation and delivery are not verified. Screenshots: ${output}`);
   } finally {
     await browser?.close();
     await new Promise(resolve => { fixture.server.close(resolve); fixture.server.closeAllConnections?.(); });

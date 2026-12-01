@@ -85,6 +85,10 @@ async function run() {
   assert.equal(pin.state.branch, undefined, 'An unpinned moving branch cannot replace the exact dependency');
 
   const project = read('ios/App/App.xcodeproj/project.pbxproj');
+  const sources = project.slice(project.indexOf('/* Begin PBXSourcesBuildPhase section */'), project.indexOf('/* End PBXSourcesBuildPhase section */'));
+  assert.match(sources, /VoxelInventoryNotificationHandler\.swift in Sources/, 'The inventory presentation handler must be compiled into the App target');
+  assert.equal(config.plugins?.PushNotifications?.presentationOptions, undefined,
+    'Inventory foreground presentation must not alter the default for other push channels');
   const bundleIdentifiers = [...project.matchAll(/PRODUCT_BUNDLE_IDENTIFIER\s*=\s*"?([^;"\s]+)"?\s*;/g)].map(match => match[1]);
   assert(bundleIdentifiers.length >= 2, 'Both existing Xcode build configurations retain an explicit bundle identity');
   assert.deepEqual([...new Set(bundleIdentifiers)], [identity], 'No build configuration changes the installed application identity');
