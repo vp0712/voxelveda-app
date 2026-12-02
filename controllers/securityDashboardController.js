@@ -42,12 +42,13 @@ async function collectIssues() {
   );
   if (Number(stale.count)) issues.push(issue('stale-active-accounts', 'MEDIUM', 'Stale accounts remain active', 'Review accounts with no activity for more than 90 days.', Number(stale.count)));
 
-  const [[oldSessions]] = await pool.query(
+  const [[inactiveSessions]] = await pool.query(
     `SELECT COUNT(*) AS count FROM auth_sessions s JOIN users u ON u.id = s.user_id
-     WHERE s.revoked_at IS NULL AND s.expires_at > NOW() AND s.created_at < DATE_SUB(NOW(), INTERVAL 24 HOUR)
+     WHERE s.revoked_at IS NULL AND s.expires_at > NOW()
+     AND COALESCE(s.last_seen_at, s.created_at) < DATE_SUB(NOW(), INTERVAL 24 HOUR)
      AND LOWER(u.role) IN (${placeholders})`, PRIVILEGED_ROLES
   );
-  if (Number(oldSessions.count)) issues.push(issue('old-privileged-sessions', 'HIGH', 'Old privileged sessions', 'Revoke or review privileged sessions older than 24 hours.', Number(oldSessions.count)));
+  if (Number(inactiveSessions.count)) issues.push(issue('old-privileged-sessions', 'HIGH', 'Inactive privileged sessions', 'Review privileged sessions that have been inactive for more than 24 hours.', Number(inactiveSessions.count)));
 
   const [[failed]] = await pool.query(`SELECT COUNT(*) AS count FROM security_events WHERE ${eventScope.sql} AND event_type = 'LOGIN_FAILURE' AND created_at >= DATE_SUB(NOW(), INTERVAL 24 HOUR)`, eventScope.params);
   if (Number(failed.count) >= 10) issues.push(issue('repeated-login-failures', 'HIGH', 'Repeated failed logins', 'Investigate the elevated failed-login volume in the last 24 hours.', Number(failed.count)));

@@ -105,3 +105,9 @@ checks, obtain independent review and record observed results here. Use matching
 - Baseline `4df7f86d2cdbcb3ef70b3bbefac43a3e769dd06c`. The user confirmed real system banners in foreground and on the Lock Screen on iOS 1.1.1 (4), then requested action, item and actor in the preview and pushes for every actual quantity change.
 - The coordinator integrates the inventory writer, existing delivery worker and older client presentation on `fix/inventory-push-preview-20261202`. The preview uses the audited user's saved display name. Quantities and batch references stay in the authenticated inbox.
 - Focused inventory, notification and Chromium checks passed. Verify the release and authenticated MySQL suites for the candidate and merged source, then deploy through the existing Railway marker. Physical receipt of the new preview requires a fresh inventory event on the enrolled iPhone.
+
+## Longer Operations Hub sign-in
+
+- Baseline `872f94bf60c367ee4cd0925cd5ed158019652082`. The user confirmed a 30-day sign-in window for Staff and Owner/Admin accounts.
+- The coordinator owns issuance and release on `fix/longer-operations-login-20261202`. A verified admin sign-in requires completed MFA and an enrolled account. Short access and step-up, stored existing expiries and revocation still apply.
+- Run the HTTP authentication lifecycle, application and MySQL gates. Deploy through the existing Railway release marker after exact merged checks.

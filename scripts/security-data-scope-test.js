@@ -54,6 +54,9 @@ async function run() {
     if (/FROM secure_documents/.test(sql)) assert.match(sql, /LOWER\(module\) IN \('profile','security'\)/);
     if (/FROM audit_logs/.test(sql)) assert(sql.includes(scope.retainedAuditScope().sql));
     if (/FROM security_events/.test(sql)) assert(sql.includes(scope.retainedEventScope().sql));
+    if (/FROM auth_sessions s JOIN users/.test(sql)) {
+      assert.match(sql, /COALESCE\(s.last_seen_at, s.created_at\) < DATE_SUB\(NOW\(\), INTERVAL 24 HOUR\)/);
+    }
     if (/GROUP BY event_type/.test(sql)) return [[{ event_type: 'LOGIN_SUCCESS', result: 'SUCCESS', count: 1 }]];
     if (/GROUP BY action, module/.test(sql)) return [[{ action: 'PROFILE_UPDATED', module: 'profile', count: 1 }]];
     if (/GROUP BY severity, status/.test(sql)) return [[{ severity: 'LOW', status: 'OPEN', count: 1 }]];
@@ -96,6 +99,7 @@ async function run() {
   assert.equal(dashboard.metrics.active_users, 1);
   assert.equal(dashboard.metrics.mfa_coverage, 100);
   assert.equal(dashboard.metrics.high_risk_actions_24h, 1, 'all parallel query results must be retained');
+  assert.equal(dashboard.issues.find((issue) => issue.key === 'old-privileged-sessions')?.title, 'Inactive privileged sessions');
   const reportService = isolated('services/securityReportService.js', {
     crypto: require('node:crypto'), '../config/db': db,
     './securityOperationsSchema': { ensureSecurityOperationsSchema: ensure }, './securityDataScope': scope
