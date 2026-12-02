@@ -9,6 +9,7 @@
   <title>Staff attendance · Voxel Veda</title>
   <link rel="icon" href="/logo.png">
   <link rel="stylesheet" href="/qr-staff/site.css">
+  <script defer src="/qr-staff/attendance-location.js"></script>
   <script defer src="/qr-staff/staff.js"></script>
 </head>
 <body>
@@ -24,6 +25,14 @@
       </div>
     </div>
     <button id="unlink" class="text-button" type="button" hidden>Wrong person? Unlink this phone</button>
+    <dialog id="locationPrompt" class="card" role="dialog" aria-modal="true" aria-labelledby="locationPromptTitle" aria-describedby="locationPromptMessage">
+      <h2 id="locationPromptTitle">Location required</h2>
+      <p id="locationPromptMessage" role="status"></p>
+      <div class="actions">
+        <button id="shareLocation" type="button">Share location</button>
+        <button id="cancelLocation" class="secondary" type="button">Cancel</button>
+      </div>
+    </dialog>
     <noscript>Enable JavaScript on this phone to link it or confirm an attendance action.</noscript>
   </main>
 </body>

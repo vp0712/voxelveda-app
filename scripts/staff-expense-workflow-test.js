@@ -27,6 +27,11 @@ function fixture(type) {
     if (/SELECT id,name,role,active,deleted_at,account_status,employee_number FROM users/.test(text))return [[{id:params[0],name:'Fixture staff',role:'staff',active:1,account_status:'ACTIVE',deleted_at:null}]];
     if (/SELECT id FROM users/.test(text)) return [[{ id: params[0] }]];
     if (type === 'attendance') {
+      if (/^DELETE FROM attendance_punch_gps WHERE attendance_id=\? AND user_id=\? AND action=\?$/.test(text)) {
+        assert(transaction);
+        assert.equal(params[2], 'CHECK_OUT');
+        return [{ affectedRows: 0 }];
+      }
       if (/SELECT id,role,permissions FROM users/.test(text)) return [[]];
       if (/INSERT INTO notifications/.test(text)) {
         assert(transaction, 'Attendance notices use the same write transaction as the clock action.');
@@ -127,7 +132,7 @@ function fixture(type) {
       './ownerInventoryAlerts':require('../services/ownerInventoryAlerts')
     });
     const actionService=load('services/attendanceActionService.js',{
-      '../config/db':db,'./attendanceMobileSchema':{ensureAttendanceMobileSchema:async()=>{}},
+      '../config/db':db,'./attendanceMobileSchema':{ensureAttendanceMobileSchema:async()=>{}},'./attendanceLocationService':{locationRequired:()=>false,recordPunchLocation:require('../services/attendanceLocationService').recordPunchLocation},
       './attendanceTimeService':require('../services/attendanceTimeService'),'./attendanceQrService':{},'./checkoutSummaryService':require('../services/checkoutSummaryService'),
       './attendanceCorrectionService':{assertMutablePeriod:async()=>{}},
       './notificationService':notifications,

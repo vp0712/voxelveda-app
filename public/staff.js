@@ -982,7 +982,9 @@ function monthRangeFor(value){return VoxelStaffTimesheets.month(value);}
 function groupRows(rows,rangeFactory){return VoxelStaffTimesheets.group(rows,rangeFactory);}
 function staffTimesheetRow(row){
  const state={VERIFIED:'Verified',REVIEW_REQUIRED:'Review required',OPEN:'In progress',EXCLUDED:'Excluded',NO_WORK:'No worked time'}[row.verification_status]||'Verification unavailable';
- return `<tr><td>${escapeHtml(VoxelStaffTimesheets.dateLabel(row.allocated_work_date||row.work_date))}</td><td>${escapeHtml(VoxelStaffTimesheets.clock(row.clock_in,staffTimesheetTimezone))}</td><td>${escapeHtml(row.verification_status==='OPEN'?'In progress':VoxelStaffTimesheets.clock(row.clock_out,staffTimesheetTimezone))}</td><td>${escapeHtml(VoxelStaffTimesheets.breaks(row))}</td><td>${escapeHtml(VoxelStaffTimesheets.worked(row))}</td><td>${escapeHtml(state)}${row.review_reasons?.length?`<small>${escapeHtml(row.review_reasons.map(code=>window.VoxelAttendanceClock?.explain(code)||'Review source attendance').join(' '))}</small>`:''}</td><td>${escapeHtml(row.notes||'—')}</td></tr>`;
+ const checkIn = window.VoxelAttendanceLocation?.mapLink?.(row.check_in_location, 'CHECK_IN');
+ const checkOut = window.VoxelAttendanceLocation?.mapLink?.(row.check_out_location, 'CHECK_OUT');
+ return `<tr><td>${escapeHtml(VoxelStaffTimesheets.dateLabel(row.allocated_work_date||row.work_date))}</td><td>${escapeHtml(VoxelStaffTimesheets.clock(row.clock_in,staffTimesheetTimezone))}${checkIn ? `<br>${checkIn}` : ''}</td><td>${escapeHtml(row.verification_status==='OPEN'?'In progress':VoxelStaffTimesheets.clock(row.clock_out,staffTimesheetTimezone))}${checkOut ? `<br>${checkOut}` : ''}</td><td>${escapeHtml(VoxelStaffTimesheets.breaks(row))}</td><td>${escapeHtml(VoxelStaffTimesheets.worked(row))}</td><td>${escapeHtml(state)}${row.review_reasons?.length?`<small>${escapeHtml(row.review_reasons.map(code=>window.VoxelAttendanceClock?.explain(code)||'Review source attendance').join(' '))}</small>`:''}</td><td>${escapeHtml(row.notes||'—')}</td></tr>`;
 }
 function renderGroupedTimesheets(container,groups,type){
  if(!container)return;

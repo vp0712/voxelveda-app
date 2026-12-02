@@ -23,7 +23,16 @@ To return new scans to the existing portal, set QR_STAFF_EMIT=false. Removing QR
 
 Keep the existing tablet's private display bookmark. The Hub's Shift QR Control → Display settings → Manage display links remains the place to create or replace it. Direct phone setup is at `/setup`. The public QR opens `/remote`, which uses a short-lived confirmation proof scoped to the linked phone and records the public QR source in the audit log.
 
+## Punch location rollout
+
+The location requirement is disabled by default. Set `ATTENDANCE_LOCATION_REQUIRED=true` in staging to test it. Confirm the company’s staff notice and retention policy for coordinates. Verify permission and both punches on physical Android and iOS phones in the browser and installed app before enabling the requirement in production.
+
+When enabled, the app asks staff to tap **Share location** for each check-in and check-out, including on phones that already grant location access. A fresh foreground GPS sample is required to confirm. If the sample expires or the page has gone into the background, staff share their location again. The phone or browser controls when to show the system permission dialog. The app saves latitude and longitude with the matching punch and shows a map link in attendance history and the timesheet to users who already have access to that record. The coordinates go to Google Maps when a viewer opens the link. Attendance receipts, notifications and reports omit coordinates. Older punches may have no location.
+
+## Verification
+
 - Install locked packages with npm ci and run npm run build from the repo root.
 - Mobile browser fixture: node scripts/qr-staff-browser-test.js with Playwright and Chromium available. VV_BROWSER_MODULE_PATH and VV_CHROMIUM_PATH can select existing test installations.
 - Phone credential and concurrency test: QR_PHONE_TEST=1 DB_PORT=3307 node scripts/qr-phone-mysql-test.js on a local disposable MySQL server with permission to create its temporary schema. Set DB_USER and DB_PASSWORD for that local server if required.
 - Full HTTP-to-timesheet test: in the existing localhost MySQL 8.4 regression environment (NODE_ENV=test, REPAIR_DB_TEST=true, DB_NAME=voxelveda_repair_test), run node scripts/qr-staff-timesheet-mysql-test.js after the retained schema fixture. Run it again with `--remote` to verify the public QR flow. Each run creates a synthetic user, verifies two confirmed actions and checks the actual weekly endpoint after one minute of server time.
+- Add `--location` to the HTTP-to-timesheet fixture to verify required GPS, two saved points, receipt retries and location after a corrected or reopened shift.

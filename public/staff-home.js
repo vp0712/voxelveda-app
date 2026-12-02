@@ -6,6 +6,7 @@
   const actionLabels={CHECK_IN:'Check in',CHECK_OUT:'Check out',BREAK_START:'Start break',BREAK_END:'End break'};
   let identity=null,today=null,loading=null,homeFailed=false,overlayKind=null,overlayReturn=null,submitBusy=false,serverOffset=0;
   let pending=null,history=[],corrections=[],historyScope='own',historyMeta={},correctionMeta={},historyStatus='ALL',sessionStatus='ALL',historySearch='',historyFrom='',historyTo='',historyUserId='',historySequence=0;
+  let attendanceLocation = null;
   let authEpoch=0,identityPromise=null,identityFingerprint='',applyingVerifiedProfile=false,boundaryTimer=null;
   let approvalRequest=null;
   const requests=new Set(),resultLeases=new WeakMap();
@@ -218,10 +219,10 @@
       finally{if(loading===promise)loading=null;}
     })();loading=promise;return promise;
   }
-  function closeOverlay(){window.VoxelAttendanceScanner?.stop();$('staffAttendanceOverlay').hidden=true;overlayKind=null;$('staffProfileMenu').hidden=true;$('staffProfileMenuToggle').setAttribute('aria-expanded','false');}
+  function closeOverlay(){attendanceLocation=null;window.VoxelAttendanceScanner?.stop();$('staffAttendanceOverlay').hidden=true;overlayKind=null;$('staffProfileMenu').hidden=true;$('staffProfileMenuToggle').setAttribute('aria-expanded','false');}
   function close(){if(window.VoxelOverlay)window.VoxelOverlay.close('staff-attendance');else{closeOverlay();document.body.classList.remove('staff-attendance-open');overlayReturn?.focus?.();}}
   function openSheet(title,body,kind='attendance'){
-    overlayReturn=document.activeElement;window.VoxelAttendanceScanner?.stop();window.closeStaffNotificationPanel?.();window.toggleMobileMenu?.(false);$('staffProfileMenu').hidden=true;$('staffProfileMenuToggle').setAttribute('aria-expanded','false');
+    attendanceLocation=null;overlayReturn=document.activeElement;window.VoxelAttendanceScanner?.stop();window.closeStaffNotificationPanel?.();window.toggleMobileMenu?.(false);$('staffProfileMenu').hidden=true;$('staffProfileMenuToggle').setAttribute('aria-expanded','false');
     if(window.VoxelOverlay){if(window.VoxelOverlay.open('staff-attendance',closeOverlay,overlayReturn)===false)return;}else document.body.classList.add('staff-attendance-open');
     overlayKind=kind;setText('staffAttendanceTitle',title);$('staffAttendanceBody').innerHTML=body;$('staffAttendanceOverlay').hidden=false;document.querySelector('.staff-attendance-sheet')?.focus();
   }
@@ -232,16 +233,84 @@
     $('staffAttendanceBody').querySelector('[aria-invalid="true"]')?.focus();
   }
   function button(id,label,className='primary-btn'){return `<button type="button" id="${id}" class="${className}">${escape(label)}</button>`;}
+  const locationRequired = action => today?.location_required === true && ['CHECK_IN', 'CHECK_OUT'].includes(action);
+  const freshLocation = () => window.VoxelAttendanceLocation?.isFresh(attendanceLocation);
+  async function captureAttendanceLocation() {
+    if (!window.VoxelAttendanceLocation) throw new Error('Location is unavailable. Refresh the page and try again.');
+    return window.VoxelAttendanceLocation.capture();
+  }
+  function shareAttendanceLocation(action, ready, message) {
+    if (!locationRequired(action)) return ready(null);
+
+    const lease = account();
+    const prompt = message || `Share your current location to ${actionLabels[action].toLowerCase()}. Your location is submitted when you confirm.`;
+    openSheet('Share location for attendance', `<p>${escape(prompt)}</p><div class="staff-sheet-actions">${button('staffAttendanceLocationShare', 'Share location')}${button('staffAttendanceLocationCancel', 'Cancel', 'secondary-btn')}</div>`, 'location');
+    const share = $('staffAttendanceLocationShare');
+    if (!share) return;
+    $('staffAttendanceLocationCancel').onclick = close;
+    const active = () => current(lease) && overlayKind === 'location' && share === $('staffAttendanceLocationShare');
+    share.onclick = async () => {
+      share.disabled = true;
+      $('staffAttendanceError')?.remove();
+      let sample;
+      try { sample = await captureAttendanceLocation(); }
+      catch (error) { if (active()) sheetError(error.message); }
+      finally { if (active()) share.disabled = false; }
+      if (sample && active()) await ready(sample);
+    };
+  }
+  function continueWithAttendanceLocation(action, ready) {
+    return locationRequired(action) && freshLocation()
+      ? ready(attendanceLocation)
+      : shareAttendanceLocation(action, ready);
+  }
   const publicAttendanceUrl = 'https://qr.voxelveda.com/remote';
   const isPublicAttendanceQr = value => /^https:\/\/qr\.voxelveda\.com\/remote(?:\?v=[0-9]{1,12})?$/.test(value);
-  async function startCamera(action,retainedRequest=null){
-    const lease=account();openSheet(actionLabels[action],`<p class="staff-sheet-subtitle">Scan a Voxel Veda attendance QR. You will review and confirm ${escape(actionLabels[action].toLowerCase())} before anything is saved.</p><div class="staff-scanner-camera"><video id="staffAttendanceVideo" muted autoplay playsinline></video><span class="staff-scanner-frame" aria-hidden="true"></span></div><p id="staffAttendanceScanStatus" class="staff-scanner-status" role="status">Preparing camera...</p><div class="staff-sheet-actions">${button('staffAttendanceCameraRetry','Retry camera','secondary-btn')}${button('staffAttendanceScanCancel','Cancel','secondary-btn')}</div>`,'scan');
-    $('staffAttendanceCameraRetry').onclick=()=>startCamera(action,retainedRequest);$('staffAttendanceScanCancel').onclick=close;
-    if(window.VoxelNativeApp){const settings=document.createElement('button');settings.type='button';settings.className='secondary-btn';settings.textContent='App camera settings';settings.onclick=()=>window.VoxelNativeApp.openCameraSettings().catch(()=>setText('staffAttendanceScanStatus','Open Android Settings, choose Voxel Veda, and allow camera access.'));$('staffAttendanceCameraRetry').after(settings);}
-    await window.VoxelAttendanceScanner.start({video:$('staffAttendanceVideo'),onStatus:message=>{if(current(lease)&&overlayKind==='scan')setText('staffAttendanceScanStatus',message);},onError:message=>{if(!current(lease)||overlayKind!=='scan')return;setText('staffAttendanceScanStatus',message);$('staffAttendanceScanStatus')?.setAttribute('data-error','true');},onToken:token=>current(lease)&&overlayKind==='scan'?verifyQr(action,token,retainedRequest):undefined});
+  function startCamera(action, retainedRequest = null) {
+    return shareAttendanceLocation(action, sample => startScanner(action, retainedRequest, sample));
   }
-  async function verifyQr(action,raw,retainedRequest=null){
-    const lease=account();const token=String(raw||'').trim();
+  async function startScanner(action, retainedRequest, sample) {
+    const lease = account();
+    const label = actionLabels[action];
+    openSheet(label, `<p class="staff-sheet-subtitle">Scan a Voxel Veda attendance QR. You will review and confirm ${escape(label.toLowerCase())} before anything is saved.</p>
+      <div class="staff-scanner-camera"><video id="staffAttendanceVideo" muted autoplay playsinline></video><span class="staff-scanner-frame" aria-hidden="true"></span></div>
+      <p id="staffAttendanceScanStatus" class="staff-scanner-status" role="status">Preparing camera...</p>
+      <div class="staff-sheet-actions">${button('staffAttendanceCameraRetry', 'Retry camera', 'secondary-btn')}${button('staffAttendanceScanCancel', 'Cancel', 'secondary-btn')}</div>`, 'scan');
+    const status = $('staffAttendanceScanStatus');
+    const video = $('staffAttendanceVideo');
+    if (!status || !video) return;
+    const currentScan = () => current(lease) && overlayKind === 'scan' && status.isConnected;
+    attendanceLocation = sample;
+    const retry = $('staffAttendanceCameraRetry');
+    retry.onclick = () => continueWithAttendanceLocation(action, nextSample => startScanner(action, retainedRequest, nextSample));
+    $('staffAttendanceScanCancel').onclick = close;
+    if (window.VoxelNativeApp) {
+      const settings = document.createElement('button');
+      settings.type = 'button';
+      settings.className = 'secondary-btn';
+      settings.textContent = 'App camera settings';
+      settings.onclick = () => window.VoxelNativeApp.openCameraSettings().catch(() => {
+        if (currentScan()) status.textContent = 'Open Android Settings, choose Voxel Veda, and allow camera access.';
+      });
+      retry.after(settings);
+    }
+    await window.VoxelAttendanceScanner.start({
+      video,
+      onStatus(message) { if (currentScan()) status.textContent = message; },
+      onError(message) {
+        if (!currentScan()) return;
+        status.textContent = message;
+        status.setAttribute('data-error', 'true');
+      },
+      onToken: token => currentScan() ? verifyQr(action, token, retainedRequest) : undefined
+    });
+  }
+  async function verifyQr(action, raw, retainedRequest = null) {
+    const lease = account();
+    const token = String(raw || '').trim();
+    const status = $('staffAttendanceScanStatus');
+    if (!status || overlayKind !== 'scan') return;
+    const currentScan = () => current(lease) && overlayKind === 'scan' && status.isConnected;
     if(isPublicAttendanceQr(token)){
       if(retainedRequest||pending){
         setText('staffAttendanceScanStatus','Finish checking the existing attendance request in the app before opening the public QR.');
@@ -254,9 +323,29 @@
     }
     if(!token||token.length>2000){setText('staffAttendanceScanStatus','This is not a valid attendance QR. Scan the current workplace code. No attendance was changed.');$('staffAttendanceScanStatus')?.setAttribute('data-error','true');return;}
     setText('staffAttendanceScanStatus','Checking the QR and your current attendance...');
-    const refreshed=await refresh();if(!current(lease))return;if(!refreshed||!allowed(action)){sheetError('Your shift state changed. Close this scanner and review the current attendance before trying again.');return;}
+    const refreshed = await refresh();
+    if (!currentScan()) return;
+    if (!refreshed || !allowed(action)) {
+      sheetError('Your shift state changed. Close this scanner and review the current attendance before trying again.');
+      return;
+    }
     if(retainedRequest&&action!=='CHECK_IN'&&String(retainedRequest.attendance_id)!==String(activeId())){sheetError('The original session is no longer active. Check the original request again; a different session will not be changed.');return;}
-    try{const proof=await api('/api/attendance/qr/validate',{method:'POST',body:JSON.stringify({token,action,...(action==='CHECK_OUT'?{attendance_id:activeId()}:{})})});assertCurrent(lease);assertResult(proof);if(proof.valid!==true||proof.action!==action||!proof.qr_proof||String(proof.attendance_id??'')!==String(action==='CHECK_OUT'?activeId()??'':''))throw new Error('The QR does not match this attendance action. Scan a current workplace QR.');if(overlayKind!=='scan')return;confirmAction(action,proof.qr_proof,proof,retainedRequest);}catch(error){if(error.staleAccount||!current(lease))return;if(overlayKind==='scan'){setText('staffAttendanceScanStatus',`${error.message} No attendance was changed.`);$('staffAttendanceScanStatus')?.setAttribute('data-error','true');}}
+    try {
+      const proof = await api('/api/attendance/qr/validate', {
+        method: 'POST', body: JSON.stringify({ token, action, ...(action === 'CHECK_OUT' ? { attendance_id: activeId() } : {}) })
+      });
+      if (!currentScan()) return;
+      assertResult(proof);
+      if (proof.valid !== true || proof.action !== action || !proof.qr_proof ||
+          String(proof.attendance_id ?? '') !== String(action === 'CHECK_OUT' ? activeId() ?? '' : '')) {
+        throw new Error('The QR does not match this attendance action. Scan a current workplace QR.');
+      }
+      await continueWithAttendanceLocation(action, sample => confirmAction(action, proof.qr_proof, proof, retainedRequest, sample));
+    } catch (error) {
+      if (error.staleAccount || !currentScan()) return;
+      status.textContent = `${error.message} No attendance was changed.`;
+      status.setAttribute('data-error', 'true');
+    }
   }
   let attendanceIntentHandled=false;
   async function acceptCameraIntent(){
@@ -269,9 +358,12 @@
     if(pending)return reconcileView();
     const action=allowed('CHECK_OUT')?'CHECK_OUT':allowed('CHECK_IN')?'CHECK_IN':null;
     if(!action){showError('Attendance is unavailable for your current state. No attendance was changed.');return;}
-    openSheet('Verify workplace code',`<p id="staffAttendanceScanStatus" role="status">Checking the code…</p><div class="staff-sheet-actions">${button('staffAttendanceIntentCancel','Cancel','secondary-btn')}</div>`,'scan');
-    $('staffAttendanceIntentCancel').onclick=close;
-    await verifyQr(action,token);
+    await shareAttendanceLocation(action, async sample => {
+      openSheet('Verify workplace code',`<p id="staffAttendanceScanStatus" role="status">Checking the code…</p><div class="staff-sheet-actions">${button('staffAttendanceIntentCancel','Cancel','secondary-btn')}</div>`,'scan');
+      attendanceLocation = sample;
+      $('staffAttendanceIntentCancel').onclick=close;
+      await verifyQr(action,token);
+    });
   }
   async function openAction(action){
     if(submitBusy)return;if(pending)return reconcileView();
@@ -281,16 +373,46 @@
     const lease=account(),refreshed=await refresh();if(!current(lease)||!refreshed)return;
     if(!allowed(action)){showError('This attendance action is no longer available. Your current shift has been refreshed.');return;}
     if(['CHECK_IN','CHECK_OUT'].includes(action)&&today.qr_required!==false)return startCamera(action);
-    confirmAction(action,null);
+    await shareAttendanceLocation(action, sample => confirmAction(action, null, {}, null, sample));
   }
-  function confirmAction(action,proof,verified={},retainedRequest=null){
-    const lease=account();const attendanceId=action==='CHECK_IN'?null:activeId();const request={request_id:retainedRequest?.request_id||uuid(),action,...(attendanceId?{attendance_id:attendanceId}:{}),...(proof?{qr_proof:proof}:{})};
+  function confirmAction(action,proof,verified,retainedRequest,sample){
+    const lease=account();
+    if (!allowed(action) || (retainedRequest && action !== 'CHECK_IN' && String(retainedRequest.attendance_id) !== String(activeId()))) {
+      sheetError('The attendance action changed while obtaining the location. Close this sheet and review your current attendance.');
+      return;
+    }
+    const attendanceId=action==='CHECK_IN'?null:activeId();const request={request_id:retainedRequest?.request_id||uuid(),action,...(attendanceId?{attendance_id:attendanceId}:{}),...(proof?{qr_proof:proof}:{})};
     openSheet(`Confirm ${actionLabels[action].toLowerCase()}`,`<p>${escape(identity?.name||identity?.username||'Your signed-in account')} is about to ${escape(actionLabels[action].toLowerCase())}.</p>${verified.site_name?`<p class="staff-sheet-subtitle">Workplace: ${escape(verified.site_name)}</p>`:verified.site_id?`<p class="staff-sheet-subtitle">Verified attendance site: ${escape(verified.site_id)}</p>`:''}${today.active_attendance?`<p class="staff-sheet-subtitle">Current session started ${escape(formatInstant(today.active_attendance.clock_in))}. This action applies to that session only.</p>`:''}<p class="staff-sheet-subtitle">${proof?'Workplace QR verified. ':''}Time is recorded by the server in ${escape(today.company_timezone)}.</p><div class="staff-sheet-actions">${button('staffAttendanceConfirm',`Confirm ${actionLabels[action].toLowerCase()}`)}${button('staffAttendanceCancel','Cancel','secondary-btn')}</div>`,'confirm');
-    $('staffAttendanceCancel').onclick=close;$('staffAttendanceConfirm').onclick=()=>{if(current(lease))return submitAction(request);};
+    attendanceLocation = sample;
+    $('staffAttendanceCancel').onclick=close;
+    $('staffAttendanceConfirm').onclick=()=>{
+      if (!current(lease)) return;
+      const requiresLocation = locationRequired(action);
+      if (requiresLocation && !freshLocation()) {
+        return shareAttendanceLocation(action, nextSample => confirmAction(action,proof,verified,request,nextSample),
+          `Share your current location again before you ${actionLabels[action].toLowerCase()}.`);
+      }
+      return submitAction(request, requiresLocation ? attendanceLocation : null);
+    };
   }
-  async function submitAction(request){
-    if(submitBusy)return;const lease=account();submitBusy=true;rememberPending(request);const confirm=$('staffAttendanceConfirm');if(confirm){confirm.disabled=true;confirm.setAttribute('aria-busy','true');}renderActions();
-    try{const result=await api('/api/attendance/actions',{method:'POST',body:JSON.stringify(request)});assertCurrent(lease);assertResult(result);if(String(result.request_id)!==String(request.request_id)||result.action!==request.action)throw Object.assign(new Error('The server response could not be matched to this attendance request. Check its status before trying again.'),{uncertain:true});clearPending();if(result.state){adoptState(result.state);clearError();renderToday();}else await refresh();await window.loadTimesheet?.();assertCurrent(lease);if(request.action==='CHECK_OUT'){openCheckoutNote(result.attendance_id,result.attendance||{});}else{close();window.showToast?.(`${actionLabels[request.action]} recorded.`,{kind:'success',background:true});}}
+  async function submitAction(request,sample){
+    if(submitBusy)return;const lease=account();submitBusy=true;const confirm=$('staffAttendanceConfirm');if(confirm){confirm.disabled=true;confirm.setAttribute('aria-busy','true');}renderActions();
+    try {
+      attendanceLocation = null;
+      rememberPending(request);
+      const body = sample ? { ...request, location: sample } : request;
+      const result = await api('/api/attendance/actions', { method: 'POST', body: JSON.stringify(body) });
+      assertCurrent(lease);
+      assertResult(result);
+      if (String(result.request_id) !== String(request.request_id) || result.action !== request.action) throw Object.assign(new Error('The server response could not be matched to this attendance request. Check its status before trying again.'), { uncertain: true });
+      clearPending();
+      if (result.state) { adoptState(result.state); clearError(); renderToday(); }
+      else await refresh();
+      await window.loadTimesheet?.();
+      assertCurrent(lease);
+      if (request.action === 'CHECK_OUT') openCheckoutNote(result.attendance_id, result.attendance || {});
+      else { close(); window.showToast?.(`${actionLabels[request.action]} recorded.`, { kind: 'success', background: true }); }
+    }
     catch(error){if(error.staleAccount||!current(lease))return;if(error.uncertain){openSheet('Check attendance status',`<p>The response was interrupted. This request may already have been saved. Do not scan again until its status has been checked.</p><div class="staff-sheet-actions">${button('staffAttendanceReconcile','Check server status')}${button('staffAttendancePendingClose','Close','secondary-btn')}</div>`,'pending');$('staffAttendanceReconcile').onclick=reconcileView;$('staffAttendancePendingClose').onclick=close;}else{clearPending();sheetError(error.message,error.fields);await refresh();if(!current(lease))return;if(String(error.code||'').startsWith('ATTENDANCE_QR_')&&overlayKind==='confirm'){if(confirm)confirm.dataset.qrExpired='true';$('staffAttendanceRescan')?.parentElement.remove();$('staffAttendanceBody').insertAdjacentHTML('beforeend',`<div class="staff-sheet-actions">${button('staffAttendanceRescan','Scan current QR again','secondary-btn')}</div>`);$('staffAttendanceRescan').onclick=()=>startCamera(request.action,request);}}}
     finally{if(current(lease)){submitBusy=false;if(confirm?.isConnected){confirm.disabled=confirm.dataset.qrExpired==='true';confirm.removeAttribute('aria-busy');}renderActions();}}
   }
@@ -299,7 +421,7 @@
     const lease=account(),refreshed=await refresh();if(!current(lease))return;
     if(!refreshed||!allowed(retained.action)||(retained.action!=='CHECK_IN'&&String(retained.attendance_id)!==String(activeId()))){sheetError('The original action no longer matches the active session. Check its receipt again; no different session will be changed.');return;}
     if(['CHECK_IN','CHECK_OUT'].includes(retained.action)&&today.qr_required!==false)return startCamera(retained.action,retained);
-    confirmAction(retained.action,null,{},retained);
+    await shareAttendanceLocation(retained.action, sample => confirmAction(retained.action, null, {}, retained, sample));
   }
   async function reconcileView(){
     const previous=identity?account():null;if(!await verifyIdentity())return;if(previous&&!current(previous))return;
@@ -314,7 +436,7 @@
         if(String(receipt.request_id)!==String(retained.request_id))throw new Error('The returned receipt does not match the pending request. Contact your supervisor before retrying.');
         clearPending();
         if(retained.action==='CHECK_OUT')openCheckoutNote(receipt.attendance_id,receipt.attendance||{});
-        else{openSheet('Attendance confirmed',`<p>${escape(actionLabels[retained.action]||'Attendance')} was recorded. No repeat action was sent.</p><div class="staff-sheet-actions">${button('staffAttendanceConfirmedClose','Done')}</div>`);$('staffAttendanceConfirmedClose').onclick=close;}
+        else showAttendanceReceipt(`${actionLabels[retained.action] || 'Attendance'} was recorded. No repeat action was sent.`);
         await window.loadTimesheet?.();assertCurrent(lease);
       }else{
         const safeTarget=allowed(retained.action)&&(retained.action==='CHECK_IN'||String(retained.attendance_id)===String(activeId()));
@@ -326,6 +448,10 @@
     if(current(lease))renderActions();
   }
   function options(items,label){return `<option value="">${escape(label)}</option>`+(items||[]).map(item=>`<option value="${escape(typeof item==='object'?item.id:item)}">${escape(typeof item==='object'?item.title||item.name||item.label:item)}</option>`).join('');}
+  function showAttendanceReceipt(message) {
+    openSheet('Attendance confirmed', `<p>${escape(message)}</p><div class="staff-sheet-actions">${button('staffAttendanceConfirmedClose', 'Done')}</div>`);
+    $('staffAttendanceConfirmedClose').onclick = close;
+  }
   function openCheckoutNote(attendanceId,attendance){
     if(!attendanceId){openSheet('Checkout recorded','<p>Your shift has ended. Open attendance history to add a summary.</p>');return;}
     if(!window.VoxelCheckoutSummary){openSheet('Checkout saved','<p>The summary could not load. Your checkout remains saved. Refresh and open Edit summary in attendance history.</p>'+button('staffSummaryUnavailableClose','Close','secondary-btn'));$('staffSummaryUnavailableClose').onclick=close;return;}
@@ -354,11 +480,16 @@
     const before=row.before||{},proposed=row.proposed||{};
     return `${row.correction_type==='MISSING_SESSION'?'<p>Original: no retained attendance session.</p>':`<p>Original: ${escape(formatInstant(before.clock_in))} — ${before.clock_out?escape(formatInstant(before.clock_out)):'Incomplete'} · ${escape(duration(before.break_minutes))} break</p>`}<p>Proposed: ${escape(formatInstant(proposed.clock_in))} — ${proposed.clock_out?escape(formatInstant(proposed.clock_out)):'Incomplete; review required'} · ${escape(duration(proposed.break_minutes))} break</p>${proposed.notes?`<p>Proposed notes: ${escape(proposed.notes)}</p>`:''}`;
   }
+  function historyLocations(row) {
+    const checkIn = window.VoxelAttendanceLocation?.mapLink?.(row.check_in_location, 'CHECK_IN');
+    const checkOut = window.VoxelAttendanceLocation?.mapLink?.(row.check_out_location, 'CHECK_OUT');
+    return `${checkIn ? `<p>Check-in location ${checkIn}</p>` : ''}${checkOut ? `<p>Check-out location ${checkOut}</p>` : ''}`;
+  }
   function renderHistory(){
     const sessions=history;
     const tabs=[['own','My records'],...((window.hasPermission?.('EDIT_TEAM_TIMESHEET')||window.hasPermission?.('APPROVE_TEAM_TIMESHEET'))||window.hasPermission?.('VIEW_TEAM_TIMESHEET')?[['team','Team attendance']]:[]),...(window.hasPermission?.('EDIT_ATTENDANCE')||window.hasPermission?.('VIEW_ALL_TIMESHEETS')||(window.hasPermission?.('EDIT_ALL_TIMESHEETS')||window.hasPermission?.('APPROVE_ALL_TIMESHEETS'))?[['all','All authorised']]:[])];
     const filters=`<div class="staff-history-filters"><label for="staffHistoryFrom">From<input id="staffHistoryFrom" type="date" value="${escape(historyFrom)}"></label><label for="staffHistoryTo">To<input id="staffHistoryTo" type="date" value="${escape(historyTo)}"></label>${historyScope!=='own'?`<label for="staffHistorySearch">Staff or department<input id="staffHistorySearch" type="search" value="${escape(historySearch)}" maxlength="120"></label><label for="staffHistorySessionStatus">Session status<select id="staffHistorySessionStatus">${['ALL','OPEN','COMPLETED','REVIEW_REQUIRED'].map(status=>`<option value="${status}" ${status===sessionStatus?'selected':''}>${status==='ALL'?'All sessions':status==='REVIEW_REQUIRED'?'Review required':status[0]+status.slice(1).toLowerCase()}</option>`).join('')}</select></label>`:''}<button type="button" class="secondary-btn" data-staff-history-filter>Apply filters</button></div>`;
-    $('staffAttendanceBody').innerHTML=`<div class="staff-history-tabs">${tabs.map(([scope,label])=>`<button type="button" class="${scope===historyScope?'primary-btn':'secondary-btn'}" data-staff-history-scope="${scope}" aria-pressed="${scope===historyScope}">${label}</button>`).join('')}</div><p class="staff-sheet-subtitle">Correction requests preserve original attendance until an authorised reviewer approves them.</p>${historyScope==='own'?'<button type="button" class="secondary-btn" data-vv-action-icon="add" id="staffRequestMissingSession" data-staff-missing-session>Request a missing shift</button>':''}${filters}${historyUserId&&historyScope!=='own'?`<p class="status-note">Employee #${escape(historyUserId)} <button type="button" class="staff-text-button" id="staffHistoryClearUser">Show all permitted staff</button></p>`:''}${historyMeta.summary?`<p class="staff-sheet-subtitle">${escape(historyMeta.summary.session_count)} sessions · ${escape(historyMeta.summary.open_count)} open · ${escape(historyMeta.summary.review_count)} needing review</p>`:''}${sessions.length?sessions.map(row=>`<article class="staff-session-card"><strong>${historyScope!=='own'?`${escape(row.staff_name||'Authorised staff member')}${row.staff_department?` · ${escape(row.staff_department)}`:''} · `:''}${escape(dateOnly(row.work_date))} · ${escape(duration(row.total_minutes))}</strong><p>${escape(formatInstant(row.clock_in))} — ${row.clock_out?escape(formatInstant(row.clock_out)):'Not clocked out'}</p><p>${escape(row.review_required?'Review required':row.attendance_status||'Recorded')}${row.review_reason?` · ${escape(String(row.review_reason).replaceAll('_',' ').toLowerCase())}`:''}${row.notes?` · ${escape(row.notes)}`:''}</p>${historyScope==='own'?`<div class="vv-action-toolbar"><button type="button" class="staff-text-button" data-vv-action-icon="correction" data-staff-correct-session="${escape(row.id)}">Request correction</button>${row.clock_out?`<button type="button" class="staff-text-button" data-vv-action-icon="edit" data-staff-session-note="${escape(row.id)}">Edit summary</button>`:''}</div>`:''}</article>`).join(''):'<p>No recorded sessions match these filters.</p>'}${historyPager(historyMeta,'sessions')}<div class="staff-home-card-heading"><h3>Correction requests</h3><select id="staffHistoryStatus" aria-label="Filter correction requests">${['ALL','PENDING','APPROVED','REJECTED'].map(status=>`<option value="${status}" ${status===historyStatus?'selected':''}>${status==='ALL'?'All statuses':status[0]+status.slice(1).toLowerCase()}</option>`).join('')}</select></div><div class="staff-correction-list">${corrections.length?corrections.map(row=>`<article class="staff-correction-item"><strong>${historyScope!=='own'&&row.staff_name?`${escape(row.staff_name)} · `:''}${escape(row.status||'Pending')}</strong><p>${escape(row.reason||'')}</p>${correctionDetails(row)}${row.decision_reason?`<p>Review: ${escape(row.decision_reason)}</p>`:''}${row.can_review===true?`<div class="staff-sheet-actions vv-action-toolbar"><button class="primary-btn" type="button" data-vv-action-icon="approve" data-staff-correction-review="${escape(row.id)}" data-decision="approve">Review approval</button><button class="secondary-btn" type="button" data-vv-action-icon="reject" data-staff-correction-review="${escape(row.id)}" data-decision="reject">Review rejection</button></div>`:''}</article>`).join(''):'<p class="staff-home-muted">No correction requests in this scope.</p>'}</div>${historyPager(correctionMeta,'corrections')}`;
+    $('staffAttendanceBody').innerHTML=`<div class="staff-history-tabs">${tabs.map(([scope,label])=>`<button type="button" class="${scope===historyScope?'primary-btn':'secondary-btn'}" data-staff-history-scope="${scope}" aria-pressed="${scope===historyScope}">${label}</button>`).join('')}</div><p class="staff-sheet-subtitle">Correction requests preserve original attendance until an authorised reviewer approves them.</p>${historyScope==='own'?'<button type="button" class="secondary-btn" data-vv-action-icon="add" id="staffRequestMissingSession" data-staff-missing-session>Request a missing shift</button>':''}${filters}${historyUserId&&historyScope!=='own'?`<p class="status-note">Employee #${escape(historyUserId)} <button type="button" class="staff-text-button" id="staffHistoryClearUser">Show all permitted staff</button></p>`:''}${historyMeta.summary?`<p class="staff-sheet-subtitle">${escape(historyMeta.summary.session_count)} sessions · ${escape(historyMeta.summary.open_count)} open · ${escape(historyMeta.summary.review_count)} needing review</p>`:''}${sessions.length?sessions.map(row=>`<article class="staff-session-card"><strong>${historyScope!=='own'?`${escape(row.staff_name||'Authorised staff member')}${row.staff_department?` · ${escape(row.staff_department)}`:''} · `:''}${escape(dateOnly(row.work_date))} · ${escape(duration(row.total_minutes))}</strong><p>${escape(formatInstant(row.clock_in))} — ${row.clock_out?escape(formatInstant(row.clock_out)):'Not clocked out'}</p>${historyLocations(row)}<p>${escape(row.review_required?'Review required':row.attendance_status||'Recorded')}${row.review_reason?` · ${escape(String(row.review_reason).replaceAll('_',' ').toLowerCase())}`:''}${row.notes?` · ${escape(row.notes)}`:''}</p>${historyScope==='own'?`<div class="vv-action-toolbar"><button type="button" class="staff-text-button" data-vv-action-icon="correction" data-staff-correct-session="${escape(row.id)}">Request correction</button>${row.clock_out?`<button type="button" class="staff-text-button" data-vv-action-icon="edit" data-staff-session-note="${escape(row.id)}">Edit summary</button>`:''}</div>`:''}</article>`).join(''):'<p>No recorded sessions match these filters.</p>'}${historyPager(historyMeta,'sessions')}<div class="staff-home-card-heading"><h3>Correction requests</h3><select id="staffHistoryStatus" aria-label="Filter correction requests">${['ALL','PENDING','APPROVED','REJECTED'].map(status=>`<option value="${status}" ${status===historyStatus?'selected':''}>${status==='ALL'?'All statuses':status[0]+status.slice(1).toLowerCase()}</option>`).join('')}</select></div><div class="staff-correction-list">${corrections.length?corrections.map(row=>`<article class="staff-correction-item"><strong>${historyScope!=='own'&&row.staff_name?`${escape(row.staff_name)} · `:''}${escape(row.status||'Pending')}</strong><p>${escape(row.reason||'')}</p>${correctionDetails(row)}${row.decision_reason?`<p>Review: ${escape(row.decision_reason)}</p>`:''}${row.can_review===true?`<div class="staff-sheet-actions vv-action-toolbar"><button class="primary-btn" type="button" data-vv-action-icon="approve" data-staff-correction-review="${escape(row.id)}" data-decision="approve">Review approval</button><button class="secondary-btn" type="button" data-vv-action-icon="reject" data-staff-correction-review="${escape(row.id)}" data-decision="reject">Review rejection</button></div>`:''}</article>`).join(''):'<p class="staff-home-muted">No correction requests in this scope.</p>'}</div>${historyPager(correctionMeta,'corrections')}`;
     if($('staffHistoryClearUser'))$('staffHistoryClearUser').onclick=()=>{historyUserId='';openHistory(historyScope);};
     if(correctionMeta.unavailable){$('staffHistoryStatus')?.parentElement.remove();$('staffAttendanceBody').querySelector('.staff-correction-list')?.remove();}
     else $('staffHistoryStatus').onchange=()=>{historyStatus=$('staffHistoryStatus').value;openHistory(historyScope,{sessionPage:historyMeta.page||1});};
@@ -423,7 +554,7 @@
     window.addEventListener('vv:avatar-auth-required',()=>boundary());
     window.addEventListener('vv:avatar-profile',event=>{const id=event.detail?.profile?.id;if(!Number.isSafeInteger(Number(id))||Number(id)<1)return;if(identity&&String(identity.id)!==String(id))boundary();else if(!identity&&!identityPromise&&!loading){clearTimeout(boundaryTimer);boundaryTimer=setTimeout(()=>{void refresh();},0);}});
     window.addEventListener('pagehide',()=>boundary({refreshAgain:false}));
-    window.addEventListener('pageshow',()=>{void refresh();void acceptCameraIntent();});window.addEventListener('focus',()=>{void refresh();});document.addEventListener('visibilitychange',()=>{stopClock();if(!document.hidden)void refresh();});window.addEventListener('online',()=>{stopClock();void refresh();});
+    window.addEventListener('pageshow',()=>{void refresh();void acceptCameraIntent();});window.addEventListener('focus',()=>{void refresh();});document.addEventListener('visibilitychange',()=>{stopClock();if(document.hidden)attendanceLocation=null;else void refresh();});window.addEventListener('online',()=>{stopClock();void refresh();});
   }
   const oldProfile=window.renderStaffProfile;if(typeof oldProfile==='function')window.renderStaffProfile=function(){void refresh();};
   window.refreshStaffSession=verifyIdentity;

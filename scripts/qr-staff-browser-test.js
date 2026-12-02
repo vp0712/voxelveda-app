@@ -3,6 +3,7 @@
 // Real UI assets and browser storage. Every HTTP request is intercepted locally.
 // Run from the app checkout with Playwright available (VV_BROWSER_MODULE_PATH is optional).
 const assert = require('node:assert/strict');
+const { readFile } = require('node:fs/promises');
 const path = require('node:path');
 const { createCanvas, loadImage } = require('@napi-rs/canvas');
 const jsQR = require('jsqr');
@@ -17,6 +18,8 @@ const portal = 'https://app.voxelveda.com';
 const challenge = 'a'.repeat(64);
 const code = 'c'.repeat(43);
 const token = 'current-fixture-token';
+const locationSample = { latitude: -37.8136, longitude: 144.9631, accuracy: 14 };
+const checkOutLocation = { latitude: -37.815, longitude: 144.943, accuracy: 20 };
 const displayIntervalMs = 30_000;
 const displayStart = Date.parse('2026-11-27T12:00:00.000Z');
 const displaySlot = time => Math.floor(time / displayIntervalMs);
@@ -32,6 +35,8 @@ class AttendanceFixture {
     this.linked = false;
     this.working = false;
     this.legacyCallback = false;
+    this.locationRequired = false;
+    this.expectedLocation = locationSample;
     this.nextFault = null;
     this.displayTime = displayStart;
     this.confirmations = [];
@@ -44,7 +49,8 @@ class AttendanceFixture {
     return {
       ...normalSession, status: this.working ? 'WORKING' : 'NOT_STARTED',
       action: this.working ? 'CHECK_OUT' : 'CHECK_IN',
-      attendance_id: this.working ? 721 : null
+      attendance_id: this.working ? 721 : null,
+      location_required: this.locationRequired
     };
   }
 
@@ -71,6 +77,7 @@ class AttendanceFixture {
         return route.fulfill({ body: image.buffer, contentType: 'image/png' });
       }
       if (origin === portal && pathname === '/attendance/link-phone') return serve(views + 'approve.html');
+      if (origin === qr && pathname === '/qr-staff/attendance-location.js') return serve('public/attendance-location.js');
       if (/^\/qr-staff\/(site\.css|staff\.js|approve\.js|display\.js)$/.test(pathname)) return serve('views' + pathname);
       if (pathname === '/logo.png') return serve('public/logo.png');
       if (origin === qr && pathname === '/qr-api/session') return json(this.linked ? this.session() : { linked: false });
@@ -115,6 +122,13 @@ class AttendanceFixture {
               assert.equal(body.qr_proof, 'browser-fixture-proof');
             }
             assert.match(body.request_id, /^[0-9a-f-]{36}$/i);
+            if (this.locationRequired) {
+              const { captured_at, ...position } = body.location;
+              assert.deepEqual(position, this.expectedLocation);
+              assert.equal(new Date(captured_at).toISOString(), captured_at);
+            } else {
+              assert.equal(Object.hasOwn(body, 'location'), false);
+            }
             this.confirmations.push(body);
             const fault = this.nextFault;
             this.nextFault = null;
@@ -191,16 +205,23 @@ async function test() {
     headless: true, ...(process.env.VV_CHROMIUM_PATH ? { executablePath: process.env.VV_CHROMIUM_PATH } : {})
   });
   try {
-    const context = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, serviceWorkers: 'block' });
     const fixture = new AttendanceFixture();
-    await context.route('**/*', async route => {
-      try { await fixture.respond(route); }
-      catch (error) {
-        fixture.unexpected.push(String(error));
-        await route.fulfill({ status: 500, body: 'Browser fixture error' }).catch(() => {});
-      }
-    });
-    await verifyDisplayRotation(context, fixture);
+    async function createContext() {
+      const context = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, serviceWorkers: 'block' });
+      await context.route('**/*', async route => {
+        try { await fixture.respond(route); }
+        catch (error) {
+          fixture.unexpected.push(String(error));
+          await route.fulfill({ status: 500, body: 'Browser fixture error' }).catch(() => {});
+        }
+      });
+      return context;
+    }
+    const displayContext = await createContext();
+    try { await verifyDisplayRotation(displayContext, fixture); }
+    finally { await displayContext.close(); }
+
+    const context = await createContext();
     const page = await context.newPage();
     page.on('pageerror', error => fixture.unexpected.push(String(error)));
     page.setDefaultTimeout(6000);
@@ -327,8 +348,158 @@ async function test() {
     assert.equal(fixture.confirmations.at(-1).request_id, remoteCheckout.request_id);
     assert.deepEqual(await pending(), []);
     assert.equal(fixture.receipts.size, 4);
+
+    fixture.locationRequired = true;
+    await context.setGeolocation(locationSample);
+    await page.addInitScript(() => {
+      const geolocation = navigator.geolocation;
+      const getPosition = geolocation.getCurrentPosition.bind(geolocation);
+      const realNow = Date.now.bind(Date);
+      window.locationRequests = 0;
+      window.locationClockOffset = 0;
+      Date.now = () => realNow() + window.locationClockOffset;
+      geolocation.getCurrentPosition = (onPosition, ...args) => {
+        window.locationRequests++;
+        return getPosition(position => {
+          if (window.backgroundDuringCapture) {
+            window.backgroundDuringCapture = false;
+            Object.defineProperty(document, 'hidden', { configurable: true, value: true });
+            document.dispatchEvent(new Event('visibilitychange'));
+            delete document.hidden;
+            document.dispatchEvent(new Event('visibilitychange'));
+          }
+          onPosition(position);
+        }, ...args);
+      };
+    });
+    const cdp = await context.newCDPSession(page);
+    const { targetInfo } = await cdp.send('Target.getTargetInfo');
+    const setLocationPermission = setting => cdp.send('Browser.setPermission', {
+      permission: { name: 'geolocation' }, setting, origin: qr,
+      browserContextId: targetInfo.browserContextId
+    });
+    const remoteScanCount = countPosts('/qr-api/remote/scan');
+    const remoteConfirmCount = countPosts('/qr-api/remote/confirm');
+    const locationRequests = () => page.evaluate(() => window.locationRequests);
+    const locationPermission = () => page.evaluate(async () => (await navigator.permissions.query({ name: 'geolocation' })).state);
+    const consent = page.getByRole('dialog', { name: 'Location required' });
+    await setLocationPermission('denied');
+    await page.goto(remote);
+    await consent.waitFor();
+    assert.equal(await locationRequests(), 0);
+    await click('Share location');
+    await page.waitForFunction(() => /location access was denied/i.test(document.querySelector('#locationPromptMessage')?.textContent || ''));
+    assert.equal(await locationRequests(), 1);
+    assert.equal(await page.getByRole('button', { name: 'Check in', exact: true }).count(), 0);
+    assert.equal(countPosts('/qr-api/remote/scan'), remoteScanCount);
+    assert.equal(countPosts('/qr-api/remote/confirm'), remoteConfirmCount);
+    assert.equal(fixture.receipts.size, 4);
+
+    await setLocationPermission('granted');
+    await page.reload();
+    await consent.waitFor();
+    assert.equal(await locationPermission(), 'granted');
+    assert.equal(await locationRequests(), 0);
+    await click('Cancel');
+    await consent.waitFor({ state: 'hidden' });
+    await title('Attendance unavailable');
+    assert.equal(await locationRequests(), 0);
+    assert.equal(countPosts('/qr-api/remote/scan'), remoteScanCount);
+    assert.equal(countPosts('/qr-api/remote/confirm'), remoteConfirmCount);
+    assert.equal(fixture.receipts.size, 4);
+
+    await page.goto(remote);
+    await consent.waitFor();
+    assert.equal(await locationPermission(), 'granted');
+    assert.equal(await locationRequests(), 0);
+
+    // A result started before backgrounding is discarded even if it arrives after the tab is visible again.
+    await page.evaluate(() => { window.backgroundDuringCapture = true; });
+    await click('Share location');
+    await page.waitForFunction(() => /keep this attendance page open/i.test(document.querySelector('#locationPromptMessage')?.textContent || ''));
+    assert.equal(await locationRequests(), 1);
+    assert.equal(countPosts('/qr-api/remote/scan'), remoteScanCount);
+    assert.equal(countPosts('/qr-api/remote/confirm'), remoteConfirmCount);
+    assert.deepEqual(await pending(), []);
+
+    await click('Share location');
+    await title('Check in');
+    assert.equal(await locationRequests(), 2);
+    assert.equal(countPosts('/qr-api/remote/scan'), remoteScanCount + 1);
+    assert.equal(countPosts('/qr-api/remote/confirm'), remoteConfirmCount);
+    assert.equal(fixture.receipts.size, 4);
+    await click('Check in');
+    await title('Checked in');
+    assert.equal(await locationRequests(), 2);
+    assert.equal(countPosts('/qr-api/remote/confirm'), remoteConfirmCount + 1);
+    assert.deepEqual(await pending(), []);
+    assert.equal(fixture.receipts.size, 5);
+
+    fixture.expectedLocation = checkOutLocation;
+    await context.setGeolocation(checkOutLocation);
+    const workplaceScanCount = countPosts('/qr-api/scan');
+    const workplaceConfirmCount = countPosts('/qr-api/confirm');
+    await scan(token);
+    await consent.waitFor();
+    assert.equal(await locationPermission(), 'granted');
+    assert.equal(await locationRequests(), 0);
+    assert.equal(countPosts('/qr-api/scan'), workplaceScanCount);
+    await click('Share location');
+    await title('Check out');
+    assert.equal(await locationRequests(), 1);
+    assert.equal(countPosts('/qr-api/scan'), workplaceScanCount + 1);
+    assert.equal(countPosts('/qr-api/confirm'), workplaceConfirmCount);
+
+    // An expired position must return to consent without another browser location request or attendance write.
+    await page.evaluate(() => { window.locationClockOffset = 46_000; });
+    await click('Check out');
+    await consent.waitFor();
+    assert.equal(await locationRequests(), 1);
+    assert.equal(countPosts('/qr-api/confirm'), workplaceConfirmCount);
+    assert.equal(fixture.receipts.size, 5);
+    assert.deepEqual(await pending(), []);
+
+    await page.evaluate(() => { window.locationClockOffset = 0; });
+    await click('Share location');
+    await title('Check out');
+    assert.equal(await locationRequests(), 2);
+    assert.equal(countPosts('/qr-api/confirm'), workplaceConfirmCount);
+    await click('Check out');
+    await title('Checked out');
+    assert.equal(await locationRequests(), 2);
+    assert.equal(countPosts('/qr-api/confirm'), workplaceConfirmCount + 1);
+    assert.equal(fixture.receipts.size, 6);
+    assert.deepEqual(await pending(), []);
+
+    // Older webviews can still open and dismiss the consent prompt without native showModal.
+    await page.addInitScript(() => { HTMLDialogElement.prototype.showModal = undefined; });
+    await scan(token);
+    await consent.and(page.locator('.dialog-fallback[open]')).waitFor();
+    await click('Cancel');
+    await consent.waitFor({ state: 'hidden' });
+    await title('Scan the workplace QR');
+    assert.equal(await locationRequests(), 0);
+    assert.equal(countPosts('/qr-api/confirm'), workplaceConfirmCount + 1);
+    assert.equal(fixture.receipts.size, 6);
+
+    // A cached QR shell from before the modal was added must still allow explicit sharing and confirmation.
+    await page.route(url => url.origin === qr && url.pathname === '/a', async route => {
+      const html = await readFile(path.join(rootDir, views, 'index.html'), 'utf8');
+      await route.fulfill({ body: html.replace(/<dialog\b[^>]*>[\s\S]*?<\/dialog>/, ''), contentType: 'text/html' });
+    }, { times: 1 });
+    await scan(token);
+    await title('Location required');
+    assert.equal(await page.locator('#locationPrompt').count(), 0);
+    assert.equal(await locationRequests(), 0);
+    await click('Share location');
+    await title('Check in');
+    assert.equal(await locationRequests(), 1);
+    assert.equal(countPosts('/qr-api/confirm'), workplaceConfirmCount + 1);
+    await click('Check in');
+    await title('Checked in');
+    assert.equal(fixture.receipts.size, 7);
     assert.deepEqual(fixture.unexpected, []);
-    console.log('PASS: mobile Chromium decoded two public QR codes across a 30-second rollover and verified pairing, workplace and remote confirmation, retry recovery, unlink and revocation with simulated API endpoints.');
+    console.log('PASS: mobile Chromium verified QR rotation, pairing, workplace and remote attendance, retries, revocation, per-punch location consent, background capture invalidation, and both dialog fallbacks.');
   } finally {
     await browser.close();
   }

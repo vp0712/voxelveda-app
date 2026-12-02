@@ -11,6 +11,11 @@ const STATEMENTS = [
     response_json LONGTEXT NOT NULL, created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     UNIQUE KEY uniq_attendance_action_request(user_id,request_id), INDEX idx_attendance_receipt_session(attendance_id,created_at)
   ) ENGINE=InnoDB`,
+  `CREATE TABLE IF NOT EXISTS attendance_punch_gps (
+    attendance_id INT NOT NULL, user_id INT NOT NULL, action ENUM('CHECK_IN','CHECK_OUT') NOT NULL,
+    punched_at DATETIME NOT NULL, latitude DECIMAL(9,6) NOT NULL, longitude DECIMAL(9,6) NOT NULL,
+    PRIMARY KEY (attendance_id,action)
+  ) ENGINE=InnoDB`,
   `CREATE TABLE IF NOT EXISTS attendance_break_intervals (
     id BIGINT AUTO_INCREMENT PRIMARY KEY, attendance_id INT NOT NULL, user_id INT NOT NULL,
     started_at DATETIME NOT NULL, ended_at DATETIME NULL,
