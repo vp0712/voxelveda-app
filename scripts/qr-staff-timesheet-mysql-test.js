@@ -18,11 +18,16 @@ if (process.env.REPAIR_DB_TEST !== 'true' || process.env.NODE_ENV !== 'test' ||
 const appHost = 'app.voxelveda.com';
 const qrHost = 'qr.voxelveda.com';
 const remote = process.argv.includes('--remote');
+const locate = process.argv.includes('--location');
+const checkInLocation = { latitude: 0, longitude: 10.123456 };
+const checkOutLocation = { latitude: -37.8136, longitude: 144.9631 };
+const reopenedCheckOutLocation = { latitude: -37.8, longitude: 0 };
 Object.assign(process.env, {
   PUBLIC_APP_URL: 'https://' + appHost,
   ALLOWED_ORIGINS: 'https://' + appHost,
   QR_STAFF_ORIGIN: 'https://' + qrHost,
   QR_STAFF_EMIT: 'true',
+  ATTENDANCE_LOCATION_REQUIRED: String(locate),
   JWT_SECRET: crypto.randomBytes(48).toString('hex'),
   SHIFT_QR_SIGNING_KEY: crypto.randomBytes(48).toString('hex')
 });
@@ -62,6 +67,7 @@ function readCookie(response, name) {
   assert(field, 'Expected ' + name + ' cookie');
   return field.split(';')[0];
 }
+const privateLocationKeys = /"(?:location_address|check_in_location|check_out_location|latitude|longitude|accuracy|captured_at)"/;
 
 async function main() {
   const [[connected]] = await pool.query('SELECT DATABASE() AS db');
@@ -96,7 +102,7 @@ async function main() {
     const device = readCookie(finish, '__Host-vv_qr_staff');
     assert.equal(ok(await request(port, qrHost, '/qr-api/session', device)).staff_id, id);
 
-    async function punch(expected) {
+    async function punch(expected, point) {
       const code = new URL(remote ? '/remote' : qr.createSiteToken().qr_data, 'https://' + qrHost);
       assert.equal(code.hostname, qrHost);
       assert.equal((await request(port, qrHost, code.pathname + code.search, device)).status, 200);
@@ -106,19 +112,35 @@ async function main() {
       const scan = ok(await qrPost(source + 'scan', site, device));
       assert.equal(scan.action, expected);
       const body = { ...site, action: expected, attendance_id: scan.attendance_id, qr_proof: scan.qr_proof, request_id: crypto.randomUUID() };
+      if (locate) {
+        const denied = await qrPost(source + 'confirm', body, device);
+        assert.equal(denied.status, 422, denied.data?.code);
+        assert.equal(denied.data.code, 'ATTENDANCE_LOCATION_REQUIRED');
+        const stale = await qrPost(source + 'confirm', {
+          ...body, location: { ...point, accuracy: 50, captured_at: new Date(Date.now() - 300000).toISOString() }
+        }, device);
+        assert.equal(stale.status, 422);
+        assert.equal(stale.data.code, 'ATTENDANCE_LOCATION_STALE');
+        body.location = { ...point, accuracy: 50, captured_at: new Date().toISOString() };
+      }
       const responses = await Promise.all([qrPost(source + 'confirm', body, device), qrPost(source + 'confirm', body, device)]);
       const receipt = ok(responses[0]).receipt;
       assert.deepEqual(ok(responses[1]).receipt, receipt);
+      if (locate) {
+        assert.doesNotMatch(JSON.stringify(receipt), privateLocationKeys);
+        const { location, ...retry } = body;
+        assert.deepEqual(ok(await qrPost(source + 'confirm', retry, device)).receipt, receipt);
+      }
       const result = ok(await qrPost('reconcile', { request_id: body.request_id }, device));
       assert.equal(result.found, true);
       assert.deepEqual(result.receipt, receipt);
       return receipt;
     }
 
-    const first = await punch('CHECK_IN');
+    const first = await punch('CHECK_IN', checkInLocation);
     assert.equal(ok(await request(port, qrHost, '/qr-api/session', device)).action, 'CHECK_OUT');
     await wait(61000);
-    const last = await punch('CHECK_OUT');
+    const last = await punch('CHECK_OUT', checkOutLocation);
     assert.equal(first.attendance_id, last.attendance_id);
     assert(Date.parse(last.saved_at) > Date.parse(first.saved_at));
     const weekStart = DateTime.fromISO(first.saved_at, { setZone: true })
@@ -133,12 +155,54 @@ async function main() {
     const [[receipts]] = await pool.query('SELECT COUNT(*) AS count FROM attendance_action_receipts WHERE user_id=?', [id]);
     assert.equal(entries.count, 1);
     assert.equal(receipts.count, 2);
+    if (locate) {
+      const [locations] = await pool.query(`SELECT action,latitude,longitude,DATE_FORMAT(punched_at,'%Y-%m-%dT%H:%i:%s') AS stamped
+        FROM attendance_punch_gps WHERE attendance_id=? AND user_id=? ORDER BY action`, [first.attendance_id, id]);
+      assert.deepEqual(locations.map(row => ({
+        action: row.action, point: { latitude: Number(row.latitude), longitude: Number(row.longitude) }, stamp: row.stamped
+      })), [
+        { action: 'CHECK_IN', point: checkInLocation, stamp: first.saved_at.slice(0, 19) },
+        { action: 'CHECK_OUT', point: checkOutLocation, stamp: last.saved_at.slice(0, 19) }
+      ]);
+      const own = ok(await request(port, appHost, '/api/attendance/today', portalCookie));
+      assert.equal(own.location_required, true);
+      const mine = ok(await request(port, appHost, '/api/attendance/my', portalCookie));
+      const mySession = mine.attendance.find(row => Number(row.id) === first.attendance_id);
+      const detail = ok(await request(port, appHost, '/api/attendance/timesheets/' + weekly.timesheet.id, portalCookie));
+      const detailSession = detail.summary.records.find(row => Number(row.id) === first.attendance_id);
+      const readHistory = async () => ok(await request(port, appHost, '/api/attendance/sessions?scope=own', portalCookie))
+        .sessions.find(row => Number(row.id) === first.attendance_id);
+      for (const session of [rows[0], mySession, detailSession, await readHistory()]) {
+        assert.deepEqual(session.check_in_location, checkInLocation);
+        assert.deepEqual(session.check_out_location, checkOutLocation);
+        assert.doesNotMatch(JSON.stringify(session), /"(?:accuracy|captured_at)"/);
+      }
+      assert.equal((await request(port, appHost, '/api/attendance/sessions?scope=all', portalCookie)).status, 403);
+      const [savedReceipts] = await pool.query('SELECT response_json FROM attendance_action_receipts WHERE user_id=?', [id]);
+      assert(savedReceipts.every(row => !privateLocationKeys.test(row.response_json)));
+
+      // Simulate the stored timestamp changes of an authorized correction on this one fixture row.
+      await pool.query('UPDATE staff_attendance SET clock_out=DATE_SUB(clock_out,INTERVAL 1 SECOND) WHERE id=? AND user_id=?', [first.attendance_id, id]);
+      const edited = await readHistory();
+      assert.deepEqual(edited.check_in_location, checkInLocation);
+      assert.equal(edited.check_out_location ?? null, null);
+      await pool.query('UPDATE staff_attendance SET clock_out=NULL WHERE id=? AND user_id=?', [first.attendance_id, id]);
+      assert.equal((await readHistory()).check_out_location ?? null, null);
+      await wait(1100);
+      const reopened = await punch('CHECK_OUT', reopenedCheckOutLocation);
+      assert.equal(reopened.attendance_id, first.attendance_id);
+      const current = await readHistory();
+      assert.deepEqual(current.check_in_location, checkInLocation);
+      assert.deepEqual(current.check_out_location, reopenedCheckOutLocation);
+      assert.deepEqual(ok(await qrPost('reconcile', { request_id: last.request_id }, device)).receipt, last);
+    }
 
     ok(await request(port, appHost, '/attendance/phones/revoke-all', portalCookie, {}));
     assert.equal(ok(await request(port, qrHost, '/qr-api/session', device)).linked, false);
     const revoked = remote ? await qrPost('remote/scan', {}, device) : await qrPost('scan', { token: qr.createSiteToken().token }, device);
     assert.equal(revoked.status, 401);
     console.log('PASS real HTTP phone linking, two confirmed actions, concurrent retries, receipt reconciliation, weekly verified minutes and revocation.');
+    if (locate) console.log('PASS required GPS, private receipts, scoped timesheet locations, edited timestamps and checkout after reopening.');
   } finally {
     await new Promise(resolve => server.close(resolve));
   }

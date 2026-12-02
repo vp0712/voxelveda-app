@@ -3,6 +3,7 @@ const pool=require('../config/db');
 const {ensureAttendanceMobileSchema}=require('./attendanceMobileSchema');
 const attendanceTime=require('./attendanceTimeService');
 const qr=require('./attendanceQrService');
+const location=require('./attendanceLocationService');
 const p=require('./attendanceMobilePolicy');
 const {logAudit}=require('./auditService');
 const {hasAnyPermission}=require('./authorizationService');
@@ -56,11 +57,14 @@ async function resolveQr({user,input,remoteDeviceId=null,now=new Date()}){
 }
 async function performAction({user,input,req,now,requireSiteScan=false,phoneDeviceId=null,remoteQr=false}){
  const phoneAction=requireSiteScan||remoteQr;
- const auditSource=remoteQr?{qr_source:'PUBLIC_ATTENDANCE_QR'}:{};
  const userId=p.actor(user),requestId=p.requestId(input.request_id),action=String(input.action||'').toUpperCase();if(!ACTIONS.has(action))throw p.fail('Choose an explicit attendance action.','ATTENDANCE_ACTION_INVALID');
  const attendanceId=action==='CHECK_IN'?null:p.positiveId(input.attendance_id),notes=noteFields(input);
  if(action!=='CHECK_OUT'&&(notes.task_id||notes.category_id||notes.category||notes.notes))throw p.fail('Shift notes and task details belong to check-out.','ATTENDANCE_NOTE_ACTION_INVALID');
- const payloadHash=p.hash({action,attendance_id:attendanceId,...notes});await ensureAttendanceMobileSchema();const db=await pool.getConnection();let response;
+ const payloadHash=p.hash({action,attendance_id:attendanceId,...notes});
+ const needsLocation=location.locationRequired()&&(action==='CHECK_IN'||action==='CHECK_OUT');
+ const validateProof=at=>qr.validateActionProof({token:input.qr_proof||input.shift_qr_token,userId,action,attendanceId,remoteDeviceId:remoteQr?phoneDeviceId:null,now:at});
+ await ensureAttendanceMobileSchema();
+ const db=await pool.getConnection();let response;
  try{
   await db.beginTransaction();const [[account]]=await db.query('SELECT id,name,active,deleted_at FROM users WHERE id=? FOR UPDATE',[userId]);if(!account||!Number(account.active)||account.deleted_at)throw p.fail('Your staff account is unavailable.','ATTENDANCE_ACCOUNT_UNAVAILABLE',403);
   if (phoneAction) await require('../services/qrPhoneService').authorizeAction(db, userId, phoneDeviceId);
@@ -70,7 +74,9 @@ async function performAction({user,input,req,now,requireSiteScan=false,phoneDevi
   if (requireSiteScan) qr.validateSiteToken(input.site_token, actionNow);
   const bypass = !phoneAction && await p.qrBypass(db, userId);
   let proof;
-  if(['CHECK_IN','CHECK_OUT'].includes(action)&&!bypass)proof=qr.validateActionProof({token:input.qr_proof||input.shift_qr_token,userId,action,attendanceId,remoteDeviceId:remoteQr?phoneDeviceId:null,now:actionNow});
+  if(['CHECK_IN','CHECK_OUT'].includes(action)&&!bypass)proof=validateProof(actionNow);
+  const point=needsLocation?location.validateCapture(input.location,actionNow):null;
+  const auditSource={...(remoteQr?{qr_source:'PUBLIC_ATTENDANCE_QR'}:{}),...(point?{location_recorded:true}:{})};
   let session,unchanged=false;
   if(action==='CHECK_IN'){
    if(active){session=active;unchanged=true;}
@@ -112,7 +118,10 @@ async function performAction({user,input,req,now,requireSiteScan=false,phoneDevi
    }
   }
   if(action==='CHECK_IN'&&!unchanged)await logAudit(db,{...p.auditMeta(user,req),action,recordId:session.id,newValue:{...p.publicAttendance(session),qr_bypass:bypass,...auditSource,request_id:requestId}});
-  if(!unchanged)await notifyAttendanceAction(db,account,session,action,requestId);
+  if(!unchanged){
+   if(point||action==='CHECK_OUT')await location.recordPunchLocation(db,{attendanceId:session.id,userId,action,punchedAt:sqlNow,point});
+   await notifyAttendanceAction(db,account,session,action,requestId);
+  }
   response={request_id:requestId,action,attendance_id:Number(session.id),attendance:p.publicAttendance(session),unchanged,existing:false};
   await db.query('INSERT INTO attendance_action_receipts(user_id,request_id,action,attendance_id,payload_sha256,response_json) VALUES(?,?,?,?,?,?)',[userId,requestId,action,session.id,payloadHash,JSON.stringify(response)]);
   await db.commit();

@@ -83,7 +83,7 @@ function resetState() {
       linked_record_id: String(index + 1), action_url: index === 0 ? '/portal/staff?view=tasks' : null,
       is_read: index > 23 ? 1 : 0, created_at: new Date(Date.now() - index * 60000).toISOString()
     })),
-    attendance: null, summaryOptions:{tasks:[],categories:[]}, summaryReceipts:new Map(), actionResults: new Map(), receiptRequests: [], timeline: [], breakStart: null,
+    attendance: null, locationRequired: false, summaryOptions:{tasks:[],categories:[]}, summaryReceipts:new Map(), actionResults: new Map(), receiptRequests: [], timeline: [], breakStart: null,
     serverNow: new Date('2026-10-13T00:00:00Z'), loseNextActionReply: false, corrections: [], correctionRequests: [], qrValidationRequests: [], delayedReplies: new Map(), directoryPhotoRequests: []
   };
 }
@@ -98,7 +98,7 @@ function attendanceState(state, userId = 9401) {
     company_timezone: 'Australia/Sydney', work_date: '2026-10-13', server_time: state.serverNow.toISOString(),
     summary: { first_check_in: row?.clock_in || null, latest_check_out: row?.clock_out || null, break_recording_status: row ? 'RECORDED' : 'NOT_RECORDED', recorded_break_session_count: row ? 1 : 0, worked_minutes: row?.clock_out ? row.total_minutes : 0, live_worked_minutes: live, recorded_break_minutes: row?.break_minutes || 0, live_break_minutes: ongoingBreak, session_count: row ? 1 : 0, eligible_session_count: row?.clock_out ? 1 : 0, duplicate_session_count: 0, review_required: false },
     timeline: row ? state.timeline.map(event => ({ ...event, verification_status: 'VERIFIED' })) : [], next_roster: null, tasks: [], categories: [], qr_required: !identities.get(userId)?.permissions?.includes('attendance_qr_bypass'),
-    allowed_actions: open ? ['CHECK_OUT', onBreak ? 'BREAK_END' : 'BREAK_START'] : ['CHECK_IN'],
+    allowed_actions: open ? ['CHECK_OUT', onBreak ? 'BREAK_END' : 'BREAK_START'] : ['CHECK_IN'], location_required: state.locationRequired,
     break_policy: { mode: 'RECORDED_ACTUAL', automatic_deduction: false }, reporting_basis: 'WHOLE_SHIFT_LOCAL_START_DATE', review_issues: [] };
 }
 function holdNextReply(state, endpoint, userId) {
@@ -123,7 +123,10 @@ async function makeServer(publicDirectory, photo, configure) {
   if(configure)await configure(app,{auth,pageAuth,authController,nativeMfaController,brand,identities,sessions});
   app.get('/login', (_req, res) => res.type('html').send('<!doctype html><title>Synthetic fixture sign in</title><h1>Sign in</h1>'));
   for (const [route, file] of [['/portal/staff', 'staff-dashboard.html'], ['/profile', 'profile.html'], ['/admin', 'admin-dashboard.html']]) {
-    app.get(route, pageAuth(), (_req, res) => res.set('Cache-Control', 'private, no-store').type('html').send(pageBrand.injectGlobalBrand(fs.readFileSync(path.join(publicDirectory, file), 'utf8'))));
+    app.get(route, pageAuth(), (_req, res) => {
+      if (route === '/portal/staff' && state.locationRequired) res.set('Permissions-Policy', 'camera=(self), microphone=(), geolocation=(self), payment=()');
+      res.set('Cache-Control', 'private, no-store').type('html').send(pageBrand.injectGlobalBrand(fs.readFileSync(path.join(publicDirectory, file), 'utf8')));
+    });
   }
   app.get('/synthetic-fixtures/avatar-observer', pageAuth(), (_req, res) => res.set('Cache-Control', 'private, no-store').type('html').send(`<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Synthetic avatar observer fixture</title><script src="/profile-avatar.js" defer></script></head><body>
     <h1>Synthetic authorised directory component fixture</h1><p>Every account and photo outcome on this fixture is synthetic.</p>
@@ -188,7 +191,7 @@ async function makeServer(publicDirectory, photo, configure) {
     state.qrValidationRequests.push({ action: req.body.action, user_id: Number(req.user.id) });
     try {
       qr.validateSiteToken(req.body.token, now);
-      return res.json(qr.createActionProof({ userId: Number(req.user.id), action: req.body.action, attendanceId: req.body.attendance_id ?? null, priorAttendanceId: state.attendance?.id ?? null, siteToken: req.body.token, now }));
+      return deliverReply(state, req, res, qr.createActionProof({ userId: Number(req.user.id), action: req.body.action, attendanceId: req.body.attendance_id ?? null, priorAttendanceId: state.attendance?.id ?? null, siteToken: req.body.token, now }));
     } catch (error) {
       return res.set('X-Fixture-Expected', 'QR_REJECTED').status(error.statusCode || 403).json({ message: error.message, code: error.code, fields: error.fields, qr_required: true });
     }
@@ -602,6 +605,127 @@ async function verifyCameraUrlIntent(browser,fixture){
   return results;
 }
 
+async function verifyStaffLocationPrompts(browser, fixture) {
+  Object.assign(fixture.state, resetState(), { locationRequired: true });
+  const arrival = { latitude: -37.8136, longitude: 144.9631, accuracy: 14 };
+  const departure = { latitude: -37.8197, longitude: 144.9834, accuracy: 18 };
+  const context = await browser.newContext({ viewport: { width: 390, height: 844 }, geolocation: arrival });
+  context.setDefaultTimeout(12000);
+  await context.grantPermissions(['geolocation'], { origin: fixture.origin });
+  await context.addCookies([{ name: 'vv_session', value: userSession(9402), url: fixture.origin, httpOnly: true, sameSite: 'Lax' }]);
+  const page = await context.newPage(), errors = [];
+  page.on('pageerror', error => errors.push(error.message));
+  try {
+    await page.addInitScript(() => {
+      const geolocation = navigator.geolocation;
+      const getPosition = geolocation.getCurrentPosition.bind(geolocation);
+      const realNow = Date.now.bind(Date);
+      const location = window.__staffLocationFixture = { gpsReads: 0, cameraStarts: 0, clockOffset: 0 };
+      Date.now = () => realNow() + location.clockOffset;
+      geolocation.getCurrentPosition = (...args) => {
+        location.gpsReads++;
+        return getPosition(...args);
+      };
+    });
+    await page.goto(fixture.origin + '/portal/staff');
+    const primary = page.locator('#staffHomePrimaryAction');
+    await page.locator('#staffHomePrimaryAction:not([disabled])').waitFor();
+    await page.evaluate(() => {
+      const location = window.__staffLocationFixture;
+      window.VoxelAttendanceScanner = {
+        start({ onToken }) { location.cameraStarts++; location.scan = onToken; },
+        stop() { location.scan = null; }
+      };
+    });
+    const dialog = page.getByRole('dialog', { name: 'Share location for attendance' });
+    const share = dialog.getByRole('button', { name: 'Share location', exact: true });
+    const confirm = page.locator('#staffAttendanceConfirm');
+    const gpsReads = () => page.evaluate(() => window.__staffLocationFixture.gpsReads);
+    const expectPrompt = async (action, previousReads) => {
+      await dialog.waitFor();
+      assert.match(await dialog.innerText(), action);
+      assert.equal(await gpsReads(), previousReads, 'Only the Share location button can request a GPS sample');
+    };
+    const sendCurrentQr = async () => {
+      await page.waitForFunction(() => typeof window.__staffLocationFixture.scan === 'function');
+      const issued = require('../services/attendanceQrService').createSiteToken(new Date());
+      const token = new URL(issued.qr_data).searchParams.get('t');
+      await page.evaluate(value => window.__staffLocationFixture.scan(value), token);
+    };
+    const scanCurrentQr = async () => {
+      await sendCurrentQr();
+      await confirm.waitFor();
+    };
+
+    assert.equal(await page.evaluate(async () => (await navigator.permissions.query({ name: 'geolocation' })).state), 'granted');
+    await primary.click();
+    await expectPrompt(/check in/i, 0);
+    await dialog.getByRole('button', { name: 'Cancel', exact: true }).click();
+    await dialog.waitFor({ state: 'hidden' });
+    assert.equal(await page.evaluate(() => window.__staffLocationFixture.cameraStarts), 0);
+    assert.equal(fixture.state.receiptRequests.length, 0);
+
+    await primary.click();
+    await expectPrompt(/check in/i, 0);
+    await share.click();
+    await scanCurrentQr();
+    assert.equal(await gpsReads(), 1, 'The fresh location carries through a verified scan');
+    assert.equal(fixture.state.receiptRequests.length, 0);
+    await confirm.click();
+    await page.locator('#staffAttendanceOverlay').waitFor({ state: 'hidden' });
+    assert.equal(fixture.state.receiptRequests.length, 1);
+
+    await context.setGeolocation(departure);
+    await primary.click();
+    await expectPrompt(/check out/i, 1);
+    await share.click();
+    await scanCurrentQr();
+    assert.equal(await gpsReads(), 2);
+    await page.evaluate(() => { window.__staffLocationFixture.clockOffset = 46000; });
+    await confirm.click();
+    await expectPrompt(/share your current location again/i, 2);
+    assert.equal(fixture.state.receiptRequests.length, 1, 'Expired location neither records attendance nor triggers silent GPS capture');
+    await page.evaluate(() => { window.__staffLocationFixture.clockOffset = 0; });
+    await share.click();
+    await confirm.waitFor();
+    assert.equal(await gpsReads(), 3);
+    assert.equal(fixture.state.receiptRequests.length, 1, 'Sharing again still requires confirmation');
+    await confirm.click();
+    await page.waitForFunction(() => window.VoxelStaffHome?.state?.status === 'COMPLETED');
+
+    assert.deepEqual(fixture.state.receiptRequests.map(({ action, location }) => [action, location.latitude, location.longitude]), [
+      ['CHECK_IN', arrival.latitude, arrival.longitude],
+      ['CHECK_OUT', departure.latitude, departure.longitude]
+    ]);
+
+    await page.locator('#staffCheckoutSkip').click();
+    await primary.click();
+    await expectPrompt(/check in/i, 3);
+    await share.click();
+    const hold = holdNextReply(fixture.state, '/api/attendance/qr/validate', 9402);
+    const validation = page.waitForRequest('**/api/attendance/qr/validate');
+    const lateScan = sendCurrentQr();
+    try {
+      await validation;
+      await page.locator('#staffAttendanceScanCancel').click();
+      await primary.click();
+      await expectPrompt(/check in/i, 4);
+      await share.click();
+      await page.waitForFunction(() => window.__staffLocationFixture.cameraStarts === 4);
+    } finally {
+      hold.release();
+      await lateScan;
+    }
+    assert.equal(await confirm.count(), 0, 'A dismissed scanner proof cannot confirm a newly opened scanner');
+    assert.equal(await page.locator('#staffAttendanceVideo').isVisible(), true);
+    assert.equal(fixture.state.receiptRequests.length, 2);
+    assert.deepEqual(errors, []);
+    return { pregrantedLocation: true, cancelDidNotWrite: true, explicitPromptPerPunch: true, expiredSampleRequiresExplicitShare: true, dismissedScanProofIgnored: true, actionsPosted: 2 };
+  } finally {
+    await context.close();
+  }
+}
+
 async function verifyRoleHomes(browser,fixture){
   const results=[];
   for(const id of [9402,9404,9405,9406,9407,9408]){
@@ -958,12 +1082,13 @@ async function run() {
     const inPlaceAccountSwitch = afterFixture ? await verifyInPlaceAccountSwitchCases(browser, afterFixture) : [];
     const responsiveMatrix = afterFixture ? await verifyResponsiveStaffMatrix(browser, afterFixture) : null;
     const cameraUrlIntent = afterFixture ? await verifyCameraUrlIntent(browser,afterFixture) : null;
+    const attendanceLocationPrompts = afterFixture ? await verifyStaffLocationPrompts(browser, afterFixture) : null;
     const roleHomes = afterFixture ? await verifyRoleHomes(browser,afterFixture) : null;
     const directoryAvatarObserver = afterFixture ? await verifyDirectoryAvatarObserver(browser, afterFixture) : null;
     const unauthorized = await fetch(`http://127.0.0.1:${servers.at(-1).address().port}/api/profile`);
     assert.equal(unauthorized.status, 401, 'anonymous callers must fail actual API authentication');
     fs.writeFileSync(path.join(output, 'staff-mobile-proof.json'), JSON.stringify({ baselineRef, baselineSource: useSavedArchive ? 'Explicit local preserved byte-equivalent ea5 archive' : 'Pinned remote Git baseline', fixtureOnly: true,
-      identity: 'Synthetic staff fixture accounts, example.invalid addresses and synthetic sessions only.', attendanceUiQrPolicy: 'The screenshot action account carries explicit stored QR bypass. QR-required scanner cases include the actual branded gate image in an emulated video stream, the real jsQR decoder, signed-token validation, explicit confirmation and fixture persistence; native hardware is not claimed.', cameraEmulation, decoderProviderRetry, inPlaceAccountSwitch, responsiveMatrix, cameraUrlIntent, roleHomes, directoryAvatarObserver, results }, null, 2));
+      identity: 'Synthetic staff fixture accounts, example.invalid addresses and synthetic sessions only.', attendanceUiQrPolicy: 'The screenshot action account carries explicit stored QR bypass. QR-required scanner cases include the actual branded gate image in an emulated video stream, the real jsQR decoder, signed-token validation, explicit confirmation and fixture persistence; native hardware is not claimed.', cameraEmulation, decoderProviderRetry, inPlaceAccountSwitch, responsiveMatrix, cameraUrlIntent, attendanceLocationPrompts, roleHomes, directoryAvatarObserver, results }, null, 2));
     console.log('Staff mobile browser before/after screenshots and actual cookie/JWT/CSP fixture passed: ' + output);
   } catch (error) {
     let uiState = null;
