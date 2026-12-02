@@ -30,6 +30,10 @@ header img { display: block; object-fit: contain; flex-shrink: 0; }
 h1 { margin: 0; font-size: 1.25rem; font-weight: 620; }
 h2 { margin: 0 0 .75rem; font-size: clamp(1.5rem, 5vw, 2rem); line-height: 1.16; }
 .card { background: var(--card); border: 1px solid var(--rule); border-radius: 1rem; padding: clamp(1rem, 4vw, 1.65rem); overflow-wrap: anywhere; }
+dialog.card { color: var(--ink); width: min(calc(100% - 2rem), 27rem); }
+dialog:not([open]) { display: none; }
+dialog.card.dialog-fallback { position: fixed; inset: 50% auto auto 50%; transform: translate(-50%, -50%); box-shadow: 0 0 0 100vmax rgb(10 20 34 / 65%); }
+dialog::backdrop { background: rgb(10 20 34 / 65%); }
 p { color: var(--body); margin: .5rem 0; }
 dl { margin: 1.25rem 0; }
 dl div { display: grid; grid-template-columns: minmax(5rem, 1fr) minmax(0, 1.65fr); gap: .6rem; padding: .65rem 0; border-bottom: 1px solid var(--rule); }

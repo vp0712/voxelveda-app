@@ -237,9 +237,11 @@ async function getTimesheetDetail(id, user) {
   const locked = Boolean(current.historical_locked) || ['APPROVED', 'PAYROLL_PROCESSED', 'LOCKED'].includes(String(current.status).toUpperCase()) || ['PROCESSED', 'LOCKED', 'EXPORTED'].includes(String(current.payroll_status).toUpperCase());
   const attendancePolicy = require('./attendanceMobilePolicy');
   const displayed = verifiedAttendance.presentAttendance({ ...summary, timezone: summary.company_timezone, reviewIssues: summary.reviewIssues || summary.review_issues || [] });
-  summary.records = displayed.map(row => ({ ...attendancePolicy.publicAttendance(row), allocated_work_date: row.allocated_work_date, can_edit_source: editable && !locked &&
+  const records = displayed.map(row => ({ ...attendancePolicy.publicAttendance(row), allocated_work_date: row.allocated_work_date, can_edit_source: editable && !locked &&
     !Number(row.deleted) && !['PLANNED', 'SCHEDULED', 'CANCELLED', 'CANCELED', 'REJECTED', 'DUPLICATE', 'DELETED', 'VOID', 'VOIDED'].includes(String(row.attendance_status || row.status || '').toUpperCase()) &&
     row.allocated_work_date >= dateOnly(current.week_start) && row.allocated_work_date <= dateOnly(current.week_end) }));
+  await require('./attendanceMobileSchema').ensureAttendanceMobileSchema();
+  summary.records = await require('./attendanceLocationService').withPunchLocations(pool, records);
   const [[lastEdit]] = await pool.query('SELECT request_id,created_by,created_at FROM timesheet_edit_receipts WHERE timesheet_id=? ORDER BY version_no DESC,created_at DESC,request_id DESC LIMIT 1', [id]);
   const [versions] = await pool.query(
     'SELECT id, version_no, status, reason, created_by, created_at FROM timesheet_versions WHERE timesheet_id = ? ORDER BY version_no ASC',
