@@ -20,7 +20,8 @@ async function createAuthenticatedSession({ user, req, res, assuranceLevel = 1 }
     permissions: activePermissionProjection(user.permissions)
   };
   const signedInAt = Math.floor(Date.now() / 1000);
-  const expiry = signedInAt + sessionWindowSeconds(publicUser.role);
+  const mfaVerified = assuranceLevel >= 2 && Number(user.mfa_enabled) === 1;
+  const expiry = signedInAt + sessionWindowSeconds(publicUser.role, mfaVerified);
   const decoded = { id: user.id, session_type: RESUME_TYPE, iat: signedInAt, exp: expiry, jti: sessionId };
   const token = jwt.sign(decoded, secret, { algorithm: 'HS256' });
   const expiresAt = new Date(expiry * 1000);

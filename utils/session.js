@@ -1,24 +1,30 @@
 const crypto = require('node:crypto');
 const jwt = require('jsonwebtoken');
+const { customerScoped } = require('../services/customerRecordScope');
 
 const SESSION_COOKIE = 'vv_session';
 const RESUME_COOKIE = 'vv_resume';
 const HOST_RESUME_COOKIE = '__Host-vv_resume';
 const ACCESS_TYPE = 'vv_access';
 const RESUME_TYPE = 'vv_resume';
-const ORDINARY_SESSION_SECONDS = 96 * 60 * 60;
+const STANDARD_SESSION_SECONDS = 30 * 24 * 60 * 60;
+const CUSTOMER_SESSION_SECONDS = 96 * 60 * 60;
 const PRIVILEGED_SESSION_SECONDS = 2 * 60 * 60;
 const ACCESS_SECONDS = 15 * 60;
+const ADMIN_ROLES = new Set(['super_admin', 'admin']);
 const PRIVILEGED_ROLES = new Set(['super_admin', 'admin', 'finance_admin', 'accountant', 'hr']);
 const SESSION_COOKIES = new Set([SESSION_COOKIE, RESUME_COOKIE, HOST_RESUME_COOKIE]);
 
-function sessionWindowSeconds(role) {
-  if (!PRIVILEGED_ROLES.has(String(role || '').trim().toLowerCase())) return ORDINARY_SESSION_SECONDS;
+function sessionWindowSeconds(role, mfaVerified = false) {
+  const normalized = String(role || '').trim().toLowerCase();
+  if (customerScoped({ role: normalized })) return CUSTOMER_SESSION_SECONDS;
+  if (!PRIVILEGED_ROLES.has(normalized)) return STANDARD_SESSION_SECONDS;
+  const maximum = ADMIN_ROLES.has(normalized) && mfaVerified === true ? STANDARD_SESSION_SECONDS : PRIVILEGED_SESSION_SECONDS;
   const match = String(process.env.PRIVILEGED_SESSION_EXPIRES_IN || '').trim().match(/^(\d+)([smhd])$/i);
-  if (!match) return PRIVILEGED_SESSION_SECONDS;
+  if (!match) return maximum;
   const units = { s: 1, m: 60, h: 3600, d: 86400 };
   const requested = Number(match[1]) * units[match[2].toLowerCase()];
-  return requested > 0 ? Math.min(requested, PRIVILEGED_SESSION_SECONDS) : PRIVILEGED_SESSION_SECONDS;
+  return requested > 0 ? Math.min(requested, maximum) : maximum;
 }
 
 function parseCookies(header = '') {

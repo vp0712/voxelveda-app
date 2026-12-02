@@ -400,17 +400,30 @@ async function run() {
     './deviceNoticeService': { onSignIn: noop },
     './authorizationService': authorization
   }, { JWT_SECRET: localJwtSecret });
-  for (const role of ['finance_admin', 'accountant', 'hr', 'admin', 'staff']) {
-    const result = await sessions.createAuthenticatedSession({
-      user: { ...f.record, role, permissions: f.originalPermissions }, req: request(), res: response(), assuranceLevel: 2
-    });
-    assert.deepEqual(plain(result.user.permissions), ['MANAGE_USERS', 'VIEW_AUDIT_LOG']);
-    const decoded = jwt.verify(sessionTokens.at(-1), localJwtSecret);
-    assert.equal(decoded.id, f.record.id);
-    assert.equal(decoded.permissions, undefined, 'persistent credentials do not copy user permissions');
-    assert.equal(decoded.exp - decoded.iat, role === 'staff' ? 345600 : 7200, 'ordinary and privileged session lifetimes remain distinct');
-    assert.equal(sessionRecords.at(-1).userId, 2);
-    assert.equal(sessionRecords.at(-1).assuranceLevel, 2);
+  const previousPrivilegedLifetime = process.env.PRIVILEGED_SESSION_EXPIRES_IN;
+  process.env.PRIVILEGED_SESSION_EXPIRES_IN = '';
+  try {
+    for (const [role, enrolled, assuranceLevel, seconds] of [
+      ['finance_admin', 1, 2, 7200], ['accountant', 1, 2, 7200], ['hr', 1, 2, 7200],
+      ['admin', 0, 2, 7200], ['admin', 1, 1, 7200],
+      ['super_admin', 0, 2, 7200], ['super_admin', 1, 1, 7200],
+      ['admin', 1, 2, 30 * 86400], ['super_admin', 1, 2, 30 * 86400],
+      ['staff', 0, 1, 30 * 86400], ['client', 0, 1, 96 * 3600]
+    ]) {
+      const result = await sessions.createAuthenticatedSession({
+        user: { ...f.record, role, mfa_enabled: enrolled, permissions: f.originalPermissions }, req: request(), res: response(), assuranceLevel
+      });
+      assert.deepEqual(plain(result.user.permissions), ['MANAGE_USERS', 'VIEW_AUDIT_LOG']);
+      const decoded = jwt.verify(sessionTokens.at(-1), localJwtSecret);
+      assert.equal(decoded.id, f.record.id);
+      assert.equal(decoded.permissions, undefined, 'persistent credentials do not copy user permissions');
+      assert.equal(decoded.exp - decoded.iat, seconds, `${role} enrollment=${enrolled}, actual assurance=${assuranceLevel} keeps its explicit session policy.`);
+      assert.equal(sessionRecords.at(-1).userId, 2);
+      assert.equal(sessionRecords.at(-1).assuranceLevel, assuranceLevel, 'The persisted session receives the actual completed assurance, without inventing MFA.');
+    }
+  } finally {
+    if (previousPrivilegedLifetime === undefined) delete process.env.PRIVILEGED_SESSION_EXPIRES_IN;
+    else process.env.PRIVILEGED_SESSION_EXPIRES_IN = previousPrivilegedLifetime;
   }
 
   async function seedFixture(env, existing = false) {

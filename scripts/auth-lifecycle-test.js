@@ -43,7 +43,7 @@ async function checkSessionHttpLifecycle() {
   const start = Date.UTC(2030, 0, 1) / 1000;
   let clock = start;
   let storageOffline = false;
-  const env = { NODE_ENV: 'test', JWT_SECRET: secret, JWT_EXPIRES_IN: '8h', PRIVILEGED_SESSION_EXPIRES_IN: '4d',
+  const env = { NODE_ENV: 'test', JWT_SECRET: secret, JWT_EXPIRES_IN: '8h', PRIVILEGED_SESSION_EXPIRES_IN: '', STEP_UP_TTL_MINUTES: '15',
     ALLOWED_ORIGINS: 'https://app.voxelveda.com', ALLOW_LEGACY_QUERY_TOKENS: 'false', COOKIE_DOMAIN: '.voxelveda.com' };
   const oldEnv = Object.fromEntries(Object.keys(env).map((key) => [key, process.env[key]]));
   Object.assign(process.env, env);
@@ -163,6 +163,12 @@ async function checkSessionHttpLifecycle() {
     assert.doesNotMatch(result.cookieHeaders.find((cookie) => cookie.startsWith(resumeName + '=')), /Domain=/i,
       'The durable cookie is host-only even when the deployment configures a shared domain for the legacy cookie.');
     const created = jwtBody(result.cookies[resumeName]);
+    for (const name of [resumeName,'vv_session']) {
+      const header = result.cookieHeaders.find(value => value.startsWith(name + '='));
+      const expires = header.match(/(?:^|; )Expires=([^;]+)/)?.[1];
+      assert(expires, 'Both credential cookies have an explicit expiry.');
+      assert.equal(Date.parse(expires), jwtBody(result.cookies[name]).exp * 1000, 'Cookie expiry and its signed credential use the same UTC deadline.');
+    }
     assert.equal(hooks.length, beforeHooks + 1, 'Each completed password login synchronizes its installation once.');
     assert.deepEqual(hooks.at(-1), { signIn: user.id, session: created.jti, durable: true, user: user.id,
       assurance: 1, priorRequestSession: undefined }, 'The shared sign-in hook receives the newly persisted session, not a previous request session.');
@@ -174,7 +180,7 @@ async function checkSessionHttpLifecycle() {
     assert.equal((await request('/login')).status, 200, 'Never-signed-in installations see sign-in.');
     const original = await signIn();
     const resume = jwtBody(original[resumeName]);
-    const deadline = start + 96 * 3600;
+    const deadline = start + 30 * 86400;
     assert.equal(resume.exp, deadline, 'A stale 8h deployment override must not shorten policy for new ordinary sign-ins.');
     assert.equal(resume.iat, start);
     assert.equal(sessions.get(resume.jti).expires, deadline);
@@ -215,13 +221,35 @@ async function checkSessionHttpLifecycle() {
     clock = staleBody.exp;
     assert.equal((await request('/api/auth/me', { jar: { vv_session: stale } })).status, 401);
 
+    const oldIssuedAt = clock, oldDeadline = oldIssuedAt + 96 * 3600, oldId = crypto.randomUUID();
+    const oldResume = jwt.sign({ id: user.id, session_type: 'vv_resume', iat: oldIssuedAt, exp: oldDeadline }, secret,
+      { algorithm: 'HS256', jwtid: oldId });
+    sessions.set(oldId, { id: oldId, user_id: user.id, hash: tokenHash(oldResume), assurance_level: 1,
+      session_version: user.session_version, expires: oldDeadline, expires_at: new Date(oldDeadline * 1000) });
+    const oldJar = { [resumeName]: oldResume };
+    const oldReturning = await request('/api/auth/me', { jar: oldJar });
+    assert.equal(oldReturning.status, 200);
+    assert.equal(oldReturning.cookies[resumeName], undefined);
+    assert.equal(jwtBody(oldReturning.cookies.vv_session).exp, clock + 900);
+    clock = oldDeadline - 1;
+    const oldLastAccess = await request('/api/auth/me', { jar: oldJar });
+    assert.equal(oldLastAccess.status, 200);
+    assert.equal(jwtBody(oldLastAccess.cookies.vv_session).exp, oldDeadline);
+    assert.equal(oldLastAccess.cookies[resumeName], undefined);
+    assert.equal(sessions.get(oldId).expires, oldDeadline, 'New policy never extends a previously issued 96-hour durable credential.');
+    clock = oldDeadline;
+    assert.equal((await request('/api/auth/me', { jar: { ...oldJar, ...oldLastAccess.cookies } })).status, 401);
+    assert.equal(sessions.get(oldId).expires, oldDeadline);
+    assert.equal((await request('/api/auth/me', { jar: resumeOnly })).status, 200,
+      'A fresh 30-day session remains usable after the older 96-hour credential expires.');
+
     clock = deadline - 1;
     const before = await request('/api/auth/me', { jar: resumeOnly });
     assert.equal(before.status, 200);
     assert.equal(jwtBody(before.cookies.vv_session).exp, deadline);
     clock = deadline;
     assert.equal((await request('/api/auth/me', { jar: { ...resumeOnly, ...before.cookies } })).status, 401);
-    assert.equal((await request('/', { jar: resumeOnly })).status, 200, 'At 96h the entry page may show sign-in.');
+    assert.equal((await request('/', { jar: resumeOnly })).status, 200, 'At 30 days the entry page may show sign-in.');
 
     const signedOut = await signIn();
     const id = jwtBody(signedOut[resumeName]).jti;
@@ -243,24 +271,90 @@ async function checkSessionHttpLifecycle() {
     user.session_version += 1;
     assert.equal((await request('/api/auth/me', { jar: other })).status, 401, 'Account security version invalidates both credentials.');
 
+    process.env.JWT_EXPIRES_IN = '1m';
+    process.env.PRIVILEGED_SESSION_EXPIRES_IN = '5m';
+    const ordinaryOverride = await signIn(), ordinaryOverrideResume = jwtBody(ordinaryOverride[resumeName]);
+    assert.equal(ordinaryOverrideResume.exp - ordinaryOverrideResume.iat, 30 * 86400,
+      'Legacy JWT and privileged overrides do not shorten ordinary staff policy.');
+    assert.equal(sessions.get(ordinaryOverrideResume.jti).expires, ordinaryOverrideResume.exp);
+    process.env.PRIVILEGED_SESSION_EXPIRES_IN = '';
+
     // Exercise the same helper invoked after successful MFA verification. This
     // fixture starts after verification; it does not bypass or test a TOTP code.
     const completedMfa = require('../services/authSessionService').createAuthenticatedSession;
     const cookies = {};
+    const cookieOptions = {};
     const previousSession = crypto.randomUUID();
-    const verified = await completedMfa({ user: { ...user, role: 'admin' }, assuranceLevel: 2,
+    user.role = 'admin';
+    user.mfa_enabled = 1;
+    const adminIssuedAt = clock;
+    const verified = await completedMfa({ user, assuranceLevel: 2,
       req: { headers: {}, hostname: 'app.voxelveda.com', secure: true, session: { id: previousSession },
         ip: '127.0.0.1', get: () => 'synthetic-post-MFA-fixture' },
-      res: { cookie(name, value) { cookies[name] = value; } } });
+      res: { cookie(name, value, options) { cookies[name] = value; cookieOptions[name] = options; } } });
     const privileged = jwtBody(cookies[resumeName]);
     assert.equal(verified.sessionId, privileged.jti);
     assert.notEqual(verified.sessionId, previousSession);
     assert.deepEqual(hooks.at(-1), { signIn: user.id, session: verified.sessionId, durable: true, user: user.id,
       assurance: 2, priorRequestSession: previousSession }, 'Post-MFA installation sync receives the new durable session even if req.session contains an older ID.');
-    assert.equal(privileged.exp, clock + 2 * 3600, 'A same-account reattachment must retain the privileged two-hour maximum despite a four-day deployment override.');
+    assert.equal(privileged.exp, clock + 30 * 86400, 'An enrolled administrator with completed MFA receives the default 30-day durable session.');
     assert.equal(sessions.get(verified.sessionId).expires, privileged.exp);
     assert.equal(sessions.get(verified.sessionId).session_version, user.session_version);
     assert.equal(jwtBody(cookies.vv_session).exp, clock + 900, 'The short access cookie keeps its original fifteen-minute limit.');
+    assert.equal(cookieOptions[resumeName].expires.getTime(), privileged.exp * 1000);
+    assert.equal(cookieOptions.vv_session.expires.getTime(), (clock + 900) * 1000);
+    assert.equal(cookieOptions[resumeName].httpOnly, true);
+    assert.equal(cookieOptions[resumeName].secure, true);
+    assert.equal(cookieOptions[resumeName].sameSite, 'strict');
+    assert.equal(cookieOptions[resumeName].domain, undefined);
+    const stepUp = require('../services/stepUpService');
+    assert.equal(stepUp.isStepUpFresh({ assuranceLevel: 2, stepUpVerifiedAt: new Date(adminIssuedAt * 1000) }, adminIssuedAt * 1000), false,
+      'Long MFA login is not a fresh sensitive-action step-up.');
+    const sensitiveSession = { assuranceLevel: 3, stepUpVerifiedAt: new Date(adminIssuedAt * 1000) };
+    assert.equal(stepUp.isStepUpFresh(sensitiveSession, (adminIssuedAt + 900) * 1000), true);
+    assert.equal(stepUp.isStepUpFresh(sensitiveSession, (adminIssuedAt + 901) * 1000), false,
+      'Thirty-day login never extends the fifteen-minute sensitive-action window.');
+    clock = adminIssuedAt + 29 * 86400;
+    launch();
+    const adminReturning = await request('/api/auth/me', { jar: { [resumeName]: cookies[resumeName] } });
+    assert.equal(adminReturning.status, 200);
+    assert.equal(adminReturning.cookies[resumeName], undefined);
+    assert.equal(jwtBody(adminReturning.cookies.vv_session).exp, clock + 900);
+    assert.equal(sessions.get(verified.sessionId).expires, privileged.exp, 'Administrative resume after restart preserves the original fixed expiry.');
+    clock = privileged.exp - 1;
+    const adminLast = await request('/api/auth/me', { jar: { [resumeName]: cookies[resumeName] } });
+    assert.equal(adminLast.status, 200);
+    assert.equal(jwtBody(adminLast.cookies.vv_session).exp, privileged.exp);
+    clock = privileged.exp;
+    assert.equal((await request('/api/auth/me', { jar: { [resumeName]: cookies[resumeName], ...adminLast.cookies } })).status, 401);
+
+    for (const [role, enrolled, assuranceLevel, override, seconds] of [
+      ['admin', 1, 1, '', 7200], ['super_admin', 1, 1, '', 7200],
+      ['admin', 0, 2, '', 7200], ['super_admin', 0, 2, '', 7200],
+      ['super_admin', 1, 2, '', 30 * 86400],
+      ['finance_admin', 1, 2, '', 7200], ['accountant', 1, 2, '', 7200], ['hr', 1, 2, '', 7200],
+      ['admin', 1, 2, '4d', 4 * 86400], ['super_admin', 1, 3, '1h', 3600],
+      ['admin', 1, 2, '40d', 30 * 86400], ['admin', 0, 2, '4d', 7200],
+      ['finance_admin', 1, 2, '40d', 7200], ['hr', 1, 2, '1h', 3600], ['client', 0, 1, '1h', 96 * 3600]
+    ]) {
+      user.role = role;
+      user.mfa_enabled = enrolled;
+      process.env.PRIVILEGED_SESSION_EXPIRES_IN = override;
+      const issued = {};
+      const result = await completedMfa({ user, assuranceLevel,
+        req: { headers: {}, hostname: 'app.voxelveda.com', secure: true, ip: '127.0.0.1', get: () => 'synthetic-role-lifetime-fixture' },
+        res: { cookie(name, value) { issued[name] = value; } } });
+      const credential = jwtBody(issued[resumeName]);
+      assert.equal(credential.exp - credential.iat, seconds, `${role}: enrollment=${enrolled}, assurance=${assuranceLevel}, override=${override || 'default'}`);
+      assert.equal(sessions.get(result.sessionId).assurance_level, assuranceLevel);
+      assert.equal(sessions.get(result.sessionId).expires, credential.exp);
+      assert.equal(jwtBody(issued.vv_session).exp, Math.min(clock + 900, credential.exp));
+      if (role === 'admin' && enrolled === 1 && assuranceLevel === 1) {
+        const blocked = await request('/api/auth/me', { jar: issued });
+        assert.equal(blocked.status, 403);
+        assert.equal(JSON.parse(blocked.contents).code, 'MFA_REQUIRED', 'Enrolment alone does not complete MFA.');
+      }
+    }
   } finally {
     Module._load = originalLoad;
     Date.now = prevNow;
@@ -272,7 +366,7 @@ async function checkSessionHttpLifecycle() {
 }
 
 checkSessionHttpLifecycle().then(() => {
-  console.log('Authentication lifecycle tests passed (96h/2h boundaries, durable new-session installation hooks for password/post-MFA sessions, renewal, restart, transport outage, logout, revocation and deep-link return).');
+  console.log('Authentication lifecycle tests passed (30-day staff/enrolled-MFA-admin, legacy96h fixed expiry, explicit shorter privileged caps, 15-minute access/step-up, durable installation hooks, restart/outage, MFA guard, logout/revocation and deep-link return).');
 }).catch((error) => {
   console.error(error);
   process.exitCode = 1;
