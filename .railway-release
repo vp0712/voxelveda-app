@@ -1,9 +1,10 @@
-application-release: 20261202-attendance-gps-pilot
-candidate-commit: a14c9de63c0461634e0cdce96aca38a6b28f2a72
-merged-commit: b64b72921485a919163fc8f4b4bd6db57973f915
+application-release: 20261202-30-day-operations-login
+candidate-commit: b94fbcb1b5cfdce15583ebd984a721ddfc03d48f
+merged-commit: 7310c26e690261bf653d0bd19f0c71ac334d3d6b
 production-branch: main
-previous-live-commit: 4df7f86d2cdbcb3ef70b3bbefac43a3e769dd06c
-scope: Release the attendance GPS consent code with enforcement disabled for physical-device verification.
+previous-live-commit: 872f94bf60c367ee4cd0925cd5ed158019652082
+scope: Keep Staff and MFA-verified Owner/Admin signed in for up to 30 days on fresh login.
+authentication: New standard and MFA-verified admin sessions last up to 30 days with fixed existing expiry and short access and step-up credentials. Revocation and same-session push authorization remain enforced.
 preserved: unchanged-original-logo-ea69c23f603a79ae6e077798e7ceea6186f139ad2433e364591b1f4054b68312; navy-light-dark-theme; existing-records-IDs-attachments-audit-encryption-keys-security-domain-and-startup-guards
 notifications: single-focused-responsive-centre; authorised-unread-count-and-specific-record-links; durable-per-recipient-read-state-and-event-version-deduplication; retained-original-invoice-expense-events; retired-links-blocked; mixed-schema-collations-compatible; profile-preferences-only
 inventory-alerts: Owner-only Stock, Raw Material and Packaging alerts on creation and threshold crossings, transactional with inventory writes. Restocking rearms the threshold. Historical records generate no alerts.
@@ -18,9 +19,9 @@ mobile: 44px-icon-targets-wrapping-toolbars; retained-accessible-names-contextua
 weekly-delivery: worked-shifts-only; explicit-REGISTERED_EMAIL-policy-v2-using-users.email; no-designated-address-fallback; exactly-one-To-no-CC-no-BCC-or-manager-copy; current-account-and-source-rechecked; durable-staff-week-revision-idempotency; historical-accepted-recipients-preserved
 weekly-schedule: retained-Monday-0700-Australia-Sydney-default-and-configured-Australian-IANA-timezone; bounded-latest-completed-week; no-zero-hour-email-or-historical-backfill
 pdf-delivery: retained-immutable-source-and-parser-validated-PDF-bytes-hash-version; at-least-one-valid-page-and-identity; application-pdf-safe-pdf-filename-and-disposition; non-PDF-and-error-downloads-rejected; uncertain-provider-outcomes-held-for-review
-ci: Checked application builds, browser and native device SDK fixtures, MySQL, security and retained workflows passed before this marker.
-ci-candidate-release-run: 46685579361 Application Release Candidate CI, 46685579501 iOS simulator source, 46685579368 Xcode device SDK preflight, 46685579427 MySQL, 46685579388 installed Android, 46685579305 current sidebar and charts
-ci-merged-release-run: 46689707389 Prepare existing-identity signed iOS archive, 46689272859 Enterprise Audit Evidence, 46689273123 AI team setup integrity, 46689272117 Security CI, 46689272868 Final System Consolidation, 46689272726 Original Application MySQL Regression, 46689273100 iOS native navigation and source build, 46689272133 Current sidebar, charts and internal content, 46689272800 Android installed application verification, 46689272548 Application Release Candidate CI
+ci: Candidate and merged application, MySQL, security, browser and installed Android checks passed before this marker.
+ci-candidate-release-run: 46888818594 AI team setup integrity, 46888818507 Android installed application verification, 46888818493 Application Release Candidate CI, 46888818545 Current sidebar, charts and internal content, 46888818482 Final System Consolidation, 46888818494 Original Application MySQL Regression, 46888818530 Security CI
+ci-merged-release-run: 46902037226 AI team setup integrity, 46902037586 Android installed application verification, 46902037125 Application Release Candidate CI, 46902037328 Current sidebar, charts and internal content, 46902037196 Enterprise Audit Evidence, 46902037562 Final System Consolidation, 46902037176 Original Application MySQL Regression, 46902037307 Security CI
 failed-release-attempt: a886e793e9247fa5406a2d71e83d38a8376a682b-Railway-4f7e2ee5-2378-430f-bc41-665b38b152eb; build-fixture-mocked-unconfigured-scanner; repaired-clean-scanner-fixture-and-required-production-CI; production-upload-security-unchanged
 failed-private-storage-attempt: 618f0cd79796a2458d7065347a7bedcb6acc1da3-Railway-65dbe8f2-76e2-42b3-a06e-51da11bdbc1c; legacy-database-fixture-inherited-selected-private-provider; scoped-environment-restoration-and-explicit-unavailable-storage-rejection-verified; production-private-storage-guard-unchanged
 browser-evidence: populated-75-invoice-backend-paging-null-vs-zero-full-filtered-totals-errors-retry-edit-revision-and-payment-receipt-reconciliation; 16-invoice-and-16-staff-width-theme-cases-plus-14-procurement-cases; 80-public-account-layout-cases; real-local-PDFjs-renderer-and-exact-parser-validated-PDF-download; retained-RFQ-edit-history-archive-restore-import-private-source-report-workflows; actual-branded-QR-decoder-rotations-outage-reconnect-and-240-mandatory-samples
