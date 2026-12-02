@@ -4,12 +4,16 @@ on:
     paths:
       - '.github/workflows/ios-signed-build.yml'
       - 'docs/IOS_PUSH_RELEASE.md'
+      - 'ios/**'
+      - 'scripts/ios-native-contract-test.js'
+      - 'scripts/ios-app-store-*.py'
+      - 'scripts/ios-app-store-delivery.sh'
   workflow_dispatch:
     inputs:
       operation:
-        description: Build signed artifacts or run the credential-free preflight
+        description: Prepare, inspect, or submit a new iOS release for Apple review
         type: choice
-        options: [artifact-only, preflight]
+        options: [artifact-only, preflight, store-status, submit-for-review, resume-review]
         default: artifact-only
       runner:
         description: Standard macOS runner with the pinned Xcode SDK
@@ -25,19 +29,27 @@ on:
         required: false
         type: string
       verified_store_version:
-        description: Existing or selected App Store Connect version verified by its owner
+        description: Existing App Store version verified by its owner (artifact-only)
         required: false
         type: string
       verified_highest_build:
-        description: Highest existing App Store Connect build verified by its owner
+        description: Highest existing App Store build verified by its owner (artifact-only)
         required: false
         type: string
       apple_team_id:
-        description: Existing Apple Developer Team ID
+        description: Existing Apple Developer Team ID (or set the IOS_APPLE_TEAM_ID repository variable)
         required: false
         type: string
       certificate_sha256:
-        description: Existing-team Apple Distribution leaf certificate SHA-256
+        description: Existing Apple Distribution certificate SHA-256 (or set the IOS_DISTRIBUTION_CERTIFICATE_SHA256 repository variable)
+        required: false
+        type: string
+      release_notes:
+        description: Customer-facing What's New text for submit-for-review or resume-review
+        required: false
+        type: string
+      source_delivery_run:
+        description: Original submit-for-review Actions run ID (resume-review)
         required: false
         type: string
 permissions:
@@ -46,9 +58,56 @@ concurrency:
   group: existing-identity-ios-archive
   cancel-in-progress: false
 jobs:
+  app-store-status:
+    if: github.event_name == 'workflow_dispatch' && inputs.operation == 'store-status' && github.repository == 'vp0712/voxelveda-app' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Read the existing App Store version and build numbers
+        env:
+          IOS_ASC_API_KEY_ID: ${{ secrets.IOS_ASC_API_KEY_ID }}
+          IOS_ASC_API_ISSUER_ID: ${{ secrets.IOS_ASC_API_ISSUER_ID }}
+          IOS_ASC_API_PRIVATE_KEY_BASE64: ${{ secrets.IOS_ASC_API_PRIVATE_KEY_BASE64 }}
+          IOS_BUNDLE: com.voxelveda.app
+        run: bash scripts/ios-app-store-delivery.sh status
+  resume-app-store-review:
+    if: github.event_name == 'workflow_dispatch' && inputs.operation == 'resume-review' && github.repository == 'vp0712/voxelveda-app' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Identify a previous successful upload from this workflow
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE_DELIVERY_RUN: ${{ inputs.source_delivery_run }}
+          IOS_RELEASE_NOTES: ${{ inputs.release_notes }}
+        run: |
+          [[ "$SOURCE_DELIVERY_RUN" =~ ^[1-9][0-9]{0,19}$ ]]
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$SOURCE_DELIVERY_RUN" > "$RUNNER_TEMP/voxel-ios-origin-run.json"
+          gh run download "$SOURCE_DELIVERY_RUN" --repo "$GITHUB_REPOSITORY" \
+            --name "ios-app-store-delivery-$SOURCE_DELIVERY_RUN" --dir "$RUNNER_TEMP/voxel-ios-origin-receipt"
+          python3 scripts/ios-app-store-resume.py
+      - name: Resume review of the accepted build without uploading again
+        env:
+          IOS_ASC_API_KEY_ID: ${{ secrets.IOS_ASC_API_KEY_ID }}
+          IOS_ASC_API_ISSUER_ID: ${{ secrets.IOS_ASC_API_ISSUER_ID }}
+          IOS_ASC_API_PRIVATE_KEY_BASE64: ${{ secrets.IOS_ASC_API_PRIVATE_KEY_BASE64 }}
+          IOS_BUNDLE: com.voxelveda.app
+          IOS_RELEASE_NOTES: ${{ inputs.release_notes }}
+        run: bash scripts/ios-app-store-delivery.sh review
   ios-signed-build:
+    if: github.event_name != 'workflow_dispatch' || (inputs.operation != 'store-status' && inputs.operation != 'resume-review')
     runs-on: ${{ inputs.runner || 'macos-26-intel' }}
-    timeout-minutes: 35
+    timeout-minutes: 45
     defaults:
       run:
         shell: bash
@@ -59,9 +118,10 @@ jobs:
       IOS_BUILD: ${{ inputs.build_number }}
       IOS_STORE_VERSION: ${{ inputs.verified_store_version }}
       IOS_STORE_BUILD: ${{ inputs.verified_highest_build }}
-      IOS_TEAM: ${{ inputs.apple_team_id }}
-      IOS_CERT_FINGERPRINT: ${{ inputs.certificate_sha256 }}
+      IOS_TEAM: ${{ inputs.apple_team_id || vars.IOS_APPLE_TEAM_ID }}
+      IOS_CERT_FINGERPRINT: ${{ inputs.certificate_sha256 || vars.IOS_DISTRIBUTION_CERTIFICATE_SHA256 }}
       IOS_BUNDLE: com.voxelveda.app
+      IOS_RELEASE_NOTES: ${{ inputs.release_notes }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -72,13 +132,17 @@ jobs:
           xcodebuild -version | tee "$RUNNER_TEMP/ios-xcode-version.txt"
           grep -Fx 'Xcode 26.6' "$RUNNER_TEMP/ios-xcode-version.txt"
           test "$(xcrun --sdk iphoneos --show-sdk-version | cut -d. -f1)" -ge 26
-      - name: Validate source, release inputs and signing rules
+      - name: Resolve the exact release source
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          if [[ "$IOS_OPERATION" == artifact-only ]]; then
+          if [[ "$IOS_OPERATION" == artifact-only || "$IOS_OPERATION" == submit-for-review ]]; then
+            test "$GITHUB_REPOSITORY" = vp0712/voxelveda-app
             test "$GITHUB_REF" = refs/heads/main
             test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq '.object.sha')" = "$GITHUB_SHA"
+            if [[ "$IOS_OPERATION" == submit-for-review ]]; then
+              [[ "$GITHUB_RUN_ATTEMPT" == 1 ]] || { echo 'Check the prior upload in App Store Connect before starting a new delivery.' >&2; exit 1; }
+            fi
           else
             test "$IOS_OPERATION" = preflight
           fi
@@ -90,6 +154,19 @@ jobs:
             git diff --quiet "$VV_IOS_SOURCE" "$GITHUB_SHA" -- . ':!.railway-release'
           fi
           printf 'VV_IOS_SOURCE=%s\n' "$VV_IOS_SOURCE" >> "$GITHUB_ENV"
+      - name: Check the release against the existing App Store record
+        if: env.IOS_OPERATION == 'submit-for-review'
+        id: app_store
+        env:
+          IOS_ASC_API_KEY_ID: ${{ secrets.IOS_ASC_API_KEY_ID }}
+          IOS_ASC_API_ISSUER_ID: ${{ secrets.IOS_ASC_API_ISSUER_ID }}
+          IOS_ASC_API_PRIVATE_KEY_BASE64: ${{ secrets.IOS_ASC_API_PRIVATE_KEY_BASE64 }}
+        run: bash scripts/ios-app-store-delivery.sh preflight
+      - name: Validate signing rules and release inputs
+        env:
+          IOS_STORE_VERSION: ${{ steps.app_store.outputs.store_version || inputs.verified_store_version }}
+          IOS_STORE_BUILD: ${{ steps.app_store.outputs.highest_build || inputs.verified_highest_build }}
+        run: |
           cat > "$RUNNER_TEMP/verify-ios-release.py" <<'PY'
           import datetime
           import hashlib
@@ -205,9 +282,12 @@ jobs:
               raise SystemExit('Unknown iOS validation command.')
           PY
           python3 "$RUNNER_TEMP/verify-ios-release.py" self-test
-          if [[ "$IOS_OPERATION" == artifact-only ]]; then
+          if [[ "$IOS_OPERATION" == artifact-only || "$IOS_OPERATION" == submit-for-review ]]; then
             python3 "$RUNNER_TEMP/verify-ios-release.py" inputs
+            printf 'IOS_STORE_VERSION=%s\nIOS_STORE_BUILD=%s\n' "$IOS_STORE_VERSION" "$IOS_STORE_BUILD" >> "$GITHUB_ENV"
           fi
+      - name: Verify App Store review automation without provider access
+        run: python3 -B scripts/ios-app-store-review-test.py
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
@@ -225,9 +305,9 @@ jobs:
           xcodebuild -project ios/App/App.xcodeproj -scheme App -configuration Release -sdk iphoneos \
             -destination 'generic/platform=iOS' -derivedDataPath "$RUNNER_TEMP/voxel-ios-preflight" \
             -disableAutomaticPackageResolution CODE_SIGNING_ALLOWED=NO build
-          test -d "$RUNNER_TEMP/voxel-ios-preflight/Build/Products/Release-iphoneos/App.app"
+          node scripts/ios-native-contract-test.js --bundle "$RUNNER_TEMP/voxel-ios-preflight/Build/Products/Release-iphoneos/App.app"
       - name: Archive and export with the existing Apple distribution identity
-        if: inputs.operation == 'artifact-only' && github.ref == 'refs/heads/main'
+        if: env.IOS_OPERATION == 'artifact-only' || env.IOS_OPERATION == 'submit-for-review'
         env:
           IOS_DISTRIBUTION_P12_BASE64: ${{ secrets.IOS_DISTRIBUTION_P12_BASE64 }}
           IOS_DISTRIBUTION_P12_PASSWORD: ${{ secrets.IOS_DISTRIBUTION_P12_PASSWORD }}
@@ -300,6 +380,7 @@ jobs:
             CURRENT_PROJECT_VERSION="$IOS_BUILD" archive
           verify_app() {
             local app=$1
+            node scripts/ios-native-contract-test.js --bundle "$app"
             codesign --verify --deep --strict -R='anchor apple generic' "$app"
             codesign -d --entitlements :- "$app" > "$work/entitlements.plist"
             codesign -d --extract-certificates="$work/codesign-cert" "$app"
@@ -342,15 +423,34 @@ jobs:
                   checksums[path.name] = hashlib.file_digest(file, 'sha256').hexdigest()
           proof = dict(sourceCommit=env['VV_IOS_SOURCE'], bundleId=env['IOS_BUNDLE'], version=env['IOS_VERSION'],
                        build=env['IOS_BUILD'], productionAPNs=True, signedArchiveVerified=True, signedIpaVerified=True,
+                       appIconVerified=True,
                        uploadedToAppStoreConnect=False, appStoreProcessingVerified=False, physicalPushReceiptVerified=False,
                        sha256=checksums)
           (root/'verification.json').write_text(json.dumps(proof, indent=2)+'\n')
           PY
       - name: Retain signed archive, IPA and verification evidence
-        if: inputs.operation == 'artifact-only' && github.ref == 'refs/heads/main'
+        if: env.IOS_OPERATION == 'artifact-only' || env.IOS_OPERATION == 'submit-for-review'
         uses: actions/upload-artifact@v4
         with:
           name: ios-existing-identity-${{ inputs.version }}-${{ inputs.build_number }}-${{ github.sha }}
           path: ${{ runner.temp }}/voxel-ios-artifacts
           if-no-files-found: error
           retention-days: 14
+      - name: Upload the verified build and submit it to Apple Review
+        if: env.IOS_OPERATION == 'submit-for-review'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          IOS_ASC_API_KEY_ID: ${{ secrets.IOS_ASC_API_KEY_ID }}
+          IOS_ASC_API_ISSUER_ID: ${{ secrets.IOS_ASC_API_ISSUER_ID }}
+          IOS_ASC_API_PRIVATE_KEY_BASE64: ${{ secrets.IOS_ASC_API_PRIVATE_KEY_BASE64 }}
+        run: |
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq '.object.sha')" = "$GITHUB_SHA"
+          bash scripts/ios-app-store-delivery.sh deliver "$RUNNER_TEMP/voxel-ios-artifacts/VoxelVeda.ipa"
+      - name: Retain the redacted Apple delivery receipt
+        if: always() && env.IOS_OPERATION == 'submit-for-review' && github.run_attempt == 1
+        uses: actions/upload-artifact@v4
+        with:
+          name: ios-app-store-delivery-${{ github.run_id }}
+          path: ${{ runner.temp }}/voxel-ios-app-store-delivery.json
+          if-no-files-found: ignore
+          retention-days: 30
