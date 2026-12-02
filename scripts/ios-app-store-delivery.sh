@@ -2,8 +2,8 @@
 set -euo pipefail
 
 action=${1:-}
-if [[ ${GITHUB_REPOSITORY:-} != vp0712/voxelveda-app || ${GITHUB_REF:-} != refs/heads/main ]]; then
-  echo 'App Store delivery runs from the existing repository main branch.' >&2
+if [[ ${GITHUB_REPOSITORY:-} != vp0712/voxelveda-app || ${GITHUB_REF:-} != refs/heads/ops/ios-review-draft-inspection-20261202 || "$action" != status ]]; then
+  echo 'Use the designated read-only App Store draft inspection.' >&2
   exit 1
 fi
 case "$action" in

@@ -59,7 +59,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   app-store-status:
-    if: github.event_name == 'workflow_dispatch' && inputs.operation == 'store-status' && github.repository == 'vp0712/voxelveda-app' && github.ref == 'refs/heads/main'
+    if: github.event_name == 'workflow_dispatch' && inputs.operation == 'store-status' && github.repository == 'vp0712/voxelveda-app' && github.ref == 'refs/heads/ops/ios-review-draft-inspection-20261202'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:

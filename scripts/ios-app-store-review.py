@@ -556,7 +556,17 @@ def main(argv=None):
     try:
         release = Release(API(Auth(os.environ), writable=args.mode == "submit"), os.environ)
         if args.mode == "status":
-            result = dict(release.summary(release.snapshot()), result="STATUS_READ")
+            snapshot = release.snapshot()
+            drafts = []
+            for row in snapshot["versions"]:
+                if state(row) not in EDITABLE_STATES:
+                    continue
+                link = release.api.get("/v1/appStoreVersions/" + row["id"] + "/relationships/build")["data"]
+                linked = next((build for build in snapshot["builds"] if link and build["id"] == link.get("id")), None)
+                drafts.append({"id": row["id"], "version": row["attributes"]["versionString"],
+                               "state": state(row), "build_attached": link is not None,
+                               "build": linked["attributes"]["version"] if linked else None})
+            result = dict(release.summary(snapshot), result="STATUS_READ", drafts=drafts)
         elif args.mode == "preflight":
             result = release.preflight()
         else:
