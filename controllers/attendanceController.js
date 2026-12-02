@@ -193,6 +193,8 @@ exports.weekAttendance = async (req, res) => {
         ...source, timezone: source.company_timezone, reviewIssues: source.reviewIssues
       }) };
     const timesheet = { ...synced.timesheet, can_edit: false };
+    const records = data.rows.map(row=>({...require('../services/attendanceMobilePolicy').publicAttendance(row),allocated_work_date:row.allocated_work_date,total_hours:row.total_hours,total_minutes:row.total_minutes,
+      verified_worked_minutes:row.verified_worked_minutes,verification_status:row.verification_status,review_reasons:row.review_reasons}));
 
     res.json({
       week_start: start,
@@ -200,8 +202,7 @@ exports.weekAttendance = async (req, res) => {
       current_week_start:currentStart,
       total_hours: data.totalHours,
       verified_total_minutes:data.verified_total_minutes,historical_saved_hours:data.historical_saved_hours,verification_status:data.verification_status,review_required:data.review_required,review_issues:data.review_issues,duplicate_records:data.duplicate_records,
-      attendance: data.rows.map(row=>({...require('../services/attendanceMobilePolicy').publicAttendance(row),allocated_work_date:row.allocated_work_date,total_hours:row.total_hours,total_minutes:row.total_minutes,
-        verified_worked_minutes:row.verified_worked_minutes,verification_status:row.verification_status,review_reasons:row.review_reasons})),
+      attendance: await require('../services/attendanceLocationService').withPunchLocations(pool, records),
       timesheet, company_timezone: attendanceTime.companyTimezone()
     });
   } catch (err) {

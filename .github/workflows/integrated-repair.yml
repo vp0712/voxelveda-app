@@ -65,6 +65,10 @@ jobs:
         env:
           QMS_PROOF_DIR: ${{ runner.temp }}/qms-register-proof
         run: node scripts/qms-register-mysql-test.js
+      - name: Verify GPS punch locations, timesheet visibility and private receipts
+        run: |
+          node scripts/qr-staff-timesheet-mysql-test.js --location
+          node scripts/qr-staff-timesheet-mysql-test.js --remote --location
       - name: Preserve complete register and PDF evidence
         if: always()
         uses: actions/upload-artifact@v4
