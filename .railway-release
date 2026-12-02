@@ -1,9 +1,9 @@
-application-release: 20261201-ios-inventory-foreground
-candidate-commit: d628ead41c1a33bec175dab69e6c89b74302f04c
-merged-commit: f05c425a068e1d8499b198b32d52cd6b8b39655b
+application-release: 20261202-attendance-gps-pilot
+candidate-commit: a14c9de63c0461634e0cdce96aca38a6b28f2a72
+merged-commit: b64b72921485a919163fc8f4b4bd6db57973f915
 production-branch: main
-previous-live-commit: 21e5740e71de16966a9a0af5ddee327339a0dc86
-scope: Publish the web compatibility layer for selective iOS system presentation of foreground inventory pushes
+previous-live-commit: 4df7f86d2cdbcb3ef70b3bbefac43a3e769dd06c
+scope: Release the attendance GPS consent code with enforcement disabled for physical-device verification.
 preserved: unchanged-original-logo-ea69c23f603a79ae6e077798e7ceea6186f139ad2433e364591b1f4054b68312; navy-light-dark-theme; existing-records-IDs-attachments-audit-encryption-keys-security-domain-and-startup-guards
 notifications: single-focused-responsive-centre; authorised-unread-count-and-specific-record-links; durable-per-recipient-read-state-and-event-version-deduplication; retained-original-invoice-expense-events; retired-links-blocked; mixed-schema-collations-compatible; profile-preferences-only
 inventory-alerts: Owner-only Stock, Raw Material and Packaging alerts on creation and threshold crossings, transactional with inventory writes. Restocking rearms the threshold. Historical records generate no alerts.
@@ -11,7 +11,7 @@ inventory-device-push: Separate explicit opt-in through the existing Web Push an
 inventory-ios-foreground: New iOS shells request a system banner for live inventory push. The existing card remains available to earlier shells. Actual presentation on a locked and active iPhone is an independent device check.
 attendance-device-push: Explicit per-installation consent restored by full same-account sign-in, current session required for new delivery, logout and revocation enforced, fresh generation and no expired-session backfill, tested iPhone Lock Screen receipt with confirmed APNs credentials
 avatars: one-authenticated-byte-and-Blob-renderer; genuine-image-decode-EXIF-orientation-square-crop-size-pixel-scan-validation; private-S3-first-or-retained-database-storage; audited-references; immediate-refresh-and-account-isolation; settled-failure-cache-and-controlled-retry
-attendance: authoritative-original-staff-attendance-and-weekly-timesheet-records; signed-expiring-site-purpose-user-session-QR-proof; explicit-clock-actions-with-server-time; durable-UUID-receipts-user-locks-and-reconciliation; actual-breaks; no-location-selfie-biometric-collection
+attendance: authoritative-original-staff-attendance-and-weekly-timesheet-records; signed-expiring-site-purpose-user-session-QR-proof; explicit-clock-actions-with-server-time; durable-UUID-receipts-user-locks-and-reconciliation; actual-breaks; foreground-GPS-punch-pilot-disabled
 staff-workflows: readonly-own-work-timeline-roster-tasks-attendance-timesheet-profile-and-notifications; scoped-team-all-source-edits-with-reason-source-and-row-versions-UUID-receipts; current-IN_PROGRESS-completed-FINAL-unresolved-REVIEW_REQUIRED; separate-evidence-correction-request-review; no-self-edit-or-payroll-history-overwrite
 totals: shared-verified-completed-session-minute-policy; duplicate-rejected-unverified-records-excluded-and-preserved-for-review; established-whole-shift-local-start-allocation; daily-weekly-review-and-PDF-source-agree; historical-hours-labelled-and-unchanged
 mobile: 44px-icon-targets-wrapping-toolbars; retained-accessible-names-contextual-tooltips-and-unread-badges; existing-bottom-destinations-and-drawer; explicit-form-and-primary-attendance-decisions; safe-area-and-focus-lifecycle-preserved
@@ -220,3 +220,8 @@ operations-hub-20261129-push-status: Android registration enabled for the config
 
 attendance-action-notifications: PR355. Persisted action, notice, audit and receipt share an atomic transaction. The acting staff member and authorised admins receive one scoped in-app notice each.
 attendance-action-notifications-rollback: previous healthy web deployment 2c3b3a32-9496-4739-be48-cd8d47dd5300. Existing notifications, attendance, APNs registration and weekly timesheet records remain available.
+
+attendance-gps-source: PR364 and docs/QR-STAFF-ATTENDANCE.md. Candidate and merged main source trees match.
+attendance-gps-verification: GitHub application, schema, security, Android emulator and iOS source checks passed. Disposable MySQL verified both public and private QR with location enabled and disabled.
+attendance-gps-activation: Keep ATTENDANCE_LOCATION_REQUIRED disabled pending actual Android and iPhone browser and installed-app verification. The private Cloud preview uses synthetic attendance.
+attendance-gps-release-base: Includes the inventory push-preview update already merged on main in 5781930b.
