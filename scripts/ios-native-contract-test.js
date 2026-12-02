@@ -3,6 +3,7 @@
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
+const os = require('node:os');
 const crypto = require('node:crypto');
 const { execFileSync } = require('node:child_process');
 const { readXML } = require('@capacitor/cli/dist/util/xml');
@@ -15,9 +16,134 @@ const capacitorVersion = '8.5.2';
 // GitHub's git/ref endpoint, rather than copied from the candidate lock file.
 const capacitorRevision = '0b6882e9a3288342aacf36348e5a94e4f1dd7b13';
 const logoHash = 'ea69c23f603a79ae6e077798e7ceea6186f139ad2433e364591b1f4054b68312';
+const iconPath = 'ios/App/App/Assets.xcassets/AppIcon.appiconset/AppIcon-512@2x.png';
+const iconHash = 'd09393b33ffc4c2489f1707754513cc3b031644739c0d94a85fe7ba28130df64';
 const read = file => fs.readFileSync(path.join(root, file), 'utf8');
 const json = file => JSON.parse(read(file));
 const hash = bytes => crypto.createHash('sha256').update(bytes).digest('hex');
+
+function verifySourceIcon(project) {
+  const catalog = json('ios/App/App/Assets.xcassets/AppIcon.appiconset/Contents.json');
+  assert.deepEqual(catalog.images, [{ filename: 'AppIcon-512@2x.png', idiom: 'universal', platform: 'ios', size: '1024x1024' }],
+    'The app icon catalog selects the single verified full-square original-logo derivative');
+  const names = [...project.matchAll(/ASSETCATALOG_COMPILER_APPICON_NAME\s*=\s*([^;\s]+)\s*;/g)].map(match => match[1].replaceAll('"', ''));
+  assert(names.length >= 2 && names.every(name => name === 'AppIcon'), 'Every App configuration compiles the verified AppIcon catalog');
+  const icon = fs.readFileSync(path.join(root, iconPath));
+  assert.deepEqual(icon.subarray(0, 8), Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]));
+  assert.equal(icon.toString('ascii', 12, 16), 'IHDR');
+  assert.equal(icon.readUInt32BE(16), 1024); assert.equal(icon.readUInt32BE(20), 1024);
+  assert.equal(icon[24], 8); assert.equal(icon[25], 2, 'App Store source is opaque RGB, with no alpha channel');
+  assert.equal(hash(icon), iconHash, 'The native icon must be the pinned branded derivative, never the Capacitor template');
+}
+
+function verifyCompiledIcon(bundle, info) {
+  const primary = [info.CFBundleIcons, info['CFBundleIcons~ipad']].map(icons => icons?.CFBundlePrimaryIcon).filter(Boolean);
+  assert(primary.length, 'Apple emitted primary application icon metadata in the actual bundle');
+  assert(primary.some(icon => icon.CFBundleIconName === 'AppIcon') &&
+    primary.every(icon => icon.CFBundleIconName === undefined || icon.CFBundleIconName === 'AppIcon'),
+  'Apple identifies AppIcon as primary; older family metadata may inherit the shared name');
+  assert(primary.every(icon => icon.CFBundleIconFiles === undefined || Array.isArray(icon.CFBundleIconFiles)), 'Primary icon files use Apple array metadata');
+  const filenames = [...new Set(primary.flatMap(icon => icon.CFBundleIconFiles || []))];
+  assert(filenames.length && filenames.every(name => typeof name === 'string' && name.startsWith('AppIcon') && /^[A-Za-z0-9_.@~-]+$/.test(name) && !name.includes('..')),
+    'The primary metadata names compiled application icon renditions');
+  const compiled = fs.readdirSync(bundle).filter(file => file.endsWith('.png') && filenames.some(name => {
+    const base = name.replace(/\.png$/i, '');
+    return file.startsWith(base) && /^(?:@[123]x)?(?:~[A-Za-z0-9_-]+)?\.png$/.test(file.slice(base.length));
+  }));
+  assert(compiled.length, 'At least one actual compiled primary icon PNG is present; prepared catalog files are insufficient');
+  const car = path.join(bundle, 'Assets.car');
+  assert(fs.lstatSync(car).isFile() && fs.statSync(car).size > 0, 'The actual compiled asset catalog exists');
+  const catalog = JSON.parse(execFileSync('xcrun', ['assetutil', '--info', car], { encoding: 'utf8', timeout: 120000, maxBuffer: 8 * 1024 * 1024 }));
+  const primaryBases = filenames.map(name => name.replace(/\.png$/i, ''));
+  const matchesPrimary = value => typeof value === 'string' && (value === 'AppIcon' ||
+    primaryBases.includes(value.replace(/\.png$/i, '')) || compiled.includes(value) || compiled.includes(value + '.png') ||
+    path.basename(value) === path.basename(iconPath));
+  assert(Array.isArray(catalog) && catalog.some(entry => (matchesPrimary(entry.Name) || matchesPrimary(entry.RenditionName)) &&
+    /image|icon/i.test(String(entry.AssetType || 'Image')) && Number(entry.PixelWidth) > 0 && Number(entry.PixelHeight) > 0),
+  'Apple parses compiled AppIcon image renditions from Assets.car, including simulator/export filtering');
+
+  // Use the platform image decoder for Apple's optimized PNG representations.
+  // Compare pixels rather than file bytes: actool may recompress, scale, color
+  // convert or thin its outputs differently for simulator, archive and export.
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'voxel-ios-icon-proof-'));
+  try {
+    const decodedIcons = compiled.map(file => {
+      const location = path.join(bundle, file);
+      assert(fs.lstatSync(location).isFile(), 'Compiled primary icon must be a regular bundle resource');
+      const bytes = fs.readFileSync(location);
+      let optimized = false;
+      for (let offset = 8; offset + 12 <= bytes.length;) {
+        const length = bytes.readUInt32BE(offset), kind = bytes.toString('ascii', offset + 4, offset + 8);
+        assert(length <= bytes.length - offset - 12, 'The compiled primary icon has complete PNG chunks');
+        if (kind === 'CgBI') { optimized = true; break; }
+        if (kind === 'IDAT' || kind === 'IEND') break;
+        offset += length + 12;
+      }
+      if (!optimized) return location;
+      // Device/export PNGs may use Apple's CgBI variant, unlike simulator
+      // resources. Revert that packaging optimization before pixel decoding.
+      const decoded = path.join(directory, file);
+      execFileSync('xcrun', ['--sdk', 'iphoneos', 'pngcrush', '-revert-iphone-optimizations', '-q', location, decoded],
+        { stdio: ['ignore', 'pipe', 'pipe'], timeout: 120000, maxBuffer: 1024 * 1024 });
+      assert(fs.statSync(decoded).size > 0, 'The platform decoded its optimized primary PNG');
+      return decoded;
+    });
+    const verifier = path.join(directory, 'IconProof.swift');
+    fs.writeFileSync(verifier, `import Foundation
+import CoreGraphics
+import ImageIO
+
+enum IconProofError: Error { case invalidImage(String), invalidSize, renderingFailed, wrongArtwork(String) }
+func image(_ path: String) throws -> CGImage {
+    guard let source = CGImageSourceCreateWithURL(URL(fileURLWithPath: path) as CFURL, nil),
+          let result = CGImageSourceCreateImageAtIndex(source, 0, nil) else { throw IconProofError.invalidImage(path) }
+    return result
+}
+func pixels(_ image: CGImage, width: Int, height: Int) throws -> [UInt8] {
+    guard width >= 16, height >= 16, width <= 2048, height <= 2048, width == height else { throw IconProofError.invalidSize }
+    guard let color = CGColorSpace(name: CGColorSpace.sRGB) else { throw IconProofError.renderingFailed }
+    var result = [UInt8](repeating: 0, count: width * height * 4)
+    let rendered = result.withUnsafeMutableBytes { raw -> Bool in
+        guard let context = CGContext(data: raw.baseAddress, width: width, height: height, bitsPerComponent: 8,
+            bytesPerRow: width * 4, space: color,
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue) else { return false }
+        context.interpolationQuality = .high
+        context.setBlendMode(.copy)
+        context.draw(image, in: CGRect(x: 0, y: 0, width: CGFloat(width), height: CGFloat(height)))
+        return true
+    }
+    guard rendered else { throw IconProofError.renderingFailed }
+    return result
+}
+let arguments = Array(CommandLine.arguments.dropFirst())
+guard arguments.count >= 2 else { throw IconProofError.invalidSize }
+let reference = try image(arguments[0])
+var proof = [[String: Any]]()
+for filename in arguments.dropFirst() {
+    let actualImage = try image(filename)
+    let width = actualImage.width, height = actualImage.height
+    let actual = try pixels(actualImage, width: width, height: height)
+    let expected = try pixels(reference, width: width, height: height)
+    var difference: UInt64 = 0
+    var opaque = true
+    for offset in stride(from: 0, to: actual.count, by: 4) {
+        if actual[offset + 3] != 255 { opaque = false }
+        for channel in 0..<3 { difference += UInt64(abs(Int(actual[offset + channel]) - Int(expected[offset + channel]))) }
+    }
+    let error = Double(difference) / Double(width * height * 3 * 255)
+    guard opaque, error <= 0.06 else { throw IconProofError.wrongArtwork(URL(fileURLWithPath: filename).lastPathComponent) }
+    proof.append(["filename": URL(fileURLWithPath: filename).lastPathComponent,
+        "width": width, "height": height, "opaque": opaque, "mean_absolute_error": error])
+}
+FileHandle.standardOutput.write(try JSONSerialization.data(withJSONObject: proof, options: [.sortedKeys]))
+`);
+    const result = JSON.parse(execFileSync('xcrun', ['--sdk', 'macosx', 'swift', '-module-cache-path', path.join(directory, 'modules'), verifier,
+      path.join(root, iconPath), ...decodedIcons], { encoding: 'utf8', timeout: 120000, maxBuffer: 1024 * 1024 }));
+    assert.equal(result.length, compiled.length);
+    assert(result.every(entry => entry.opaque === true && Number.isFinite(entry.mean_absolute_error) && entry.mean_absolute_error <= 0.06));
+    console.log('Verified compiled primary AppIcon artwork against the unchanged original logo: ' + JSON.stringify(result));
+  } finally { fs.rmSync(directory, { recursive: true, force: true }); }
+}
 
 function options(args) {
   let prepared = false, bundle = null;
@@ -85,6 +211,7 @@ async function run() {
   assert.equal(pin.state.branch, undefined, 'An unpinned moving branch cannot replace the exact dependency');
 
   const project = read('ios/App/App.xcodeproj/project.pbxproj');
+  verifySourceIcon(project);
   const sources = project.slice(project.indexOf('/* Begin PBXSourcesBuildPhase section */'), project.indexOf('/* End PBXSourcesBuildPhase section */'));
   assert.match(sources, /VoxelInventoryNotificationHandler\.swift in Sources/, 'The inventory presentation handler must be compiled into the App target');
   assert.equal(config.plugins?.PushNotifications?.presentationOptions, undefined,
@@ -116,9 +243,10 @@ async function run() {
       assert(info[key].trim() && !info[key].includes('$('), 'The built ' + key + ' was resolved by Xcode');
     }
     assert.equal(info.CFBundlePackageType, 'APPL');
-    console.log('Verified unsigned simulator bundle metadata: ' + identity + ' version ' + info.CFBundleShortVersionString + ' (' + info.CFBundleVersion + '). This is not signing, installed-device, TestFlight or App Store distribution evidence.');
+    verifyCompiledIcon(selected.bundle, info);
+    console.log('Verified built bundle metadata: ' + identity + ' version ' + info.CFBundleShortVersionString + ' (' + info.CFBundleVersion + '). This check alone does not establish signing, installed-device, TestFlight or App Store distribution.');
   }
-  console.log('iOS native contract passed: existing identity, canonical startup, official pinned Capacitor ' + capacitorVersion + ', actual launch storyboard and unchanged logo' + (selected.prepared || selected.bundle ? ', parser-valid generated resources and exact bundled shell bytes.' : '. Run --prepared after cap sync and --bundle after the actual Xcode build to verify generated artifacts.'));
+  console.log('iOS native contract passed: existing identity, canonical startup, official pinned Capacitor ' + capacitorVersion + ', actual launch storyboard, unchanged logo and branded opaque AppIcon' + (selected.prepared || selected.bundle ? ', parser-valid generated resources and exact bundled shell bytes.' : '. Run --prepared after cap sync and --bundle after the actual Xcode build to verify generated artifacts.'));
 }
 
 run().catch(error => { console.error(error); process.exitCode = 1; });

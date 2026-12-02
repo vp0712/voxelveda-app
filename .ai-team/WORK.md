@@ -111,3 +111,9 @@ checks, obtain independent review and record observed results here. Use matching
 - Baseline `872f94bf60c367ee4cd0925cd5ed158019652082`. The user confirmed a 30-day sign-in window for Staff and Owner/Admin accounts.
 - The coordinator owns issuance and release on `fix/longer-operations-login-20261202`. A verified admin sign-in requires completed MFA and an enrolled account. Short access and step-up, stored existing expiries and revocation still apply.
 - Run the HTTP authentication lifecycle, application and MySQL gates. Deploy through the existing Railway release marker after exact merged checks.
+
+## Voxel Veda iOS icon and App Review workflow
+
+- Baseline `9fcfde88ceb1bf00329a70ef81de1682a4cdc2fb`. The published Australian listing and the checked-in Xcode AppIcon had the Capacitor placeholder.
+- Restore the unchanged original branding as a 1024 px iOS asset and verify the compiled icon on both simulator and device builds. The coordinator integrates the existing Apple identity and an explicit `submit-for-review` workflow operation.
+- Verify the signed archive with the existing Apple distribution identity. Use read-only Apple API status to confirm version and build numbers. First live App Review submission and publication are separate from code, Apple credentials and artifact checks.
