@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Create Account | Voxel Veda</title>
 <link rel="stylesheet" href="/style.css?v=20261009-navy-blue" />
-  <link rel="stylesheet" href="/auth-entry.css?v=20261203-signup-printing" />
+  <link rel="stylesheet" href="/auth-entry.css?v=20261203-signup-autoplay" />
   <link rel="icon" type="image/png" href="/favicon.png?v=20260703-brand" />
   <link rel="shortcut icon" href="/favicon.ico?v=20260703-brand" />
   <link rel="apple-touch-icon" href="/apple-touch-icon.png?v=20260703-brand" />
@@ -22,9 +22,9 @@
 <body class="login-page signup-page">
   <main class="login-shell">
     <div class="signup-print-scene">
-      <video id="signupPrintVideo" aria-hidden="true" muted playsinline loop preload="none"
+      <video id="signupPrintVideo" aria-hidden="true" tabindex="-1" autoplay muted playsinline loop
+        disablepictureinpicture disableremoteplayback preload="none"
         poster="/images/vv-signup-printing.webp" data-src="/images/vv-signup-printing.mp4"></video>
-      <button id="signupPrintToggle" class="signup-print-toggle" type="button" aria-label="Play animation" hidden>Play</button>
     </div>
     <section class="login-card">
       <div class="login-logo-box">
@@ -70,6 +70,6 @@
   </main>
 
   <script src="/register.js?v=20261008-customer-form"></script>
-  <script src="/signup-printing.js" defer></script>
+  <script src="/signup-printing.js?v=20261203-signup-autoplay" defer></script>
 </body>
 </html>
