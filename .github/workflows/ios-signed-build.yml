@@ -110,6 +110,7 @@ jobs:
           run-id: 46996904053
           github-token: ${{ github.token }}
           path: ${{ runner.temp }}/voxel-approved-ios-build
+          merge-multiple: true
       - name: Upload the approved iOS 1.1.2 build 5 without touching the draft
         env:
           IOS_ASC_API_KEY_ID: ${{ secrets.IOS_ASC_API_KEY_ID }}
