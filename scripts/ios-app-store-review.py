@@ -619,8 +619,23 @@ def main(argv=None):
             published_or_draft = [row for row in snapshot["versions"] if row["id"] == "44df1600-abdf-4071-a887-e989378aa256"]
             approved_version = [{"version": row["attributes"]["versionString"], "state": state(row),
                                  "release_type": row["attributes"].get("releaseType")} for row in published_or_draft]
+            access = {}
+            if approved_version:
+                version_path = "/v1/appStoreVersions/44df1600-abdf-4071-a887-e989378aa256"
+                reads = {
+                    "review_submissions": query("/v1/apps/" + APP_ID + "/reviewSubmissions", **{
+                        "filter[state]": "READY_FOR_REVIEW", "limit": 200, "fields[reviewSubmissions]": "state,platform"}),
+                    "review_detail": query(version_path + "/appStoreReviewDetail", **{
+                        "fields[appStoreReviewDetails]": "demoAccountRequired"}),
+                }
+                for field, route in reads.items():
+                    try:
+                        release.api.get(route)
+                        access[field] = "readable"
+                    except Failure as error:
+                        access[field] = {"code": error.code, "status": error.safe.get("http_status")}
             result = dict(release.summary(snapshot), result="STATUS_READ", drafts=drafts,
-                          approved_build5=approved_build, approved_version=approved_version)
+                          approved_build5=approved_build, approved_version=approved_version, review_access=access)
         elif args.mode == "normalize-approved-draft":
             result = normalize_approved_draft(release)
         else:
