@@ -161,3 +161,63 @@
   .login-page .login-shell { padding-top:20px; padding-bottom:calc(20px + env(safe-area-inset-bottom)); }
   .login-page .login-card { padding:26px 20px; border-radius:14px !important; }
 }
+
+.signup-page .login-shell {
+  position:relative;
+  isolation:isolate;
+}
+.signup-backdrop, .signup-brand-panel {
+  overflow:hidden;
+  background:
+    radial-gradient(ellipse at 16% 15%, #244b78, transparent 54%),
+    radial-gradient(ellipse at 88% 85%, #14365d, transparent 58%),
+    #091c35;
+}
+.signup-backdrop {
+  position:absolute;
+  inset:0;
+  z-index:-1;
+  pointer-events:none;
+}
+.signup-brand-panel {
+  position:relative;
+  isolation:isolate;
+  display:grid;
+  place-items:center;
+  min-height:124px;
+  margin:0 0 22px;
+  border-radius:10px;
+}
+.login-page .signup-brand-panel .login-logo-box { margin:0; }
+.signup-backdrop::before, .signup-brand-panel::before {
+  content:"";
+  position:absolute;
+  inset:-48px;
+  z-index:-1;
+  pointer-events:none;
+  background-image:
+    linear-gradient(90deg, rgba(167,201,243,.18) 1px, transparent 1px),
+    linear-gradient(rgba(167,201,243,.18) 1px, transparent 1px);
+  background-size:48px 48px;
+  animation:signup-grid-drift 16s linear infinite;
+}
+.signup-backdrop::after, .signup-brand-panel::after {
+  content:"";
+  position:absolute;
+  inset:0;
+  z-index:-1;
+  pointer-events:none;
+  background:linear-gradient(115deg, transparent 34%, rgba(113,177,255,.19) 50%, transparent 66%);
+  animation:signup-light-sweep 14s ease-in-out infinite alternate;
+}
+@keyframes signup-grid-drift {
+  to { transform:translate(48px, 48px); }
+}
+@keyframes signup-light-sweep {
+  from { transform:translateX(-52%); }
+  to { transform:translateX(52%); }
+}
+@media(prefers-reduced-motion:reduce) {
+  .signup-backdrop::before, .signup-backdrop::after,
+  .signup-brand-panel::before, .signup-brand-panel::after { animation:none; }
+}
