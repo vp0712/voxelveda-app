@@ -1,9 +1,9 @@
-application-release: 20261203-signup-3d-printing-motion
-candidate-commit: 2330e551c6a8d9f363b8f18d228377578eef7fc3
-merged-commit: 2ac6f9e39a2344b712ef362be8a657ac2c1e20bc
+application-release: 20261203-signup-printer-autoplay
+candidate-commit: 839f51e7e0c70e65c3a29b0774f5ce98e9c806ca
+merged-commit: ea6af1212f556bcd052fd0ef7b7081fd5047f952
 production-branch: main
-previous-live-commit: 9fa2ed0859e53d8b72c3379e9cbd17e7b29b3caa
-scope: Show an original 3D-printing loop on customer signup with playback controls and a static poster for Reduce Motion.
+previous-live-commit: eb7c372d92e5b5eef769fae3d8c50e2884700d25
+scope: Keep the signup printer animation looping automatically without playback controls.
 authentication: New standard and MFA-verified admin sessions last up to 30 days with fixed existing expiry and short access and step-up credentials. Revocation and same-session push authorization remain enforced.
 preserved: unchanged-original-logo-ea69c23f603a79ae6e077798e7ceea6186f139ad2433e364591b1f4054b68312; navy-light-dark-theme; existing-records-IDs-attachments-audit-encryption-keys-security-domain-and-startup-guards
 notifications: single-focused-responsive-centre; authorised-unread-count-and-specific-record-links; durable-per-recipient-read-state-and-event-version-deduplication; retained-original-invoice-expense-events; retired-links-blocked; mixed-schema-collations-compatible; profile-preferences-only
@@ -20,8 +20,8 @@ weekly-delivery: worked-shifts-only; explicit-REGISTERED_EMAIL-policy-v2-using-u
 weekly-schedule: retained-Monday-0700-Australia-Sydney-default-and-configured-Australian-IANA-timezone; bounded-latest-completed-week; no-zero-hour-email-or-historical-backfill
 pdf-delivery: retained-immutable-source-and-parser-validated-PDF-bytes-hash-version; at-least-one-valid-page-and-identity; application-pdf-safe-pdf-filename-and-disposition; non-PDF-and-error-downloads-rejected; uncertain-provider-outcomes-held-for-review
 ci: Candidate and merged application, MySQL, security, browser, and installed Android checks passed before this marker.
-ci-candidate-release-run: 47038742677 Application Release Candidate CI, 47038742628 MySQL, 47038742605 installed Android, 47038742592 current sidebar and charts, 47038742627 Security CI, 47038742608 Final System Consolidation
-ci-merged-release-run: 47042066365 Android installed application verification, 47042066475 Application Release Candidate CI, 47042066464 Current sidebar, charts and internal content, 47042066453 Enterprise Audit Evidence, 47042066481 Final System Consolidation, 47042066523 Original Application MySQL Regression, 47042066445 Security CI
+ci-candidate-release-run: 47046379313 Application Release Candidate CI, 47046379335 MySQL, 47046379310 installed Android, 47046379308 current sidebar and charts, 47046379445 Security CI, 47046379343 Final System Consolidation
+ci-merged-release-run: 47051898132 Android installed application verification, 47051898052 Application Release Candidate CI, 47051898089 Current sidebar, charts and internal content, 47051898098 Enterprise Audit Evidence, 47051898119 Final System Consolidation, 47051898122 Original Application MySQL Regression, 47051898275 Security CI
 failed-release-attempt: a886e793e9247fa5406a2d71e83d38a8376a682b-Railway-4f7e2ee5-2378-430f-bc41-665b38b152eb; build-fixture-mocked-unconfigured-scanner; repaired-clean-scanner-fixture-and-required-production-CI; production-upload-security-unchanged
 failed-private-storage-attempt: 618f0cd79796a2458d7065347a7bedcb6acc1da3-Railway-65dbe8f2-76e2-42b3-a06e-51da11bdbc1c; legacy-database-fixture-inherited-selected-private-provider; scoped-environment-restoration-and-explicit-unavailable-storage-rejection-verified; production-private-storage-guard-unchanged
 browser-evidence: populated-75-invoice-backend-paging-null-vs-zero-full-filtered-totals-errors-retry-edit-revision-and-payment-receipt-reconciliation; 16-invoice-and-16-staff-width-theme-cases-plus-14-procurement-cases; 80-public-account-layout-cases; real-local-PDFjs-renderer-and-exact-parser-validated-PDF-download; retained-RFQ-edit-history-archive-restore-import-private-source-report-workflows; actual-branded-QR-decoder-rotations-outage-reconnect-and-240-mandatory-samples
