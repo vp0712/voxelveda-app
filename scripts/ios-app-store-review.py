@@ -570,14 +570,31 @@ def normalize_approved_draft(release):
     return dict(release.summary(snapshot), result="DRAFT_VERSION_CONFIRMED", version="1.1.2", build_attached=False)
 
 
+def approved_review_environment(env):
+    receipt_path = pathlib.Path(env["RUNNER_TEMP"]) / "voxel-approved-ios-receipt" / "voxel-ios-app-store-delivery.json"
+    receipt = json.loads(receipt_path.read_text())
+    expected = {
+        "status": "upload_accepted", "repository": "vp0712/voxelveda-app",
+        "run_id": "47000700501", "attempt": "1", "workflow_sha": "f9c0abb7f57df03f57254ab37cef452f66ec865d",
+        "source_sha": "2b17030cbc43af37bb0778dea584a3c1697f96a9",
+        "ipa_sha256": "ff915cd08b3fef0ce97a39cd04598826208463dc0ea6c53460d9e02950ef08f4",
+        "notes_sha256": "c4a7abda5a6a8673448d320b7eae773bc0d66f3bad48bc390d97add306fadae1",
+        "bundle_id": "com.voxelveda.app", "version": "1.1.2", "build": "5",
+    }
+    require(all(receipt.get(key) == value for key, value in expected.items()), "APPROVED_UPLOAD_RECEIPT_REQUIRED")
+    return dict(env, IOS_VERSION="1.1.2", IOS_BUILD="5", IOS_BUNDLE="com.voxelveda.app",
+                IOS_RELEASE_NOTES="Restored the original Voxel Veda app icon.")
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("mode", choices=("status", "normalize-approved-draft"))
+    parser.add_argument("mode", choices=("status", "normalize-approved-draft", "review-approved-build"))
     parser.add_argument("--wait-seconds", type=int, default=90)
     parser.add_argument("--github-output", default=os.environ.get("GITHUB_OUTPUT"))
     args = parser.parse_args(argv)
     try:
-        release = Release(API(Auth(os.environ), writable=args.mode == "normalize-approved-draft"), os.environ)
+        env = approved_review_environment(os.environ) if args.mode == "review-approved-build" else os.environ
+        release = Release(API(Auth(env), writable=args.mode != "status"), env)
         if args.mode == "status":
             snapshot = release.snapshot()
             drafts = []
@@ -599,9 +616,19 @@ def main(argv=None):
                                   "expired": attrs.get("expired")}
             else:
                 approved_build = None
-            result = dict(release.summary(snapshot), result="STATUS_READ", drafts=drafts, approved_build5=approved_build)
-        else:
+            published_or_draft = [row for row in snapshot["versions"] if row["id"] == "44df1600-abdf-4071-a887-e989378aa256"]
+            approved_version = [{"version": row["attributes"]["versionString"], "state": state(row),
+                                 "release_type": row["attributes"].get("releaseType")} for row in published_or_draft]
+            result = dict(release.summary(snapshot), result="STATUS_READ", drafts=drafts,
+                          approved_build5=approved_build, approved_version=approved_version)
+        elif args.mode == "normalize-approved-draft":
             result = normalize_approved_draft(release)
+        else:
+            snapshot = release.snapshot()
+            require(any(row["id"] == "44df1600-abdf-4071-a887-e989378aa256" and
+                        row["attributes"]["versionString"] in ("1.1.2", "1.1.2(5)")
+                        for row in snapshot["versions"]), "APP_STORE_DRAFT_CHANGED")
+            result = release.submit(wait_seconds=600)
         result.update(mode=args.mode, app_id=APP_ID, bundle_id=BUNDLE)
         if args.github_output:
             with open(args.github_output, "a", encoding="utf-8") as output:

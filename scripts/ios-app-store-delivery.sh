@@ -8,8 +8,8 @@ if [[ ${GITHUB_REPOSITORY:-} != vp0712/voxelveda-app || ${GITHUB_REF:-} != refs/
 fi
 case "$action" in
   status) [[ $# == 1 ]] ;;
-  normalize-approved-draft) [[ $# == 1 && ${GITHUB_RUN_ATTEMPT:-} == 1 ]] ;;
-  *) echo 'Only read-only inspection and the approved one-time draft correction are supported here.' >&2; exit 1 ;;
+  normalize-approved-draft|review-approved-build) [[ $# == 1 && ${GITHUB_RUN_ATTEMPT:-} == 1 ]] ;;
+  *) echo 'Use a designated App Store operation for the approved release.' >&2; exit 1 ;;
 esac
 
 umask 077

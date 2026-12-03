@@ -13,7 +13,7 @@ on:
       operation:
         description: Prepare, inspect, or submit a new iOS release for Apple review
         type: choice
-        options: [artifact-only, preflight, store-status, submit-for-review, resume-review, normalize-approved-draft, upload-approved-build]
+        options: [artifact-only, preflight, store-status, submit-for-review, resume-review, normalize-approved-draft, upload-approved-build, review-approved-build]
         default: artifact-only
       runner:
         description: Standard macOS runner with the pinned Xcode SDK
@@ -125,6 +125,39 @@ jobs:
           path: ${{ runner.temp }}/voxel-ios-app-store-delivery.json
           if-no-files-found: ignore
           retention-days: 30
+  review-approved-build:
+    if: github.event_name == 'workflow_dispatch' && inputs.operation == 'review-approved-build' && github.repository == 'vp0712/voxelveda-app' && github.ref == 'refs/heads/ops/ios-review-draft-inspection-20261202' && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verify the accepted upload workflow and receipt identity
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/47000700501" |
+            jq -e '.head_sha=="f9c0abb7f57df03f57254ab37cef452f66ec865d" and .head_branch=="ops/ios-review-draft-inspection-20261202" and .event=="workflow_dispatch" and .conclusion=="success" and .path==".github/workflows/ios-signed-build.yml"'
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/15669391954" |
+            jq -e '.workflow_run.id==47000700501 and .expired==false and .name=="ios-approved-build5-upload-47000700501"'
+      - uses: actions/download-artifact@v4
+        with:
+          artifact-ids: 15669391954
+          run-id: 47000700501
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/voxel-approved-ios-receipt
+          merge-multiple: true
+      - name: Verify and submit only the already uploaded iOS 1.1.2 build 5
+        env:
+          IOS_ASC_API_KEY_ID: ${{ secrets.IOS_ASC_API_KEY_ID }}
+          IOS_ASC_API_ISSUER_ID: ${{ secrets.IOS_ASC_API_ISSUER_ID }}
+          IOS_ASC_API_PRIVATE_KEY_BASE64: ${{ secrets.IOS_ASC_API_PRIVATE_KEY_BASE64 }}
+          IOS_BUNDLE: com.voxelveda.app
+        run: bash scripts/ios-app-store-delivery.sh review-approved-build
   resume-app-store-review:
     if: github.event_name == 'workflow_dispatch' && inputs.operation == 'resume-review' && github.repository == 'vp0712/voxelveda-app' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
