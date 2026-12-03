@@ -234,15 +234,27 @@ class API:
                 # Never print Apple's free-text errors: these can repeat review
                 # contacts, credentials, request data or other private metadata.
                 codes = []
+                provider_denied_permission = False
                 try:
                     payload = json.loads(error.read(MAX_BYTES + 1))
                     for item in payload.get("errors", [])[:10]:
                         code = item.get("code")
                         if isinstance(code, str) and re.fullmatch(r"[A-Z0-9_.-]{1,100}", code):
                             codes.append(code)
+                        detail = str(item.get("detail", "")).lower()
+                        if "does not allow this request" in detail or "does not have permission" in detail:
+                            provider_denied_permission = True
                 except (ValueError, UnicodeError, AttributeError):
                     pass
-                raise Failure("APPLE_REQUEST_REJECTED", http_status=error.code, apple_codes=sorted(set(codes))) from None
+                parts = urllib.parse.urlsplit(url).path.strip("/").split("/")
+                resources = {"apps", "appStoreVersions", "appStoreVersionLocalizations", "reviewSubmissions",
+                             "reviewSubmissionItems", "appStoreReviewDetail", "appScreenshotSets", "builds", "items"}
+                action = next((part for part in reversed(parts) if part in resources), "app_store_resource")
+                if parts[-2:] == ["relationships", "build"]:
+                    action = "version_build_relationship"
+                raise Failure("APPLE_REQUEST_REJECTED", http_status=error.code, apple_codes=sorted(set(codes)),
+                              request_method=method, operation=action,
+                              provider_denied_permission=provider_denied_permission) from None
             except (urllib.error.URLError, TimeoutError, OSError):
                 if method == "GET" and attempt + 1 < attempts:
                     self.sleep(1 + attempt)

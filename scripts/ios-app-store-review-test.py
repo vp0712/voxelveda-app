@@ -338,7 +338,9 @@ class TransportTests(unittest.TestCase):
         api, _ = self.api([error])
         with self.assertRaises(review.Failure) as caught:
             api.get("/v1/apps")
-        self.assertEqual(caught.exception.safe, {"http_status": 422, "apple_codes": ["ENTITY_ERROR.ATTRIBUTE.REQUIRED"]})
+        self.assertEqual(caught.exception.safe, {"http_status": 422, "apple_codes": ["ENTITY_ERROR.ATTRIBUTE.REQUIRED"],
+                                                 "request_method": "GET", "operation": "apps",
+                                                 "provider_denied_permission": False})
         self.assertNotIn("private", str(caught.exception.safe))
 
     def test_real_synthetic_es256_signature_and_permissions(self):
