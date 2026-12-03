@@ -547,14 +547,37 @@ class Release:
                     review_state=submitted["attributes"]["state"], release_type="AFTER_APPROVAL")
 
 
+def normalize_approved_draft(release):
+    draft_id = "44df1600-abdf-4071-a887-e989378aa256"
+    snapshot = release.snapshot()
+    current_drafts = [row for row in snapshot["versions"] if state(row) in EDITABLE_STATES]
+    require(len(current_drafts) == 1 and snapshot["store_version"] == "1.1.0" and
+            snapshot["highest_build"] == "4", "APP_STORE_STATE_CHANGED")
+    draft = current_drafts[0]
+    require(draft["id"] == draft_id and state(draft) == "PREPARE_FOR_SUBMISSION" and
+            draft["attributes"]["versionString"] in ("1.1.2(5)", "1.1.2"), "APP_STORE_DRAFT_CHANGED")
+    route = "/v1/appStoreVersions/" + draft_id
+    require(release.api.get(route + "/relationships/build")["data"] is None, "APP_STORE_DRAFT_BUILD_ATTACHED")
+    if draft["attributes"]["versionString"] != "1.1.2":
+        updated = release.one("PATCH", route, {"data": {"type": "appStoreVersions", "id": draft_id,
+            "attributes": {"versionString": "1.1.2"}}}, "appStoreVersions")
+        require(updated["id"] == draft_id and updated["attributes"]["versionString"] == "1.1.2" and
+                state(updated) == "PREPARE_FOR_SUBMISSION", "WRITE_OUTCOME_UNCERTAIN")
+    verified = resource(release.api.get(route)["data"], "appStoreVersions")
+    require(verified["id"] == draft_id and state(verified) == "PREPARE_FOR_SUBMISSION" and
+            verified["attributes"]["versionString"] == "1.1.2" and
+            release.api.get(route + "/relationships/build")["data"] is None, "WRITE_OUTCOME_UNCERTAIN")
+    return dict(release.summary(snapshot), result="DRAFT_VERSION_CONFIRMED", version="1.1.2", build_attached=False)
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("mode", choices=("status", "preflight", "submit"))
+    parser.add_argument("mode", choices=("status", "normalize-approved-draft"))
     parser.add_argument("--wait-seconds", type=int, default=90)
     parser.add_argument("--github-output", default=os.environ.get("GITHUB_OUTPUT"))
     args = parser.parse_args(argv)
     try:
-        release = Release(API(Auth(os.environ), writable=args.mode == "submit"), os.environ)
+        release = Release(API(Auth(os.environ), writable=args.mode == "normalize-approved-draft"), os.environ)
         if args.mode == "status":
             snapshot = release.snapshot()
             drafts = []
@@ -567,10 +590,8 @@ def main(argv=None):
                                "state": state(row), "build_attached": link is not None,
                                "build": linked["attributes"]["version"] if linked else None})
             result = dict(release.summary(snapshot), result="STATUS_READ", drafts=drafts)
-        elif args.mode == "preflight":
-            result = release.preflight()
         else:
-            result = release.submit(args.wait_seconds)
+            result = normalize_approved_draft(release)
         result.update(mode=args.mode, app_id=APP_ID, bundle_id=BUNDLE)
         if args.github_output:
             with open(args.github_output, "a", encoding="utf-8") as output:

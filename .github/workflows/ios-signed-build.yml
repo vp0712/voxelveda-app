@@ -13,7 +13,7 @@ on:
       operation:
         description: Prepare, inspect, or submit a new iOS release for Apple review
         type: choice
-        options: [artifact-only, preflight, store-status, submit-for-review, resume-review]
+        options: [artifact-only, preflight, store-status, submit-for-review, resume-review, normalize-approved-draft]
         default: artifact-only
       runner:
         description: Standard macOS runner with the pinned Xcode SDK
@@ -59,7 +59,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   app-store-status:
-    if: github.event_name == 'workflow_dispatch' && inputs.operation == 'store-status' && github.repository == 'vp0712/voxelveda-app' && github.ref == 'refs/heads/ops/ios-review-draft-inspection-20261202'
+    if: github.event_name == 'workflow_dispatch' && (inputs.operation == 'store-status' || inputs.operation == 'normalize-approved-draft') && github.repository == 'vp0712/voxelveda-app' && github.ref == 'refs/heads/ops/ios-review-draft-inspection-20261202'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -67,12 +67,21 @@ jobs:
         with:
           persist-credentials: false
       - name: Read the existing App Store version and build numbers
+        if: inputs.operation == 'store-status'
         env:
           IOS_ASC_API_KEY_ID: ${{ secrets.IOS_ASC_API_KEY_ID }}
           IOS_ASC_API_ISSUER_ID: ${{ secrets.IOS_ASC_API_ISSUER_ID }}
           IOS_ASC_API_PRIVATE_KEY_BASE64: ${{ secrets.IOS_ASC_API_PRIVATE_KEY_BASE64 }}
           IOS_BUNDLE: com.voxelveda.app
         run: bash scripts/ios-app-store-delivery.sh status
+      - name: Correct only the approved 1.1.2 draft version field
+        if: inputs.operation == 'normalize-approved-draft' && github.run_attempt == 1
+        env:
+          IOS_ASC_API_KEY_ID: ${{ secrets.IOS_ASC_API_KEY_ID }}
+          IOS_ASC_API_ISSUER_ID: ${{ secrets.IOS_ASC_API_ISSUER_ID }}
+          IOS_ASC_API_PRIVATE_KEY_BASE64: ${{ secrets.IOS_ASC_API_PRIVATE_KEY_BASE64 }}
+          IOS_BUNDLE: com.voxelveda.app
+        run: bash scripts/ios-app-store-delivery.sh normalize-approved-draft
   resume-app-store-review:
     if: github.event_name == 'workflow_dispatch' && inputs.operation == 'resume-review' && github.repository == 'vp0712/voxelveda-app' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
@@ -105,7 +114,7 @@ jobs:
           IOS_RELEASE_NOTES: ${{ inputs.release_notes }}
         run: bash scripts/ios-app-store-delivery.sh review
   ios-signed-build:
-    if: github.event_name != 'workflow_dispatch' || (inputs.operation != 'store-status' && inputs.operation != 'resume-review')
+    if: github.ref == 'refs/heads/main'
     runs-on: ${{ inputs.runner || 'macos-26-intel' }}
     timeout-minutes: 45
     defaults:
