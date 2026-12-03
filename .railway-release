@@ -1,9 +1,9 @@
-application-release: 20261202-30-day-operations-login
-candidate-commit: b94fbcb1b5cfdce15583ebd984a721ddfc03d48f
-merged-commit: 7310c26e690261bf653d0bd19f0c71ac334d3d6b
+application-release: 20261203-signup-background-motion
+candidate-commit: acdedd1ed5ecfae03c8bbc17364abe0a6cedc7f6
+merged-commit: dddfb6e5b572998450a91fcf3ceb5ce4c47ff457
 production-branch: main
-previous-live-commit: 872f94bf60c367ee4cd0925cd5ed158019652082
-scope: Keep Staff and MFA-verified Owner/Admin signed in for up to 30 days on fresh login.
+previous-live-commit: 9fcfde88ceb1bf00329a70ef81de1682a4cdc2fb
+scope: Add a continuously looping, reduced-motion-aware background to customer signup.
 authentication: New standard and MFA-verified admin sessions last up to 30 days with fixed existing expiry and short access and step-up credentials. Revocation and same-session push authorization remain enforced.
 preserved: unchanged-original-logo-ea69c23f603a79ae6e077798e7ceea6186f139ad2433e364591b1f4054b68312; navy-light-dark-theme; existing-records-IDs-attachments-audit-encryption-keys-security-domain-and-startup-guards
 notifications: single-focused-responsive-centre; authorised-unread-count-and-specific-record-links; durable-per-recipient-read-state-and-event-version-deduplication; retained-original-invoice-expense-events; retired-links-blocked; mixed-schema-collations-compatible; profile-preferences-only
@@ -19,9 +19,9 @@ mobile: 44px-icon-targets-wrapping-toolbars; retained-accessible-names-contextua
 weekly-delivery: worked-shifts-only; explicit-REGISTERED_EMAIL-policy-v2-using-users.email; no-designated-address-fallback; exactly-one-To-no-CC-no-BCC-or-manager-copy; current-account-and-source-rechecked; durable-staff-week-revision-idempotency; historical-accepted-recipients-preserved
 weekly-schedule: retained-Monday-0700-Australia-Sydney-default-and-configured-Australian-IANA-timezone; bounded-latest-completed-week; no-zero-hour-email-or-historical-backfill
 pdf-delivery: retained-immutable-source-and-parser-validated-PDF-bytes-hash-version; at-least-one-valid-page-and-identity; application-pdf-safe-pdf-filename-and-disposition; non-PDF-and-error-downloads-rejected; uncertain-provider-outcomes-held-for-review
-ci: Candidate and merged application, MySQL, security, browser and installed Android checks passed before this marker.
-ci-candidate-release-run: 46888818594 AI team setup integrity, 46888818507 Android installed application verification, 46888818493 Application Release Candidate CI, 46888818545 Current sidebar, charts and internal content, 46888818482 Final System Consolidation, 46888818494 Original Application MySQL Regression, 46888818530 Security CI
-ci-merged-release-run: 46902037226 AI team setup integrity, 46902037586 Android installed application verification, 46902037125 Application Release Candidate CI, 46902037328 Current sidebar, charts and internal content, 46902037196 Enterprise Audit Evidence, 46902037562 Final System Consolidation, 46902037176 Original Application MySQL Regression, 46902037307 Security CI
+ci: Candidate and merged application, MySQL, security, browser, and installed Android checks passed before this marker.
+ci-candidate-release-run: 47030186041 Application Release Candidate CI, 47030186052 MySQL, 47030185979 installed Android, 47030185990 current sidebar and charts, 47030185982 Security CI, 47030186124 Final System Consolidation
+ci-merged-release-run: 47033732941 Application Release Candidate CI, 47033733012 MySQL, 47033733007 installed Android, 47033732837 current sidebar and charts, 47033732742 Security CI, 47033732885 Final System Consolidation, 47033732836 Enterprise Audit Evidence
 failed-release-attempt: a886e793e9247fa5406a2d71e83d38a8376a682b-Railway-4f7e2ee5-2378-430f-bc41-665b38b152eb; build-fixture-mocked-unconfigured-scanner; repaired-clean-scanner-fixture-and-required-production-CI; production-upload-security-unchanged
 failed-private-storage-attempt: 618f0cd79796a2458d7065347a7bedcb6acc1da3-Railway-65dbe8f2-76e2-42b3-a06e-51da11bdbc1c; legacy-database-fixture-inherited-selected-private-provider; scoped-environment-restoration-and-explicit-unavailable-storage-rejection-verified; production-private-storage-guard-unchanged
 browser-evidence: populated-75-invoice-backend-paging-null-vs-zero-full-filtered-totals-errors-retry-edit-revision-and-payment-receipt-reconciliation; 16-invoice-and-16-staff-width-theme-cases-plus-14-procurement-cases; 80-public-account-layout-cases; real-local-PDFjs-renderer-and-exact-parser-validated-PDF-download; retained-RFQ-edit-history-archive-restore-import-private-source-report-workflows; actual-branded-QR-decoder-rotations-outage-reconnect-and-240-mandatory-samples
