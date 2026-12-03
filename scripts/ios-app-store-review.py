@@ -589,7 +589,17 @@ def main(argv=None):
                 drafts.append({"id": row["id"], "version": row["attributes"]["versionString"],
                                "state": state(row), "build_attached": link is not None,
                                "build": linked["attributes"]["version"] if linked else None})
-            result = dict(release.summary(snapshot), result="STATUS_READ", drafts=drafts)
+            build5 = next((build for build in snapshot["builds"] if build["_marketing"] == "1.1.2" and
+                           build["attributes"]["version"] == "5"), None)
+            if build5:
+                attrs = build5["attributes"]
+                approved_build = {"id": build5["id"], "processing": attrs.get("processingState"),
+                                  "audience": attrs.get("buildAudienceType"),
+                                  "non_exempt_encryption": attrs.get("usesNonExemptEncryption"),
+                                  "expired": attrs.get("expired")}
+            else:
+                approved_build = None
+            result = dict(release.summary(snapshot), result="STATUS_READ", drafts=drafts, approved_build5=approved_build)
         else:
             result = normalize_approved_draft(release)
         result.update(mode=args.mode, app_id=APP_ID, bundle_id=BUNDLE)
