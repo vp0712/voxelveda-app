@@ -1,9 +1,9 @@
-application-release: 20261204-timesheet-review-reminders
-candidate-commit: 13ce4902f7f9d7e0ff1fad5eb977b0c821a30a92
-merged-commit: 6f42b4954b16fc5388787dc6be0a165ec68919d2
+application-release: 20261204-security-recovery-workspace
+candidate-commit: d3daa09d6b72ab9ede0d9382968bf629d0d33b92
+merged-commit: a24a4d9b8f891406e6179eceebd92ce64258c2e7
 production-branch: main
-previous-live-commit: a3642bf349018dc82d93e7e5ac1ded8612284022
-scope: Send hosted timesheet review notices after checkout, one reminder after 48 hours while the same shift remains unresolved, and a Sunday 18:00 company-time prompt for staff with recorded attendance.
+previous-live-commit: 0c73a2efc3d492c20efa2cffb982233902edee07
+scope: Harden account recovery and MFA, RFQ attachment authority, verified commercial customer links, scanner and recovery evidence, hosted action placement, auth loading, inventory delivery visibility, and feature-gated Web/PWA Google OAuth.
 authentication: New standard and MFA-verified admin sessions last up to 30 days with fixed existing expiry and short access and step-up credentials. Revocation and same-session push authorization remain enforced.
 preserved: unchanged-original-logo-ea69c23f603a79ae6e077798e7ceea6186f139ad2433e364591b1f4054b68312; navy-light-dark-theme; existing-records-IDs-attachments-audit-encryption-keys-security-domain-and-startup-guards
 notifications: single-focused-responsive-centre; authorised-unread-count-and-specific-record-links; durable-per-recipient-read-state-and-event-version-deduplication; retained-original-invoice-expense-events; retired-links-blocked; mixed-schema-collations-compatible; profile-preferences-only
@@ -22,15 +22,15 @@ weekly-delivery: worked-shifts-only; explicit-REGISTERED_EMAIL-policy-v2-using-u
 weekly-schedule: retained-Monday-0700-Australia-Sydney-default-and-configured-Australian-IANA-timezone; bounded-latest-completed-week; no-zero-hour-email-or-historical-backfill
 pdf-delivery: retained-immutable-source-and-parser-validated-PDF-bytes-hash-version; at-least-one-valid-page-and-identity; application-pdf-safe-pdf-filename-and-disposition; non-PDF-and-error-downloads-rejected; uncertain-provider-outcomes-held-for-review
 ci: Candidate and merged application, MySQL, security, browser, and installed Android checks passed before this marker.
-ci-candidate-release-run: 47262710618 Android installed application verification, 47262710595 Application Release Candidate CI, 47262711197 Current sidebar, charts and internal content, 47262710644 Final System Consolidation, 47262710661 Original Application MySQL Regression, 47262711259 Security CI
-ci-merged-release-run: 47265361710 Android installed application verification, 47265361651 Application Release Candidate CI, 47265361595 Current sidebar, charts and internal content, 47265361677 Enterprise Audit Evidence, 47265361708 Final System Consolidation, 47265361719 Original Application MySQL Regression, 47265361632 Security CI
+ci-candidate-release-run: 47388032017 Android installed application verification, 47388031907 Application Release Candidate CI, 47388032328 Current sidebar, charts and internal content, 47388031925 Final System Consolidation, 47388031929 Original Application MySQL Regression, 47388032085 Security CI
+ci-merged-release-run: 47392386171 Android installed application verification, 47392385922 Application Release Candidate CI, 47392386333 Current sidebar, charts and internal content, 47392386038 Enterprise Audit Evidence, 47392385889 Final System Consolidation, 47392386456 Original Application MySQL Regression, 47392385791 Security CI
 failed-release-attempt: a886e793e9247fa5406a2d71e83d38a8376a682b-Railway-4f7e2ee5-2378-430f-bc41-665b38b152eb; build-fixture-mocked-unconfigured-scanner; repaired-clean-scanner-fixture-and-required-production-CI; production-upload-security-unchanged
 failed-private-storage-attempt: 618f0cd79796a2458d7065347a7bedcb6acc1da3-Railway-65dbe8f2-76e2-42b3-a06e-51da11bdbc1c; legacy-database-fixture-inherited-selected-private-provider; scoped-environment-restoration-and-explicit-unavailable-storage-rejection-verified; production-private-storage-guard-unchanged
 browser-evidence: populated-75-invoice-backend-paging-null-vs-zero-full-filtered-totals-errors-retry-edit-revision-and-payment-receipt-reconciliation; 16-invoice-and-16-staff-width-theme-cases-plus-14-procurement-cases; 80-public-account-layout-cases; real-local-PDFjs-renderer-and-exact-parser-validated-PDF-download; retained-RFQ-edit-history-archive-restore-import-private-source-report-workflows; actual-branded-QR-decoder-rotations-outage-reconnect-and-240-mandatory-samples
 verification-limits: Verify the production scanner assets and public attendance destination. Installed Android CI uses an emulator. The private workplace hostname cutover requires its separate physical-phone pilot.
 configuration: same-Railway-service-domain-database-and-private-storage; explicit-Resend-HTTPS-company-and-document-transport; authorised-info-at-voxelveda-dot-com-sender; no-subscription-billing-DNS-or-signing-change; unchanged-three-predeploy-guards
 relay-status: Resend-HTML-queue158-and-PDF-queue159-provider-accepted-once; earlier-WordPress-implementation-not-changed-or-attributed-as-TMP-root-cause; historical-and-uncertain-queue-outcomes-preserved; recipient-receipt-and-received-MIME-remain-unverified
-rollback: Previous healthy revision a3642bf349018dc82d93e7e5ac1ded8612284022 and Railway deployment 7b6a5da6-9ecb-4e5b-9b15-8ee1b1315fb6. The two additive timesheet notice tables can remain in place if the hosted application is rolled back.
+rollback: Previous healthy revision 0c73a2efc3d492c20efa2cffb982233902edee07 and Railway deployment ffb318ec-8658-4ac4-a317-7e0a016dae30. Keep additive customer identity, Google OAuth and security proof schema when rolling back code. Recheck live readiness and customer access after rollback.
 qr-gate: 104-byte-canonical-HTTPS-url; VVATT2-full-SHA256-HMAC-site-binding-and-existing-bounded-expiration; original-logo-embedded-in-every-integer-module-H-QR; four-module-quiet-zone; load-complete-before-swap; server-clock-expiry-and-stale-code-hide; 12-hour-site-bound-display-only-HttpOnly-kiosk-cookie; authenticated-EDIT_ATTENDANCE-issuance
 camera-entry: protected-GET-safe-login-return; authenticated-POST-token-and-current-clock-state-revalidation; explicit-confirmation-and-durable-request-id-required; never-public-GET-attendance
 public-entry: Log-in-and-Sign-up-only-plus-Privacy-Terms; unchanged-viewer-customer-signup-and-administrator-employee-invitation; no-public-role-grant
@@ -228,3 +228,8 @@ attendance-gps-source: PR364 and docs/QR-STAFF-ATTENDANCE.md. Candidate and merg
 attendance-gps-verification: GitHub application, schema, security, Android emulator and iOS source checks passed. Disposable MySQL verified both public and private QR with location enabled and disabled.
 attendance-gps-activation: Keep ATTENDANCE_LOCATION_REQUIRED disabled pending actual Android and iPhone browser and installed-app verification. The private Cloud preview uses synthetic attendance.
 attendance-gps-release-base: Includes the inventory push-preview update already merged on main in 5781930b.
+
+security-recovery-workspace: PR372; generation-bound, transactional one-use proofs and account lockout; own record RFQ upload; verified and explicitly linked commercial account; preserved access grants, original branding and hosted app routes.
+security-recovery-migrations: 20261204_customer_identity and 20261204_google_oauth; additive retained tables and startup security columns; no verification or account-link backfill. Existing commercial accounts need verified mailbox control and a reviewed customer identity link.
+security-recovery-verification: Actual local MySQL and HTTP, 21 comparison register layouts, 16 auth layouts, fixture Google and device flows, benign TCP scanner cases, synthetic restore and shared limiter and worker locking. Google production consent, archive provider restore, trusted production MySQL TLS, external owner alert channels and end-user inbox or handset receipt require external verification.
+security-recovery-distribution: Hosted Railway release only. Google defaults off. No new store build, new provider subscription, billing or production secret change.
