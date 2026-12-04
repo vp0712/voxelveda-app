@@ -1,5 +1,17 @@
 # Current task
 
+## Google sign-in and account audit · 5 December 2026
+
+- Goal: audit Voxel Veda Operations Hub using Vibe Coder, Color Designer and CodeRabbit, and add Google account creation/sign-in.
+- Baseline `0c73a2efc3d492c20efa2cffb982233902edee07`; coordinator `/root` integrates `fix/google-auth-app-audit-20261205`.
+- Owners: `vv_ui` entry/security UI and DOM/browser fixtures; `google_auth_research` official provider research and real-verifier regression; `vv_review` MFA/reset lifecycle, administrator signup serialization and independent review; coordinator Google API/session integration, shared files, source delivery and verification.
+- Implemented browser/PWA GIS, explicit password-proven linking, independent verified-Google signup flag, one-time browser-bound challenges, shared account/MFA/session gates, serialized account creation, lifecycle revocation fixes and patched qs dependency.
+- User confirmed no Google Web client exists and requested setup steps. See `docs/GOOGLE_SIGN_IN.md`; no real provider acceptance or native Google sign-in claimed.
+- CodeRabbit 0.9.8 installed, but agent login is blocked by `environment_unsupported`; independent review is recorded separately. No CodeRabbit review ran.
+- Current verification: all 112 application regression scripts pass; syntax passes across 532 JavaScript files; the secret scan passes across 1,443 repository text files; production dependency audit reports zero known vulnerabilities. Focused backend/DOM/lifecycle/concurrency tests and final independent review pass. Remote browser/CI and real Google-client acceptance remain separate pending evidence. No production credentials, records, settings or release marker changed.
+- Draft PR #371 persists the source. Initial candidate `d0eb74d259db5d5c832722f14d33603ba43c23b4` passed all 11 non-release checks, including MySQL, Android and iOS source gates; UTC, Melbourne and packaged-source builds and the 16 existing entry layouts passed within release CI. The new Google browser fixture timed out waiting for page-wide network silence before its first assertion. The follow-up uses bounded control/API readiness, strict single SDK/challenge/submission assertions and request diagnostics; the original pending request is not yet established.
+- Google browser verification now has its own early job, with a mandatory dependency-result check preserving failure propagation to `application-release`. Every other release step remains intact; no duplicate Google browser run or weakened functional assertion. The next candidate run is the execution evidence for this fixture/workflow repair.
+
 ## Operations Hub review and refinement · 27 November 2026
 
 - Coordinator `/root` owns integration in `codex/operations-hub-focus`, based on live web revision `0789e82898a84ae6b7d946e9c79a9a1ed8b370f4`.

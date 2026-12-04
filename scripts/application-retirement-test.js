@@ -128,7 +128,7 @@ function applicationFixture() {
     './services/applicationRetirement': require('../services/applicationRetirement'),
     './controllers/originalReportController':{download:pass}
   };
-  for (const name of ['auth', 'user', 'profile', 'settings', 'documentSecurity', 'securityDashboard', 'securityIncident', 'readiness', 'backgroundJob','rfq','invoice','customer','supplier','stock','material','meeting','roster','attendance','expense','compliance','competitor','dashboard','task','procurement','qms','notification','workflow','trash','upload','email','employeeIdentity','accessAttempt','operationalTrust','continuousAssurance','securityGovernance']) {
+  for (const name of ['auth', 'googleAuth', 'user', 'profile', 'settings', 'documentSecurity', 'securityDashboard', 'securityIncident', 'readiness', 'backgroundJob','rfq','invoice','customer','supplier','stock','material','meeting','roster','attendance','expense','compliance','competitor','dashboard','task','procurement','qms','notification','workflow','trash','upload','email','employeeIdentity','accessAttempt','operationalTrust','continuousAssurance','securityGovernance']) {
     dependencies[`./routes/${name}Routes`] = router();
   }
   return { app: isolated('app.js', dependencies, { NODE_ENV: 'test' }), effects, testToken };

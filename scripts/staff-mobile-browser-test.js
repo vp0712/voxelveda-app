@@ -137,10 +137,12 @@ async function makeServer(publicDirectory, photo, configure) {
   app.post('/api/security/csp-report', (_req, res) => res.sendStatus(204));
   app.get('/api/device-notices/configuration', (_req, res) => res.json({ push_available: false, latest_release: null }));
   app.get('/api/device-notices/installation', (_req, res) => res.json({ registered: false }));
+  app.get('/api/auth/providers', (_req, res) => res.json({ google: { enabled: false, client_id: null, registration_enabled: false }, registration_enabled: true }));
   app.use('/api', auth);
   app.post('/api/device-notices/installation/account', (_req, res) => res.json({ eligible: false, registered: false }));
   app.get('/api/ai-team/status', (_req, res) => res.json({ eligible: false }));
   app.get('/api/auth/me', authController.me);
+  app.get('/api/auth/google/link', (_req, res) => res.json({ linked: false }));
   app.get('/api/profile', (req, res) => {
     const user = identities.get(Number(req.user.id));
     const hasPhoto = state.photo && user.id === 9401;

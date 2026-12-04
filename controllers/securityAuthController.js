@@ -6,6 +6,20 @@ const { queueSecurityLink } = require('../services/securityEmailService');
 const { revokeUserSessions, listUserSessions, revokeSessionById, logSecurityEvent } = require('../services/sessionService');
 const { ensureSecuritySchema } = require('../services/securitySchema');
 
+function canUsePasswordToken(user, type) {
+  if (!user || user.deleted_at) return false;
+  const state = String(user.account_status || '').toUpperCase();
+  const active = Number(user.active);
+  if (![0, 1].includes(active)) return false;
+  // Invited staff intentionally start inactive. A password-reset token cannot
+  // substitute for their explicit administrator invitation.
+  if (type === 'INVITE') return state === 'INVITED';
+  if (type !== 'PASSWORD_RESET' || !['ACTIVE', 'MFA_SETUP_REQUIRED', 'PASSWORD_RESET_REQUIRED', 'LOCKED'].includes(state)) return false;
+  // Admin recovery of a locked account sets PASSWORD_RESET_REQUIRED while it
+  // remains inactive. Other inactive states cannot be restored by an email link.
+  return active === 1 || state === 'PASSWORD_RESET_REQUIRED';
+}
+
 exports.requestPasswordReset = async (req, res) => {
   const response = { message: 'If the account exists, a password reset link will be sent.' };
   try {
@@ -17,7 +31,7 @@ exports.requestPasswordReset = async (req, res) => {
        WHERE (LOWER(email) = ? OR LOWER(username) = ?) AND deleted_at IS NULL LIMIT 1`,
       [identity, identity]
     );
-    if (user && Number(user.active) === 1 && !['SUSPENDED', 'DISABLED', 'TERMINATED'].includes(String(user.account_status || '').toUpperCase())) {
+    if (user && Number(user.active) === 1 && canUsePasswordToken(user, 'PASSWORD_RESET')) {
       const token = await issueToken({ userId: user.id, type: 'PASSWORD_RESET', minutes: 30 });
       queueSecurityLink({ user, token, type: 'PASSWORD_RESET' })
         .catch((error) => console.error('Password reset email delivery failed:', error.message));
@@ -41,8 +55,10 @@ async function setPasswordFromToken(req, res, type) {
     await connection.beginTransaction();
     const action = await consumeToken(token, type, connection);
     if (!action) { await connection.rollback(); return res.status(400).json({ message: 'This link is invalid or has expired' }); }
-    const [[user]] = await connection.query('SELECT id, name, username, email FROM users WHERE id = ? AND deleted_at IS NULL FOR UPDATE', [action.user_id]);
-    if (!user) { await connection.rollback(); return res.status(400).json({ message: 'This link is invalid or has expired' }); }
+    const [[user]] = await connection.query('SELECT id, name, username, email, active, account_status, deleted_at FROM users WHERE id = ? AND deleted_at IS NULL FOR UPDATE', [action.user_id]);
+    // The account may have changed after token issuance, including while a
+    // reset request was delivering its email. Validate under the account lock.
+    if (!canUsePasswordToken(user, type)) { await connection.rollback(); return res.status(400).json({ message: 'This link is invalid or has expired' }); }
     const check = validatePassword(password, user);
     if (!check.valid) { await connection.rollback(); return res.status(400).json({ message: check.errors[0] }); }
     const passwordHash = await bcrypt.hash(password, 12);

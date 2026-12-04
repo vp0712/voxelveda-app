@@ -82,12 +82,14 @@ async function createSecuritySchema() {
     user_id INT PRIMARY KEY,
     secret_ciphertext TEXT NULL,
     pending_secret_ciphertext TEXT NULL,
+    pending_session_version INT NULL,
     key_version VARCHAR(30) NOT NULL DEFAULT 'v1',
     last_used_step BIGINT NULL,
     verified_at DATETIME NULL,
     created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
   ) ENGINE=InnoDB`);
+  await tolerateDuplicate('ALTER TABLE user_mfa_totp ADD COLUMN pending_session_version INT NULL');
 
   await pool.query(`CREATE TABLE IF NOT EXISTS mfa_recovery_codes (
     id CHAR(36) PRIMARY KEY,
@@ -104,6 +106,7 @@ async function createSecuritySchema() {
     user_id INT NOT NULL,
     token_hash CHAR(64) NOT NULL UNIQUE,
     challenge_type VARCHAR(30) NOT NULL,
+    session_version INT NULL,
     attempts INT NOT NULL DEFAULT 0,
     expires_at DATETIME NOT NULL,
     used_at DATETIME NULL,
@@ -112,6 +115,9 @@ async function createSecuritySchema() {
     created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     INDEX idx_mfa_challenge_user (user_id, expires_at, used_at)
   ) ENGINE=InnoDB`);
+  // Existing pre-auth challenges have no version and must be restarted after
+  // this upgrade; never backfill them with a user's current security version.
+  await tolerateDuplicate('ALTER TABLE mfa_login_challenges ADD COLUMN session_version INT NULL');
 
   await pool.query(`CREATE TABLE IF NOT EXISTS user_api_tokens (
     id CHAR(36) PRIMARY KEY, user_id INT NOT NULL, token_name VARCHAR(120) NOT NULL,

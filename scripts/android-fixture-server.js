@@ -15,7 +15,7 @@ fixture.identities.set(9410,{id:9410,name:'Synthetic Android Admin',username:'sy
 fixture.setNativeQuery(async(sql,params)=>{
  if(/FROM users/.test(sql)&&/LOWER\(email\)/.test(sql))return [[...fixture.identities.values()].filter(u=>u.email===params[0]),[]];
  if(/^UPDATE users/.test(sql))return [{affectedRows:1},[]];
- if(/^INSERT INTO mfa_login_challenges/.test(sql)){challenges.set(params[2],{id:params[0],user_id:params[1],challenge_type:params[3],attempts:0,used_at:null,expires:Date.now()+300000});return [{affectedRows:1},[]];}
+ if(/^INSERT INTO mfa_login_challenges/.test(sql)){challenges.set(params[2],{id:params[0],user_id:params[1],challenge_type:params[3],session_version:params[6],attempts:0,used_at:null,expires:Date.now()+300000});return [{affectedRows:1},[]];}
  if(/FROM mfa_login_challenges/.test(sql)){const row=challenges.get(params[0]);return [[row].filter(r=>r&&!r.used_at&&r.expires>Date.now()),[]];}
  if(/^UPDATE mfa_login_challenges/.test(sql)){for(const row of challenges.values())if(/WHERE user_id/.test(sql)?row.user_id===params[0]:row.id===params[0]){if(/attempts/.test(sql))row.attempts++;else row.used_at=new Date();}return [{affectedRows:1},[]];}
  if(/FROM user_mfa_totp/.test(sql))return [[mfaRecord],[]];

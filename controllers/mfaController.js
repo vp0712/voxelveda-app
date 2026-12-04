@@ -5,7 +5,7 @@ const { createAuthenticatedSession } = require('../services/authSessionService')
 const { logSecurityEvent, revokeUserSessions } = require('../services/sessionService');
 const {
   beginAuthenticatedSetup, beginChallengeSetup, completeAuthenticatedSetup, completeChallengeSetup,
-  disableMfa, regenerateRecoveryCodes, requiresMfa, verifyLoginChallenge
+  disableMfa, isMfaAccountEligible, regenerateRecoveryCodes, requiresMfa, verifyLoginChallenge
 } = require('../services/mfaService');
 
 function otpauth(secret, email) {
@@ -13,10 +13,13 @@ function otpauth(secret, email) {
   return `otpauth://totp/${encodeURIComponent(`${issuer}:${email}`)}?secret=${secret}&issuer=${encodeURIComponent(issuer)}&algorithm=SHA1&digits=6&period=30`;
 }
 
-async function loadUser(userId) {
+async function loadUser(userId, expectedSessionVersion) {
   const [[user]] = await pool.query(`SELECT id, name, username, email, password, role, permissions,
-    session_version, mfa_enabled, last_mfa_update_at FROM users WHERE id = ? AND active = 1 AND deleted_at IS NULL LIMIT 1`, [userId]);
-  return user || null;
+    session_version, mfa_enabled, last_mfa_update_at, active, deleted_at, account_status,
+    password_reset_required, locked_until FROM users WHERE id = ? AND active = 1 AND deleted_at IS NULL LIMIT 1`, [userId]);
+  if (!isMfaAccountEligible(user)) return null;
+  if (expectedSessionVersion !== undefined && Number(expectedSessionVersion) !== Number(user.session_version)) return null;
+  return user;
 }
 
 async function setupResponse(secret, email) {
@@ -39,7 +42,8 @@ exports.confirmChallengeSetup = async (req, res) => {
       await logSecurityEvent({ eventType: 'MFA_FAILED', result: 'DENIED', req });
       return res.status(400).json({ message: 'Invalid or expired verification code' });
     }
-    const user = await loadUser(result.userId);
+    const user = await loadUser(result.userId, result.sessionVersion);
+    if (!user || !Number.isSafeInteger(result.sessionVersion)) return res.status(401).json({ message: 'Authentication could not be completed' });
     await revokeUserSessions(user.id, 'MFA_ENABLED');
     const session = await createAuthenticatedSession({ user, req, res, assuranceLevel: 2 });
     await pool.query('UPDATE users SET failed_login_count = 0, locked_until = NULL, last_login_at = NOW() WHERE id = ?', [user.id]);
@@ -55,8 +59,8 @@ exports.verifyLogin = async (req, res) => {
       await logSecurityEvent({ eventType: 'MFA_FAILED', result: 'DENIED', req });
       return res.status(400).json({ message: 'Invalid or expired verification code' });
     }
-    const user = await loadUser(result.userId);
-    if (!user) return res.status(401).json({ message: 'Authentication could not be completed' });
+    const user = await loadUser(result.userId, result.sessionVersion);
+    if (!user || !Number.isSafeInteger(result.sessionVersion)) return res.status(401).json({ message: 'Authentication could not be completed' });
     const session = await createAuthenticatedSession({ user, req, res, assuranceLevel: 2 });
     await pool.query('UPDATE users SET failed_login_count = 0, locked_until = NULL, last_login_at = NOW() WHERE id = ?', [user.id]);
     await logSecurityEvent({ actorId: user.id, targetUserId: user.id, sessionId: session.sessionId, eventType: result.usedRecoveryCode ? 'MFA_RECOVERY_CODE_USED' : 'MFA_VERIFIED', req });
@@ -67,6 +71,7 @@ exports.verifyLogin = async (req, res) => {
 exports.status = async (req, res) => {
   try {
     const user = await loadUser(req.user.id);
+    if (!user) return res.status(401).json({ message: 'Authentication could not be completed' });
     const [[codes]] = await pool.query('SELECT COUNT(*) AS remaining FROM mfa_recovery_codes WHERE user_id = ? AND used_at IS NULL', [req.user.id]);
     return res.json({ enabled: Number(user.mfa_enabled) === 1, required: requiresMfa(user.role), recovery_codes_remaining: Number(codes.remaining || 0), last_updated: user.last_mfa_update_at, assurance_level: req.session.assuranceLevel });
   } catch { return res.status(500).json({ message: 'Unable to load MFA status' }); }
@@ -76,7 +81,8 @@ exports.beginEnrollment = async (req, res) => {
   try {
     const user = await loadUser(req.user.id);
     if (!user || !(await bcrypt.compare(String(req.body.current_password || ''), user.password))) return res.status(400).json({ message: 'Current password is incorrect' });
-    const secret = await beginAuthenticatedSetup(user.id);
+    const secret = await beginAuthenticatedSetup(user.id, user.session_version);
+    if (!secret) return res.status(401).json({ message: 'Authentication could not be completed' });
     await logSecurityEvent({ actorId: user.id, targetUserId: user.id, eventType: 'MFA_ENROLLMENT_STARTED', req });
     return res.json(await setupResponse(secret, user.email));
   } catch (error) { console.error('MFA enrollment error:', error.message); return res.status(500).json({ message: 'Unable to begin MFA enrollment' }); }

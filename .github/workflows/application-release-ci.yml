@@ -10,10 +10,44 @@ concurrency:
   group: application-release-${{ github.ref }}
   cancel-in-progress: true
 jobs:
+  google-auth-browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout exact Google authentication candidate
+        uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - name: Install locked dependencies
+        run: npm ci --ignore-scripts
+      - name: Install isolated Google browser verification tooling
+        run: |
+          npm install --prefix "$RUNNER_TEMP/vv-google-browser" --no-package-lock --ignore-scripts playwright@1.64.0
+          "$RUNNER_TEMP/vv-google-browser/node_modules/.bin/playwright" install --with-deps chromium
+      - name: Verify Google signup, sign-in and account linking in responsive browsers
+        env:
+          VV_BROWSER_MODULE_PATH: ${{ runner.temp }}/vv-google-browser/node_modules/playwright
+          UI_PROOF_DIR: ${{ runner.temp }}/google-entry-proof
+        run: timeout --signal=TERM --kill-after=10s 180s node scripts/google-auth-browser-test.js
+      - name: Preserve Google entry screenshots and request diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: google-auth-browser-${{ github.sha }}
+          path: ${{ runner.temp }}/google-entry-proof
+          retention-days: 30
   application-release:
+    needs: google-auth-browser
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
+      - name: Require the Google authentication browser gate
+        env:
+          GOOGLE_BROWSER_RESULT: ${{ needs.google-auth-browser.result }}
+        run: test "$GOOGLE_BROWSER_RESULT" = success
       - name: Checkout exact candidate
         uses: actions/checkout@v4
         with:

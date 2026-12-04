@@ -148,6 +148,7 @@ async function run() {
     crypto
   });
   const controller = isolated('controllers/userController.js', {
+    '../services/identityRegistrationService': { withIdentityEmailLock: forbidden('invalid invitation must not acquire an email lock') },
     '../config/db': f.db,
     bcryptjs: { hash: forbidden('password hash for an invalid invitation') }, crypto,
     '../services/userLifecycleService': { ensureUserLifecycleSchema: schemaCheck },
@@ -362,6 +363,7 @@ async function run() {
 
   let sessionAttempts = 0;
   const auth = isolated('controllers/authController.js', {
+    '../services/identityRegistrationService': { withIdentityEmailLock: forbidden('login must not create an account'), publicUsernameFromEmail: forbidden('login must not create a username') },
     bcryptjs: { compare: async () => true }, '../config/db': f.db,
     '../services/authorizationService': authorization,
     '../utils/session': { clearSessionCookie: noop },

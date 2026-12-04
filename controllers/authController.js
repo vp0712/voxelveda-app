@@ -9,6 +9,7 @@ const { validatePassword } = require('../services/passwordPolicy');
 const { createAuthenticatedSession } = require('../services/authSessionService');
 const { issueLoginChallenge, requiresMfa } = require('../services/mfaService');
 const deviceNotices = require('../services/deviceNoticeService');
+const { withIdentityEmailLock, publicUsernameFromEmail } = require('../services/identityRegistrationService');
 
 function normalizeRole(role) {
   return String(role || 'staff').trim().toLowerCase();
@@ -18,15 +19,56 @@ function isValidEmail(value) {
   return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(value || '').trim());
 }
 
-function publicUsernameFromEmail(email) {
-  const base = String(email || '')
-    .split('@')[0]
-    .trim()
-    .toLowerCase()
-    .replace(/[^a-z0-9._-]/g, '_')
-    .slice(0, 42) || 'customer';
-  return `${base}_${String(Date.now()).slice(-5)}`;
+function accountAvailable(user) {
+  const state = String(user?.account_status || 'ACTIVE').toUpperCase();
+  return Boolean(user) && Number(user.active) === 1 && !user.deleted_at &&
+    ['ACTIVE', 'MFA_SETUP_REQUIRED'].includes(state) &&
+    !(user.locked_until && new Date(user.locked_until) > new Date());
 }
+
+// All verified login providers finish through the same account, MFA and session gates.
+async function completeVerifiedLogin(user, req, res) {
+  if (!accountAvailable(user)) {
+    return res.status(401).json({ message: 'This account cannot sign in. Contact your administrator.', code: 'ACCOUNT_UNAVAILABLE' });
+  }
+  const sessionUser = {
+    id: user.id,
+    name: user.name || 'User',
+    username: user.username || user.email,
+    email: user.email,
+    role: normalizeRole(user.role),
+    permissions: activePermissionProjection(user.permissions),
+    session_version: Number(user.session_version || 1)
+  };
+
+  if (Number(user.mfa_enabled) === 1 || requiresMfa(user.role)) {
+    clearSessionCookie(req, res);
+    const setupRequired = Number(user.mfa_enabled) !== 1;
+    // The MFA service validates the captured account version before issuing a challenge.
+    const challengeToken = await issueLoginChallenge(user.id, setupRequired ? 'MFA_SETUP' : 'MFA_VERIFY', req, user.session_version);
+    await logSecurityEvent({ actorId: user.id, targetUserId: user.id, eventType: setupRequired ? 'MFA_SETUP_REQUIRED' : 'MFA_CHALLENGE_ISSUED', req });
+    return res.status(202).json({
+      message: setupRequired ? 'Multi-factor authentication setup is required.' : 'Multi-factor authentication is required.',
+      mfa_required: true,
+      mfa_setup_required: setupRequired,
+      challenge_token: challengeToken,
+      expires_in: 300
+    });
+  }
+
+  const session = await createAuthenticatedSession({ user: sessionUser, req, res, assuranceLevel: 1 });
+  await pool.query('UPDATE users SET failed_login_count = 0, locked_until = NULL, last_login_at = NOW() WHERE id = ?', [user.id]);
+  await logSecurityEvent({ actorId: user.id, targetUserId: user.id, sessionId: session.sessionId, eventType: 'LOGIN_SUCCESS', req });
+
+  return res.json({
+    message: 'Login successful',
+    user: session.user,
+    requires_password_change: Number(user.password_reset_required) === 1
+  });
+}
+
+exports.accountAvailable = accountAvailable;
+exports.completeVerifiedLogin = completeVerifiedLogin;
 
 exports.login = async (req, res) => {
   try {
@@ -75,42 +117,10 @@ exports.login = async (req, res) => {
       return res.status(401).json({ message: 'Invalid email or password' });
     }
 
-    const sessionUser = {
-      id: user.id,
-      name: user.name || 'User',
-      username: user.username || user.email,
-      email: user.email,
-      role: normalizeRole(user.role),
-      permissions: activePermissionProjection(user.permissions),
-      session_version: Number(user.session_version || 1)
-    };
-
-    if (Number(user.mfa_enabled) === 1 || requiresMfa(user.role)) {
-      clearSessionCookie(req, res);
-      const setupRequired = Number(user.mfa_enabled) !== 1;
-      if (setupRequired) await pool.query("UPDATE users SET account_status = 'MFA_SETUP_REQUIRED' WHERE id = ?", [user.id]);
-      const challengeToken = await issueLoginChallenge(user.id, setupRequired ? 'MFA_SETUP' : 'MFA_VERIFY', req);
-      await logSecurityEvent({ actorId: user.id, targetUserId: user.id, eventType: setupRequired ? 'MFA_SETUP_REQUIRED' : 'MFA_CHALLENGE_ISSUED', req });
-      return res.status(202).json({
-        message: setupRequired ? 'Multi-factor authentication setup is required.' : 'Multi-factor authentication is required.',
-        mfa_required: true,
-        mfa_setup_required: setupRequired,
-        challenge_token: challengeToken,
-        expires_in: 300
-      });
-    }
-
-    const session = await createAuthenticatedSession({ user: sessionUser, req, res, assuranceLevel: 1 });
-    await pool.query('UPDATE users SET failed_login_count = 0, locked_until = NULL, last_login_at = NOW() WHERE id = ?', [user.id]);
-    await logSecurityEvent({ actorId: user.id, targetUserId: user.id, sessionId: session.sessionId, eventType: 'LOGIN_SUCCESS', req });
-
-    res.json({
-      message: 'Login successful',
-      user: session.user,
-      requires_password_change: Number(user.password_reset_required) === 1
-    });
+    return await completeVerifiedLogin(user, req, res);
   } catch (err) {
-    console.error('LOGIN ERROR:', err);
+    if (err.statusCode === 401) return res.status(401).json({ message: 'Account security changed. Please sign in again.', code: err.code });
+    console.error('LOGIN ERROR:', err?.code || err?.name || 'UNKNOWN');
     res.status(500).json({
       message: 'Login failed'
     });
@@ -183,25 +193,23 @@ exports.customerRegister = async (req, res) => {
       return res.status(400).json({ message: 'Please accept the privacy policy before creating an account' });
     }
 
-    const [existing] = await pool.query(
-      'SELECT id FROM users WHERE LOWER(email) = ? LIMIT 1',
-      [email]
-    );
-
-    if (existing.length) {
-      return res.status(409).json({ message: 'An account already exists for this email. Please login or contact admin.' });
-    }
-
     const hashedPassword = await bcrypt.hash(password, 10);
     const username = publicUsernameFromEmail(email);
     const role = 'viewer';
     const permissions = [];
-
-    await pool.query(
-      `INSERT INTO users (name, username, email, password, role, permissions, active, password_reset_required)
-       VALUES (?, ?, ?, ?, ?, ?, 1, 0)`,
-      [name, username, email, hashedPassword, role, JSON.stringify(permissions)]
-    );
+    const created = await withIdentityEmailLock(email, async (connection) => {
+      const [existing] = await connection.query(
+        'SELECT id FROM users WHERE LOWER(email) = ? LIMIT 1', [email]
+      );
+      if (existing.length) return false;
+      await connection.query(
+        `INSERT INTO users (name, username, email, password, role, permissions, active, password_reset_required)
+         VALUES (?, ?, ?, ?, ?, ?, 1, 0)`,
+        [name, username, email, hashedPassword, role, JSON.stringify(permissions)]
+      );
+      return true;
+    });
+    if (!created) return res.status(409).json({ message: 'An account already exists for this email. Please login or contact admin.' });
 
     res.json({
       message: 'Customer account created successfully. You can login now. Admin can add extra access if needed.'

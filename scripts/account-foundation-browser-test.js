@@ -7,6 +7,8 @@ const {injectGlobalBrand}=require('../services/globalBrandRenderer');
 const project=path.resolve(__dirname,'..');
 const out=process.env.VV_PROOF_DIR || path.join(project,'account-foundation-proof');fs.mkdirSync(out,{recursive:true});
 const app=express();app.use(express.json());
+app.get('/api/auth/providers',(_req,res)=>res.json({google:{enabled:false,client_id:null,registration_enabled:false},registration_enabled:true}));
+app.get('/api/auth/google/link',(_req,res)=>res.json({linked:false}));
 app.get('/api/auth/me',(req,res)=>res.json({user:{id:1,name:'Ana Fixture',email:'ana@example.invalid',role:'viewer'}}));
 app.get('/api/profile',(req,res)=>res.json({profile:{id:1,name:'Ana Fixture',email:'ana@example.invalid',username:'ana.fixture',role:'viewer',active:true,account_status:'ACTIVE',has_profile_photo:false,profile_photo_url:null,profile_photo_revision:null,mobile_number:null,timesheet_delivery_email:null}}));
 app.get('/api/notifications/preferences',(req,res)=>res.json({preferences:[]}));
@@ -55,7 +57,7 @@ app.use(express.static(path.join(project,'public')));
    }
    assert.deepEqual(errors,[]);
    assert.deepEqual(assetFailures,[],'All retained scripts, styles, images and fonts load successfully');
-   assert.ok(apiCalls.every(api=>['/api/auth/me','/api/profile','/api/auth/mfa/status','/api/auth/sessions','/api/notifications/preferences',
+   assert.ok(apiCalls.every(api=>['/api/auth/providers','/api/auth/google/link','/api/auth/me','/api/profile','/api/auth/mfa/status','/api/auth/sessions','/api/notifications/preferences',
     '/api/device-notices/configuration','/api/device-notices/installation','/api/device-notices/installation/account'].includes(api)),
     'Only retained account and own notification-settings APIs are called');
    const publicLayouts=[];

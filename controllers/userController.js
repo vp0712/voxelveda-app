@@ -11,6 +11,7 @@ const { ensureSecuritySchema } = require('../services/securitySchema');
 const { revokeUserSessions, logSecurityEvent } = require('../services/sessionService');
 const { issueToken, revokeUserActionTokens } = require('../services/authActionTokenService');
 const { queueSecurityLink } = require('../services/securityEmailService');
+const { withIdentityEmailLock } = require('../services/identityRegistrationService');
 const { HIGH_RISK_PERMISSIONS, PERMISSIONS, ROLE_TEMPLATES, TIMESHEET_PERMISSION_ALIASES, TIMESHEET_PERMISSION_LABELS } = require('../config/permissionCatalog');
 const { activePermissionProjection, canonicalPermission, hasPermission } = require('../services/authorizationService');
 const { assertNoSegregationConflicts } = require('../services/segregationPolicyService');
@@ -153,8 +154,6 @@ async function assertRoleAuthority(req, targetUserId, requestedRole) {
 }
 
 exports.createUser = async (req, res) => {
-  let connection;
-  let committed = false;
   try {
     rejectUnsupportedEmploymentFields(req.body);
     await ensureUserLifecycleSchema();
@@ -190,38 +189,38 @@ exports.createUser = async (req, res) => {
     if (!isSuperAdmin(req) && containsHighRiskPermission(permissions)) return res.status(403).json({ message: 'Only a super administrator can grant high-risk permissions' });
     try { await assertNoSegregationConflicts(role, permissions); } catch (error) { return res.status(error.statusCode || 500).json({ message: error.message, conflicts: error.conflicts || [] }); }
 
-    const [existing] = await pool.query(
-      'SELECT id FROM users WHERE LOWER(email) = ? OR LOWER(username) = ? LIMIT 1',
-      [email, username]
-    );
-
-    if (existing.length) {
-      return res.status(400).json({ message: 'User already exists' });
-    }
-
     const disabledPassword = await bcrypt.hash(crypto.randomBytes(48).toString('base64url'), 12);
 
     await ensureSecurityGovernanceSchema();
-    connection = await pool.getConnection();
-    await connection.beginTransaction();
-    const [result] = await connection.query(
-      `INSERT INTO users
-       (name, username, email, password, role, permissions, active, password_reset_required, department, manager_id, access_scope, timesheet_delivery_email)
-       VALUES (?, ?, ?, ?, ?, ?, 0, 1, ?, ?, ?, ?)`,
-      [name, username, email, disabledPassword, role, JSON.stringify(permissions), department, managerId, JSON.stringify(accessScope), timesheetDeliveryEmail]
-    );
-
-    await connection.query(
-      "UPDATE users SET account_status = 'INVITED', user_uuid = COALESCE(user_uuid, UUID()), employee_number = COALESCE(employee_number, CONCAT('VV-', LPAD(id, 6, '0'))) WHERE id = ?",
-      [result.insertId]
-    );
-    await logAudit(connection, {
-      actorId: req.user.id, action: 'STAFF_ACCOUNT_CREATED', module: 'staff', recordType: 'user', recordId: result.insertId,
-      oldValue: null, newValue: { name, username, email, role, department, manager_id: managerId, timesheet_delivery_email: timesheetDeliveryEmail },
-      ipAddress: req.ip, userAgent: req.get('user-agent')
+    const result = await withIdentityEmailLock(email, async (connection) => {
+      await connection.beginTransaction();
+      try {
+        const [existing] = await connection.query(
+          'SELECT id FROM users WHERE LOWER(email) = ? OR LOWER(username) = ? LIMIT 1',
+          [email, username]
+        );
+        if (existing.length) throw Object.assign(new Error('User already exists'), { statusCode: 400 });
+        const [created] = await connection.query(
+          `INSERT INTO users
+           (name, username, email, password, role, permissions, active, password_reset_required, department, manager_id, access_scope, timesheet_delivery_email)
+           VALUES (?, ?, ?, ?, ?, ?, 0, 1, ?, ?, ?, ?)`,
+          [name, username, email, disabledPassword, role, JSON.stringify(permissions), department, managerId, JSON.stringify(accessScope), timesheetDeliveryEmail]
+        );
+        await connection.query(
+          "UPDATE users SET account_status = 'INVITED', user_uuid = COALESCE(user_uuid, UUID()), employee_number = COALESCE(employee_number, CONCAT('VV-', LPAD(id, 6, '0'))) WHERE id = ?",
+          [created.insertId]
+        );
+        await logAudit(connection, {
+          actorId: req.user.id, action: 'STAFF_ACCOUNT_CREATED', module: 'staff', recordType: 'user', recordId: created.insertId,
+          oldValue: null, newValue: { name, username, email, role, department, manager_id: managerId, timesheet_delivery_email: timesheetDeliveryEmail },
+          ipAddress: req.ip, userAgent: req.get('user-agent')
+        });
+        await connection.commit();
+        return created;
+      } catch (error) { await connection.rollback().catch(() => {}); throw error; }
     });
-    await connection.commit();
-    committed = true;
+    // The email lock and its connection have been released before token/email
+    // delivery, which must not block another account registration.
     const inviteToken = await issueToken({ userId: result.insertId, type: 'INVITE', minutes: 1440, createdBy: req.user.id });
     let invitationDelivered = true;
     try {
@@ -245,11 +244,6 @@ exports.createUser = async (req, res) => {
       fields: error.fields,
       request_id: req.requestId || null
     });
-  } finally {
-    if (connection) {
-      if (!committed) await connection.rollback().catch(() => {});
-      connection.release();
-    }
   }
 };
 

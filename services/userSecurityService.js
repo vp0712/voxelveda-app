@@ -33,6 +33,8 @@ async function revokeEveryCredential(connection, userId, reason) {
     'UPDATE auth_action_tokens SET revoked_at = COALESCE(revoked_at, NOW()) WHERE user_id = ? AND used_at IS NULL',
     [userId]
   );
+  await connection.query('UPDATE mfa_login_challenges SET used_at = NOW() WHERE user_id = ? AND used_at IS NULL', [userId]);
+  await connection.query('UPDATE user_mfa_totp SET pending_secret_ciphertext = NULL, pending_session_version = NULL WHERE user_id = ?', [userId]);
   await connection.query(
     'UPDATE user_api_tokens SET revoked_at = COALESCE(revoked_at, NOW()), revoked_reason = COALESCE(revoked_reason, ?) WHERE user_id = ?',
     [safeReason, userId]

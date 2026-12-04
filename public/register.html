@@ -2,10 +2,11 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <title>Create Account | Voxel Veda</title>
 <link rel="stylesheet" href="/style.css?v=20261009-navy-blue" />
-  <link rel="stylesheet" href="/auth-entry.css?v=20261203-signup-autoplay" />
+  <link rel="stylesheet" href="/auth-entry.css?v=20261205-google-auth" />
+  <link rel="stylesheet" href="/google-auth.css?v=20261205" />
   <link rel="icon" type="image/png" href="/favicon.png?v=20260703-brand" />
   <link rel="shortcut icon" href="/favicon.ico?v=20260703-brand" />
   <link rel="apple-touch-icon" href="/apple-touch-icon.png?v=20260703-brand" />
@@ -26,36 +27,44 @@
         disablepictureinpicture disableremoteplayback preload="none"
         poster="/images/vv-signup-printing.webp" data-src="/images/vv-signup-printing.mp4"></video>
     </div>
-    <section class="login-card">
+    <section class="login-card" aria-labelledby="registerTitle">
       <div class="login-logo-box">
         <img src="/Frame 1.png?v=20260703-brand" alt="Voxel Veda Logo" class="login-logo" />
       </div>
 
-      <h1>Create Account</h1>
+      <h1 id="registerTitle">Create Account</h1>
       <p class="login-footnote">Sign up for a customer account. Employee access is provided by invitation from Voxel Veda.</p>
 
       <div id="registerStatus" class="status" role="status" aria-live="polite"></div>
 
+      <label class="privacy-check register-privacy">
+        <input id="privacyAccepted" type="checkbox" form="registerForm" required />
+        <span>I have read and accept the <a href="/privacy" target="_blank" rel="noopener">Privacy Policy</a>.</span>
+      </label>
+
+      <section class="google-auth-entry" data-google-auth="signup" aria-label="Google account creation">
+        <div data-google-button></div>
+        <p class="google-auth-status" data-google-status role="status" aria-live="polite">Checking Google sign-up availability…</p>
+        <button class="google-auth-retry" data-google-retry type="button" hidden>Retry Google sign-up</button>
+        <p class="auth-method-divider"><span>or use your email</span></p>
+      </section>
+
       <form id="registerForm">
       <div class="login-field">
         <label for="name">Full Name</label>
-        <input id="name" type="text" placeholder="Enter your name" autocomplete="name" required />
+        <input id="name" type="text" placeholder="Enter your name" autocomplete="name" maxlength="120" required />
       </div>
 
       <div class="login-field">
         <label for="email">Email Address</label>
-        <input id="email" type="email" placeholder="Enter your email" autocomplete="email" autocapitalize="none" spellcheck="false" required />
+        <input id="email" type="email" placeholder="Enter your email" autocomplete="email" autocapitalize="none" spellcheck="false" maxlength="254" required />
       </div>
 
       <div class="login-field">
         <label for="password">Password</label>
-        <input id="password" type="password" placeholder="At least 14 characters" autocomplete="new-password" minlength="14" maxlength="256" required />
+        <input id="password" type="password" placeholder="At least 14 characters" autocomplete="new-password" aria-describedby="passwordHelp" minlength="14" maxlength="256" required />
+        <p class="auth-input-hint" id="passwordHelp">Use a unique passphrase. Avoid your name, email and company name.</p>
       </div>
-
-      <label class="privacy-check register-privacy">
-        <input id="privacyAccepted" type="checkbox" required />
-        <span>I have read and accept the <a href="/privacy" target="_blank" rel="noopener">Privacy Policy</a>.</span>
-      </label>
 
       <button type="submit" id="registerButton" class="login-btn">Create Account</button>
       </form>
@@ -69,7 +78,8 @@
     </section>
   </main>
 
-  <script src="/register.js?v=20261008-customer-form"></script>
+  <script src="/register.js?v=20261205-google-auth"></script>
+  <script src="/google-auth.js?v=20261205" defer></script>
   <script src="/signup-printing.js?v=20261203-signup-autoplay" defer></script>
 </body>
 </html>
