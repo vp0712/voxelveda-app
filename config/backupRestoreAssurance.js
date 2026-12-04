@@ -1,3 +1,5 @@
+const { DateTime } = require('luxon');
+
 const DEFAULT_BACKUP_MAX_AGE_HOURS = 26;
 const DEFAULT_RESTORE_MAX_AGE_DAYS = 90;
 const DEFAULT_TIMEOUT_MS = 5000;
@@ -8,9 +10,9 @@ function positiveNumber(value, fallback) {
 }
 
 function parseTimestamp(value) {
-  if (!value) return null;
-  const date = new Date(value);
-  return Number.isNaN(date.getTime()) ? null : date;
+  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?(?:Z|[+-]\d{2}:\d{2})$/.test(value)) return null;
+  const date = DateTime.fromISO(value, { setZone: true });
+  return date.isValid ? date.toJSDate() : null;
 }
 
 function hoursSince(date, now) {
@@ -36,7 +38,7 @@ function assessBackupRestoreStatus(payload, options = {}) {
 
   const providerStatus = String(payload.status || '').trim().toLowerCase();
   if (!['ok', 'healthy', 'ready'].includes(providerStatus)) {
-    checks.push(check('provider_status', 'blocked', `Backup provider status is ${providerStatus || 'missing'}.`, 'Resolve the provider health issue before treating backups as recoverable.'));
+    checks.push(check('provider_status', 'blocked', 'Backup provider did not report a healthy status.', 'Resolve the provider health issue before treating backups as recoverable.'));
   } else {
     checks.push(check('provider_status', 'ready', 'Backup provider reports healthy.'));
   }
@@ -56,8 +58,14 @@ function assessBackupRestoreStatus(payload, options = {}) {
   }
 
   const restoreAt = parseTimestamp(payload.latest_restore_test_at || payload.latestRestoreTestAt);
-  if (!restoreAt) {
+  const restoreResult = String(payload.latest_restore_test_result ?? payload.latestRestoreTestResult ?? '').trim().toLowerCase();
+  if (restoreResult && restoreResult !== 'success') {
+    checks.push(check('restore_verification', 'blocked', 'Latest restore drill did not succeed.', 'Investigate the failed restore and repeat the drill until successful.'));
+    checks.push(check('restore_result', 'blocked', 'The provider reported an unsuccessful restore result.'));
+  } else if (!restoreAt) {
     checks.push(check('restore_verification', 'degraded', 'No valid restore-drill timestamp was supplied.', 'Perform a controlled restore test and publish latest_restore_test_at telemetry.'));
+  } else if (restoreResult !== 'success') {
+    checks.push(check('restore_verification', 'degraded', 'No explicit successful restore-drill result was supplied.', 'Confirm the isolated restore result and publish latest_restore_test_result with the timestamp.'));
   } else {
     const ageDays = hoursSince(restoreAt, now) / 24;
     if (ageDays < -0.02) {
@@ -67,10 +75,6 @@ function assessBackupRestoreStatus(payload, options = {}) {
     } else {
       checks.push(check('restore_verification', 'ready', `Latest verified restore drill is ${ageDays.toFixed(1)} days old.`, null, { observed_at: restoreAt.toISOString(), age_days: Number(ageDays.toFixed(2)), max_age_days: restoreMaxAgeDays }));
     }
-  }
-
-  if (payload.latest_restore_test_result && String(payload.latest_restore_test_result).toLowerCase() !== 'success') {
-    checks.push(check('restore_result', 'blocked', `Latest restore drill result is ${payload.latest_restore_test_result}.`, 'Investigate the failed restore and repeat the drill until successful.'));
   }
 
   const state = checks.some((item) => item.status === 'blocked') ? 'blocked' : checks.some((item) => item.status === 'degraded') ? 'degraded' : 'ready';
@@ -94,12 +98,15 @@ async function verifyBackupRestoreProvider(env = process.env, dependencies = {})
 
   if (!url) {
     const state = production && required ? 'blocked' : 'degraded';
-    return { state, ready: false, summary: 'Backup assurance provider is not configured.', checks: [check('provider_configuration', state, 'BACKUP_STATUS_URL is not configured.', 'Connect Railway/provider backup telemetry before enabling mandatory assurance.')] };
+    return { state, ready: false, summary: 'Backup assurance provider is not configured.', checks: [check('provider_configuration', state, 'BACKUP_STATUS_URL is not configured.', 'Connect the database provider’s backup telemetry before enabling mandatory assurance.')] };
   }
 
   let parsedUrl;
   try { parsedUrl = new URL(url); } catch {
     return { state: 'blocked', ready: false, summary: 'Backup assurance provider URL is invalid.', checks: [check('provider_configuration', 'blocked', 'BACKUP_STATUS_URL is not a valid URL.', 'Set a valid HTTPS provider URL.')] };
+  }
+  if (parsedUrl.username || parsedUrl.password || !['http:', 'https:'].includes(parsedUrl.protocol)) {
+    return { state: 'blocked', ready: false, summary: 'Backup assurance provider URL is invalid.', checks: [check('provider_configuration', 'blocked', 'Backup telemetry requires HTTP or HTTPS without credentials in the URL.', 'Use an HTTPS provider URL and keep the token in BACKUP_STATUS_TOKEN.')] };
   }
   if (production && parsedUrl.protocol !== 'https:') {
     return { state: 'blocked', ready: false, summary: 'Backup assurance provider transport is insecure.', checks: [check('provider_transport', 'blocked', 'Production backup telemetry must use HTTPS.', 'Use an HTTPS endpoint with valid TLS.')] };
@@ -114,7 +121,7 @@ async function verifyBackupRestoreProvider(env = process.env, dependencies = {})
     const headers = { accept: 'application/json' };
     const token = String(env.BACKUP_STATUS_TOKEN || '').trim();
     if (token) headers.authorization = `Bearer ${token}`;
-    const response = await fetchImpl(url, { method: 'GET', headers, signal: controller.signal });
+    const response = await fetchImpl(url, { method: 'GET', headers, redirect: 'error', signal: controller.signal });
     if (!response || !response.ok) {
       return { state: 'blocked', ready: false, summary: 'Backup assurance provider is unavailable.', checks: [check('provider_reachability', 'blocked', `Backup provider returned HTTP ${response?.status || 'unknown'}.`, 'Restore provider connectivity/credentials and retry.')] };
     }

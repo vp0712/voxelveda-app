@@ -5,94 +5,15 @@ const {paymentSql}=require('../services/expensePaymentDomain');
 const {hasPermission}=require('../services/authorizationService');
 const {customerScoped}=require('../services/customerRecordScope');
 
-let originalSchemaPromise;
-function ensureDashboardTables() {
-  if (!originalSchemaPromise) originalSchemaPromise = createDashboardTablesStructures().catch((error) => { originalSchemaPromise = null; throw error; });
-  return originalSchemaPromise;
-}
-
-async function createDashboardTablesStructures() {
-  await pool.query(`
-    CREATE TABLE IF NOT EXISTS invoices (
-      id INT AUTO_INCREMENT PRIMARY KEY,
-      invoice_no VARCHAR(80) NULL,
-      rfq_id INT NULL,
-      customer_name VARCHAR(255) NULL,
-      customer_email VARCHAR(255) NULL,
-      description TEXT NULL,
-      quantity DECIMAL(12,3) NOT NULL DEFAULT 1,
-      unit_price DECIMAL(12,2) NOT NULL DEFAULT 0,
-      gst_rate DECIMAL(5,2) NOT NULL DEFAULT 10,
-      total DECIMAL(12,2) NOT NULL DEFAULT 0,
-      status VARCHAR(40) NOT NULL DEFAULT 'draft',
-      deleted TINYINT(1) NOT NULL DEFAULT 0,
-      created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-      updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
-    )
-  `);
-
-  await pool.query(`ALTER TABLE invoices ADD COLUMN deleted TINYINT(1) NOT NULL DEFAULT 0`).catch(() => {});
-
-  await pool.query(`
-    CREATE TABLE IF NOT EXISTS invoice_payments (
-      id INT AUTO_INCREMENT PRIMARY KEY,
-      invoice_id INT NOT NULL,
-      amount DECIMAL(12,2) NOT NULL DEFAULT 0,
-      payment_date DATE NULL,
-      method VARCHAR(80) NULL,
-      reference VARCHAR(120) NULL,
-      notes TEXT NULL,
-      created_by INT NULL,
-      created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-      INDEX idx_invoice_payments_invoice_id (invoice_id)
-    )
-  `);
-
-  await pool.query('ALTER TABLE invoice_payments ADD COLUMN voided_at DATETIME NULL').catch((error) => { if (error.code !== 'ER_DUP_FIELDNAME') throw error; });
-
-  await pool.query(`
-    CREATE TABLE IF NOT EXISTS expenses (
-      id INT AUTO_INCREMENT PRIMARY KEY,
-      expense_date DATE NOT NULL,
-      supplier_name VARCHAR(180) NULL,
-      category VARCHAR(120) NULL,
-      description TEXT NULL,
-      invoice_no VARCHAR(120) NULL,
-      payment_method VARCHAR(80) NULL,
-      amount_ex_gst DECIMAL(12,2) NOT NULL DEFAULT 0,
-      gst_rate DECIMAL(5,2) NOT NULL DEFAULT 10,
-      gst_amount DECIMAL(12,2) NOT NULL DEFAULT 0,
-      total_amount DECIMAL(12,2) NOT NULL DEFAULT 0,
-      status VARCHAR(40) NOT NULL DEFAULT 'paid',
-      notes TEXT NULL,
-      created_by INT NULL,
-      updated_by INT NULL,
-      created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
-      updated_at DATETIME NULL ON UPDATE CURRENT_TIMESTAMP,
-      deleted TINYINT(1) NOT NULL DEFAULT 0
-    )
-  `);
-  await pool.query('ALTER TABLE expenses ADD COLUMN due_date DATE NULL AFTER expense_date').catch(() => {});
-  await pool.query(`
-    CREATE TABLE IF NOT EXISTS expense_payments (
-      id BIGINT AUTO_INCREMENT PRIMARY KEY,
-      expense_id INT NOT NULL,
-      amount DECIMAL(12,2) NOT NULL,
-      payment_date DATE NOT NULL,
-      payment_method VARCHAR(80) NOT NULL,
-      account_name VARCHAR(180) NULL,
-      reference VARCHAR(180) NULL,
-      notes TEXT NULL,
-      idempotency_key VARCHAR(80) NULL,
-      created_by INT NULL,
-      created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
-      voided_by INT NULL,
-      voided_at DATETIME NULL,
-      void_reason TEXT NULL,
-      UNIQUE KEY uniq_expense_payment_idempotency (idempotency_key),
-      INDEX idx_expense_payments_expense (expense_id, payment_date)
-    )
-  `);
+// Server startup runs the original RFQ, invoice and expense schema owners
+// before this assertion. Dashboard requests only read those registers.
+async function ensureDashboardTables(db = pool) {
+  const { paid, due, join } = paymentSql();
+  await db.query('SELECT archived,status FROM rfqs LIMIT 0');
+  await db.query(`SELECT invoices_summary.* FROM (${receivableSelect()}) invoices_summary LIMIT 0`);
+  await db.query('SELECT i.gst_rate,i.created_at,ip.payment_date,ip.voided_at FROM invoices i JOIN invoice_payments ip ON ip.invoice_id=i.id LIMIT 0');
+  await db.query(`SELECT e.expense_date,e.due_date,e.supplier_name,e.category,e.invoice_no,e.gst_amount,e.deleted,
+    ${paid} AS paid,${due} AS due FROM expenses e ${join} LIMIT 0`);
 }
 
 exports.getDashboardStats = async (req, res) => {
@@ -103,7 +24,6 @@ exports.getDashboardStats = async (req, res) => {
       code: 'COMPANY_DASHBOARD_RESTRICTED',
       message: 'Company-wide dashboard totals are restricted. Open Client home to view your authorised records.'
     });
-    await ensureDashboardTables();
     const now = new Date();
     const fyStartYear = now.getMonth() >= 6 ? now.getFullYear() : now.getFullYear() - 1;
     const fyStart = `${fyStartYear}-07-01`;
@@ -297,7 +217,7 @@ exports.getDashboardStats = async (req, res) => {
       }:{}
     });
   } catch (error) {
-    console.error('getDashboardStats error:', error);
+    console.error('getDashboardStats error:', error.code || 'DASHBOARD_READ_FAILED');
     res.status(500).json({
       message: 'Failed to load dashboard stats',
     });

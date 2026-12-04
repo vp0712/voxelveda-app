@@ -4,7 +4,7 @@ async function redirectSavedSession() {
   try {
     const res = await fetch('/api/auth/me', { credentials: 'same-origin', cache: 'no-store', signal: controller.signal });
     if (res.status === 401) {
-      ['token', 'user', 'role'].forEach((key) => localStorage.removeItem(key));
+      cacheLoginIdentity();
       return 'anonymous';
     }
     const data = await readResponse(res);
@@ -12,14 +12,25 @@ async function redirectSavedSession() {
     if (!res.ok || !data.user?.id) return 'unavailable';
     const savedUser = data.user;
     const role = String(savedUser.role || '').toLowerCase();
-    localStorage.removeItem('token');
-    localStorage.setItem('user', JSON.stringify(savedUser));
-    localStorage.setItem('role', role);
+    cacheLoginIdentity(savedUser);
     window.location.replace(safeReturnTo(role, savedUser));
     return 'redirected';
   } catch {
     return 'unavailable';
   } finally { clearTimeout(timeout); }
+}
+
+function cacheLoginIdentity(user) {
+  try {
+    localStorage.removeItem('token');
+    if (user) {
+      localStorage.setItem('user', JSON.stringify(user));
+      localStorage.setItem('role', String(user.role || '').trim().toLowerCase());
+    } else {
+      localStorage.removeItem('user');
+      localStorage.removeItem('role');
+    }
+  } catch { /* The HTTP-only session is authoritative. */ }
 }
 
 function setLoginStatus(message, tone = 'error') {
@@ -129,15 +140,9 @@ async function login() {
     }
 
     if (data.mfa_required) {
-      if (!data.challenge_token) {
-        setLoginStatus('Security verification could not start. Please try again.');
-        return;
-      }
-      sessionStorage.setItem('vv_mfa_challenge', data.challenge_token);
-      sessionStorage.setItem('vv_mfa_setup', data.mfa_setup_required ? '1' : '0');
-      const returnTo = new URLSearchParams(window.location.search).get('returnTo') || '';
-      sessionStorage.setItem('vv_mfa_return_to', returnTo);
-      window.location.href = `/mfa?setup=${data.mfa_setup_required ? '1' : '0'}`;
+      const setup = data.mfa_setup_required ? '1' : '0';
+      const returnTo = safeReturnTo();
+      window.location.href = '/mfa?' + new URLSearchParams({ setup, returnTo, handoff: 'cookie' });
       return;
     }
 
@@ -149,9 +154,7 @@ async function login() {
 
     const role = String(authenticatedUser.role).trim().toLowerCase();
 
-    localStorage.removeItem('token');
-    localStorage.setItem('user', JSON.stringify({ ...authenticatedUser, role }));
-    localStorage.setItem('role', role);
+    cacheLoginIdentity({ ...authenticatedUser, role });
 
     setLoginStatus('Login successful. Redirecting...', 'success');
 

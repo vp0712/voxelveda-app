@@ -16,6 +16,8 @@ async function createSecuritySchema() {
   await tolerateDuplicate('ALTER TABLE users ADD COLUMN locked_until DATETIME NULL');
   await tolerateDuplicate('ALTER TABLE users ADD COLUMN session_version INT NOT NULL DEFAULT 1');
   await tolerateDuplicate('ALTER TABLE users ADD COLUMN last_login_at DATETIME NULL');
+  await tolerateDuplicate('ALTER TABLE users ADD COLUMN password_reset_required TINYINT(1) NOT NULL DEFAULT 0');
+  await tolerateDuplicate('ALTER TABLE users ADD COLUMN last_password_reset_at DATETIME NULL');
   await tolerateDuplicate('ALTER TABLE users ADD COLUMN last_password_change_at DATETIME NULL');
   await tolerateDuplicate('ALTER TABLE users ADD COLUMN last_security_review_at DATETIME NULL');
   await tolerateDuplicate('ALTER TABLE users ADD COLUMN security_compromised_at DATETIME NULL');
@@ -70,6 +72,7 @@ async function createSecuritySchema() {
     user_id INT NOT NULL,
     token_type VARCHAR(30) NOT NULL,
     token_hash CHAR(64) NOT NULL UNIQUE,
+    issued_session_version INT NULL,
     expires_at DATETIME NOT NULL,
     used_at DATETIME NULL,
     revoked_at DATETIME NULL,
@@ -77,17 +80,22 @@ async function createSecuritySchema() {
     created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     INDEX idx_auth_action_user (user_id, token_type, expires_at)
   ) ENGINE=InnoDB`);
+  await tolerateDuplicate('ALTER TABLE auth_action_tokens ADD COLUMN issued_session_version INT NULL');
 
   await pool.query(`CREATE TABLE IF NOT EXISTS user_mfa_totp (
     user_id INT PRIMARY KEY,
     secret_ciphertext TEXT NULL,
     pending_secret_ciphertext TEXT NULL,
+    pending_session_version INT NULL,
+    pending_challenge_id CHAR(36) NULL,
     key_version VARCHAR(30) NOT NULL DEFAULT 'v1',
     last_used_step BIGINT NULL,
     verified_at DATETIME NULL,
     created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
   ) ENGINE=InnoDB`);
+  await tolerateDuplicate('ALTER TABLE user_mfa_totp ADD COLUMN pending_session_version INT NULL');
+  await tolerateDuplicate('ALTER TABLE user_mfa_totp ADD COLUMN pending_challenge_id CHAR(36) NULL');
 
   await pool.query(`CREATE TABLE IF NOT EXISTS mfa_recovery_codes (
     id CHAR(36) PRIMARY KEY,
@@ -104,6 +112,7 @@ async function createSecuritySchema() {
     user_id INT NOT NULL,
     token_hash CHAR(64) NOT NULL UNIQUE,
     challenge_type VARCHAR(30) NOT NULL,
+    issued_session_version INT NULL,
     attempts INT NOT NULL DEFAULT 0,
     expires_at DATETIME NOT NULL,
     used_at DATETIME NULL,
@@ -112,6 +121,7 @@ async function createSecuritySchema() {
     created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     INDEX idx_mfa_challenge_user (user_id, expires_at, used_at)
   ) ENGINE=InnoDB`);
+  await tolerateDuplicate('ALTER TABLE mfa_login_challenges ADD COLUMN issued_session_version INT NULL');
 
   await pool.query(`CREATE TABLE IF NOT EXISTS user_api_tokens (
     id CHAR(36) PRIMARY KEY, user_id INT NOT NULL, token_name VARCHAR(120) NOT NULL,

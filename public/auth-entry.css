@@ -202,6 +202,21 @@
   pointer-events:none;
 }
 .signup-print-scene video[hidden] { display:none; }
+.signup-print-control {
+  position:absolute;
+  z-index:1;
+  left:12px;
+  bottom:12px;
+  min-height:44px;
+  padding:8px 14px;
+  border:1px solid #b9c9db;
+  border-radius:8px;
+  background:#091725;
+  color:#fff;
+  font:inherit;
+  cursor:pointer;
+}
+.signup-print-control:focus-visible { outline:2px solid #fff; outline-offset:3px; }
 @media(min-width:1100px) {
   .signup-page .login-shell {
     justify-content:end;
@@ -223,5 +238,5 @@
   .signup-page .login-card { border-radius:18px !important; padding-top:28px; }
 }
 @media(prefers-reduced-motion:reduce) {
-  .signup-print-scene video { visibility:hidden; }
+  .signup-print-scene video, .signup-print-control { visibility:hidden; }
 }

@@ -20,7 +20,7 @@ exports.verify = async (req, res) => {
     }
 
     const [[user]] = await pool.query(
-      `SELECT id, password, mfa_enabled, active, account_status
+      `SELECT id, password, mfa_enabled, active, account_status, session_version
        FROM users WHERE id = ? AND deleted_at IS NULL LIMIT 1`,
       [req.user.id]
     );
@@ -35,7 +35,7 @@ exports.verify = async (req, res) => {
     }
 
     const passwordValid = await bcrypt.compare(password, user.password);
-    const totpValid = passwordValid ? await verifyAuthenticatedTotp(user.id, code) : false;
+    const totpValid = passwordValid ? await verifyAuthenticatedTotp(user.id, code, req.session?.id, user.session_version) : false;
     if (!passwordValid || !totpValid) {
       await logSecurityEvent({
         actorId: user.id, targetUserId: user.id, sessionId: req.session.id,

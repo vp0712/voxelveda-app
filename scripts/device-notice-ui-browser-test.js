@@ -224,8 +224,11 @@ async function main() {
       if(enrollment.owner===req.user.id){enrollment.enabled=false;enrollment.owner=null;clearUnused();}
       res.json({enabled:false,eligible:true});
     });
-    app.get('/api/device-notices/installation/inventory',auth,(req,res)=>res.json({eligible:req.user.id===owner.id,
-      enabled:inventoryEnrollment.enabled&&inventoryEnrollment.owner===req.user.id}));
+    app.get('/api/device-notices/installation/inventory',auth,(req,res)=>{
+      const eligible=req.user.id===owner.id,enabled=eligible&&inventoryEnrollment.enabled;
+      return res.json({eligible,enabled,last_delivery:enabled?{status:'missed'}:null,
+        low_stock:eligible?{batches:2,raw_materials:1,packaging:3}:null});
+    });
     app.put('/api/device-notices/installation/inventory',auth,(req,res)=>{
       enrollment.calls.push({method:'PUT',path:'inventory',actor:req.user.id,body:req.body});
       if(req.user.id!==owner.id)return res.sendStatus(403);
@@ -396,8 +399,11 @@ async function main() {
           }
         },devicePlatform);
         await page.goto(fixture.origin+'/profile');await page.getByRole('button',{name:'Enable inventory alerts',exact:true}).waitFor();
+        assert.match(await page.locator('[data-inventory-low-stock]').textContent(), /2 stock batches, 1 raw material and 3 packaging items/);
         assert.equal(await page.evaluate(()=>window.__inventoryDevice.requests),0,'Inventory settings do not ask OS permission before explicit consent.');
         await page.getByRole('button',{name:'Enable inventory alerts',exact:true}).click();await page.getByRole('button',{name:'Turn off inventory alerts',exact:true}).waitFor();
+        await page.getByText(/missed its 10-minute delivery window/).waitFor();
+        assert.equal(await page.getByRole('button',{name:'Open Production inventory',exact:true}).isVisible(),true);
         assert.equal(inventoryEnrollment.owner,owner.id);assert.equal(optedIn,false);assert.equal(enrollment.team,false);assert.equal(enrollment.enabled,false);
         const puts=enrollment.calls.filter(call=>call.method==='PUT');assert.deepEqual(puts.map(call=>call.path),['destination','inventory']);assert.equal(Object.hasOwn(puts[0].body,'release_opt_in'),false);assert.deepEqual(puts[1].body,{enabled:true});
         assert.equal(await page.evaluate(()=>window.__inventoryDevice.requests),1);

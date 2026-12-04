@@ -2,6 +2,7 @@ const express = require('express');
 const router = express.Router();
 
 const authController = require('../controllers/authController');
+const { isPublicCustomerRegistrationEnabled } = require('../config/customerRegistration');
 const auth = require('../middleware/auth');
 const { authRateLimit } = require('../middleware/securityMiddleware');
 const {
@@ -31,7 +32,7 @@ router.post('/mfa/setup/confirm', authRateLimit(), mfaCodeContract, mfaControlle
 router.post('/mfa/verify', authRateLimit(), mfaCodeContract, mfaController.verifyLogin);
 router.post('/logout', authController.logout);
 router.post('/customer-register', authRateLimit(), (req, res, next) => {
-  if (process.env.ALLOW_PUBLIC_CUSTOMER_REGISTRATION !== 'true') {
+  if (!isPublicCustomerRegistrationEnabled()) {
     return res.status(404).json({ message: 'Registration is not available' });
   }
   return next();

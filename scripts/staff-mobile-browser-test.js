@@ -38,6 +38,11 @@ const userSession = id => {
 let nativeQuery = null;
 const query = async (sql, parameters = []) => {
   if(nativeQuery){const result=await nativeQuery(String(sql),parameters);if(result!==undefined)return result;}
+  if (/FROM customer_account_links l/.test(sql)) {
+    const identity = identities.get(Number(parameters[0]))?.customerIdentity;
+    return [identity ? [{ customer_id: identity.customerId, verified_email: identity.email, user_email: identity.email, customer_email: identity.email }] : [], []];
+  }
+  if (/FROM customers WHERE id<>\?/.test(sql)) return [[], []];
   if (/FROM users\s+WHERE id\s*=\s*\?/i.test(String(sql))) return [[identities.get(Number(parameters[0]))].filter(Boolean), []];
   if (/FROM privileged_access_requests/i.test(String(sql))) return [[], []];
   throw new Error('Unexpected authentication SQL in browser fixture: ' + String(sql).replace(/\s+/g, ' '));
@@ -141,6 +146,7 @@ async function makeServer(publicDirectory, photo, configure) {
   app.post('/api/device-notices/installation/account', (_req, res) => res.json({ eligible: false, registered: false }));
   app.get('/api/ai-team/status', (_req, res) => res.json({ eligible: false }));
   app.get('/api/auth/me', authController.me);
+  app.get('/api/auth/google/connection', (_req, res) => res.json({ linked: false, link_available: false }));
   app.get('/api/profile', (req, res) => {
     const user = identities.get(Number(req.user.id));
     const hasPhoto = state.photo && user.id === 9401;

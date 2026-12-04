@@ -17,6 +17,7 @@ const readiness=require('./controllers/readinessController');
 const auth=require('./middleware/auth');
 const pageAuth=require('./middleware/pageAuth');
 const {injectGlobalBrand}=require('./services/globalBrandRenderer');
+const {isPublicCustomerRegistrationEnabled}=require('./config/customerRegistration');
 const urls=require('./config/urls');
 const {corsOptions,csrfProtection,enforceHttps,rateLimitPolicy,safeApiResponses,securityHeaders,safeErrorHandler}=require('./middleware/securityMiddleware');
 const {retiredRequest,retiredAsset}=require('./services/applicationRetirement');
@@ -54,6 +55,10 @@ function noIndex(req,res,next){res.set('X-Robots-Tag','noindex, nofollow, noarch
 function sendPage(filename,status=200){return(req,res)=>{
  const source=path.join(publicDir,filename);let html=pageCache.get(source);
  if(!html||process.env.NODE_ENV!=='production'){html=injectGlobalBrand(fs.readFileSync(source,'utf8'));if(process.env.NODE_ENV==='production')pageCache.set(source,html)}
+ if (filename === 'register.html' && !isPublicCustomerRegistrationEnabled()) {
+   html = html.replace('<form id="registerForm">', '<form id="registerForm" hidden>')
+     .replace('<!-- registration availability -->', '<p role="status">Customer registration is currently closed. If you already have an account, sign in below.</p>');
+ }
  if (filename === 'security.html') {
    const enabled = qrStaffOrigin() && hasPermission(req.user, 'VIEW_ATTENDANCE');
    html = html.replace('<!-- attendance-phone-settings -->', enabled
@@ -78,6 +83,7 @@ app.get('/forgot-password',noIndex,sendPage('forgot-password.html'));
 app.get('/reset-password',noIndex,sendPage('reset-password.html'));
 app.get('/accept-invite',noIndex,sendPage('accept-invite.html'));
 app.get('/mfa',noIndex,sendPage('mfa.html'));
+app.get('/auth/google/continue',noIndex,sendPage('google-auth-continue.html'));
 app.get('/security',noIndex,pageAuth({allowMfaSetup:true}),sendPage('security.html'));
 function portalPath(user){
  const role=String(user?.role||'staff').toLowerCase();
@@ -138,6 +144,8 @@ app.use((req,res,next)=>{
 const apiRateLimit=rateLimitPolicy('authenticated_api');
 app.use((req,res,next)=>req.path.startsWith('/api/')?apiRateLimit(req,res,next):next());
 app.use('/api/auth',authRoutes);
+app.use('/api/auth/google',require('./routes/googleAuthRoutes'));
+app.use('/api/auth/customer-email', require('./routes/customerIdentityRoutes'));
 app.use('/api/device-notices', require('./routes/deviceNoticeRoutes'));
 const aiTeam = require('./routes/aiTeamRoutes');
 app.post('/api/ai-team/github', aiTeam.webhook);

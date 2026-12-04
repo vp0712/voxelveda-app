@@ -1,5 +1,5 @@
 const pool = require('../config/db');
-const { customerScoped, customerEmail, assertCustomerRecord } = require('../services/customerRecordScope');
+const { customerScoped, customerEmail, customerScope, assertCustomerRecord } = require('../services/customerRecordScope');
 const { createDocumentPdf, sendPdfResponse, money, pdfError } = require('../services/documentPdfService');
 const { invoiceDocumentData, statementDocumentData, blankInvoiceDocumentData } = require('../services/invoiceDocumentService');
 const { queueDocumentEmail } = require('../services/documentDeliveryService');
@@ -199,7 +199,7 @@ async function buildCustomerStatementData({ search = '', customer_email = '', cu
   const params = [];
 
   if (customer_email) {
-    where.push('LOWER(customer_email) = LOWER(?)');
+    where.push(customerScope(user, 'customer_email').predicate || 'LOWER(customer_email) = LOWER(?)');
     params.push(customer_email);
   } else if (customer_name) {
     where.push('LOWER(customer_name) = LOWER(?)');
@@ -466,7 +466,7 @@ exports.searchCustomerStatements = async (req, res) => {
       return res.json({ matches: [] });
     }
 
-    const customerFilter = customerScoped(req.user) ? 'AND LOWER(customer_email)=?' : '';
+    const customerFilter = customerScope(req.user, 'customer_email');
     const [matches] = await pool.query(
       `
       SELECT
@@ -478,12 +478,12 @@ exports.searchCustomerStatements = async (req, res) => {
         COALESCE(SUM(paid_amount), 0) AS paid_amount,
         COALESCE(SUM(balance_due), 0) AS balance_due
       FROM (${invoiceReceivableSelect()}) receivables
-      WHERE (customer_name LIKE ? OR customer_email LIKE ? OR invoice_no LIKE ?) ${customerFilter}
+      WHERE (customer_name LIKE ? OR customer_email LIKE ? OR invoice_no LIKE ?)${customerFilter.sql}
       GROUP BY customer_key, customer_name, customer_email
       ORDER BY balance_due DESC, customer_name ASC
       LIMIT 20
       `,
-      [`%${search}%`, `%${search}%`, `%${search}%`, ...(customerScoped(req.user) ? [customerEmail(req.user) || 'no-authorised-customer'] : [])]
+      [`%${search}%`, `%${search}%`, `%${search}%`, ...customerFilter.params]
     );
 
     res.json({ matches });
@@ -547,6 +547,9 @@ exports.sendInvoice = async (req, res) => {
     let delivery = null;
     if (email) {
       const to = validateRecipients(email, 'to');
+      if (customerScoped(req.user) && (to.length !== 1 || to[0].toLowerCase() !== customerEmail(req.user))) {
+        throw Object.assign(new Error('Use your authorised customer email for this invoice.'), { status: 403 });
+      }
       delivery = await queueDocumentEmail({ module: 'invoices', recordId: id, data, to,
         subject: `Voxel Veda invoice ${invoice.invoice_no}`, text: `Hello ${invoice.customer_name || 'Customer'}, invoice ${invoice.invoice_no} is attached as a PDF. Please reply with questions.`, createdBy: req.user?.id,
         beforeQueue: async conn => {
@@ -612,6 +615,7 @@ exports.deleteInvoicePayment=async(req,res)=>{
   conn=await pool.getConnection();await conn.beginTransaction();
   const [[invoice]]=await conn.query('SELECT * FROM invoices WHERE id=? AND IFNULL(deleted,0)=0 FOR UPDATE',[id]);
   if(!invoice){await conn.rollback();return res.status(404).json({message:'Active invoice not found.'});}
+  assertCustomerRecord(req.user,invoice.customer_email);
   const [[payment]]=await conn.query('SELECT * FROM invoice_payments WHERE id=? AND invoice_id=? FOR UPDATE',[paymentId,id]);
   if(!payment){await conn.rollback();return res.status(404).json({message:'Payment not found.'});}
   if(payment.voided_at){await conn.commit();return res.json({message:'Payment is already voided.',existing:true});}
@@ -630,6 +634,7 @@ async function archiveInvoice(req,res,restore=false){
   conn=await pool.getConnection();await conn.beginTransaction();
   const [[invoice]]=await conn.query('SELECT * FROM invoices WHERE id=? FOR UPDATE',[id]);
   if(!invoice){await conn.rollback();return res.status(404).json({message:'Invoice not found.'});}
+  assertCustomerRecord(req.user,invoice.customer_email);
   const target=restore?0:1;
   if(Number(invoice.deleted)===target){await conn.commit();return res.json({message:restore?'Invoice already restored.':'Invoice already archived.',existing:true});}
   await conn.query('UPDATE invoices SET deleted=? WHERE id=?',[target,id]);
@@ -647,6 +652,8 @@ exports.editInvoice=async(req,res)=>{
   await ensureInvoiceColumns();conn=await pool.getConnection();await conn.beginTransaction();
   const [[before]]=await conn.query('SELECT * FROM invoices WHERE id=? AND IFNULL(deleted,0)=0 FOR UPDATE',[id]);
   if(!before){await conn.rollback();return res.status(404).json({message:'Active invoice not found.'});}
+  assertCustomerRecord(req.user,before.customer_email);
+  assertCustomerRecord(req.user,clean.email);
   if(req.body.expected_revision!==undefined&&Number(req.body.expected_revision)!==Number(before.document_revision)){await conn.rollback();return res.status(409).json({message:'This invoice changed after you opened it. Reload the current invoice before saving.',code:'INVOICE_REVISION_CONFLICT'});}
   if(!['draft','rejected','approved'].includes(before.status)){await conn.rollback();return res.status(409).json({message:'Sent and paid invoices retain their issued content. Archive or resolve the issued record before creating a correction.'});}
   if(req.body.status && req.body.status!==before.status){await conn.rollback();return res.status(409).json({message:'Use the authorised approval, rejection or payment action to change invoice status.'});}

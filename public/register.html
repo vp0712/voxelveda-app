@@ -25,6 +25,7 @@
       <video id="signupPrintVideo" aria-hidden="true" tabindex="-1" autoplay muted playsinline loop
         disablepictureinpicture disableremoteplayback preload="none"
         poster="/images/vv-signup-printing.webp" data-src="/images/vv-signup-printing.mp4"></video>
+      <button type="button" class="signup-print-control" id="signupPrintControl" aria-controls="signupPrintVideo" hidden>Pause animation</button>
     </div>
     <section class="login-card">
       <div class="login-logo-box">
@@ -34,6 +35,7 @@
       <h1>Create Account</h1>
       <p class="login-footnote">Sign up for a customer account. Employee access is provided by invitation from Voxel Veda.</p>
 
+      <!-- registration availability -->
       <div id="registerStatus" class="status" role="status" aria-live="polite"></div>
 
       <form id="registerForm">
@@ -59,6 +61,10 @@
 
       <button type="submit" id="registerButton" class="login-btn">Create Account</button>
       </form>
+      <div class="vv-google-choice" data-google-entry="signup" hidden>
+        <button class="button button-secondary vv-google-action" type="button">Continue with Google</button>
+        <p class="vv-google-status" role="status" aria-live="polite"></p>
+      </div>
 
       <div class="portal-links">
         <a href="/login">Back to Login</a>
@@ -70,6 +76,8 @@
   </main>
 
   <script src="/register.js?v=20261008-customer-form"></script>
+  <link rel="stylesheet" href="/google-auth.css">
+  <script src="/google-auth.js" defer></script>
   <script src="/signup-printing.js?v=20261203-signup-autoplay" defer></script>
 </body>
 </html>

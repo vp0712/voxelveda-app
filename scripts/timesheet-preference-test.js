@@ -63,6 +63,7 @@ function database() {
     '../services/profilePhotoService': { ensureProfilePhotoSchema: noop }, '../services/customerRecordScope': require('../services/customerRecordScope'),
     '../services/timesheetDeliveryPreferenceService': { normalizeTimesheetDeliveryEmail }, '../services/userLifecycleService': { ensureUserLifecycleSchema: noop },
     '../services/coreAuditSchema': { ensureCoreAuditSchema: noop }, '../services/securitySchema': { ensureSecuritySchema: noop },
+    '../services/customerIdentityService': { reserveAccountEmail: noop, claimReservedAccountEmail: noop },
     '../services/sessionService': { revokeUserSessions: noop, logSecurityEvent: noop }, '../services/authActionTokenService': { issueToken: async () => 'fixture-token', revokeUserActionTokens: noop },
     '../services/securityEmailService': { queueSecurityLink: noop }, '../config/permissionCatalog': catalog, '../services/authorizationService': authorization,
     '../services/segregationPolicyService': { assertNoSegregationConflicts: noop }, '../services/userSecurityService': { ACCOUNT_STATES: [], permissionDifference: () => ({}), revokeEveryCredential: noop, transitionAccount: noop }

@@ -273,7 +273,7 @@ async function routePermissions() {
       await first({ ...request(), method: route.split(' ')[0].toUpperCase(), user: { id: 4, role: 'viewer' } }, denied, () => next = true);
       assert.equal(denied.statusCode, 403, `${route} must reject a viewer`); assert.equal(next, false);
       const allowed = response();
-      await first({ ...request(), method: route.split(' ')[0].toUpperCase(), user: { id: 4, role: 'viewer', permissions: [permission] } }, allowed, () => next = true);
+      await first({ ...request(), method: route.split(' ')[0].toUpperCase(), user: { id: 4, role: 'internal_fixture', permissions: [permission] } }, allowed, () => next = true);
       assert.equal(next, true, `${route} must retain explicit original permission ${permission}`);
     }
   }

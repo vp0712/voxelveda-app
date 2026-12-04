@@ -604,6 +604,13 @@ function installMobileShellControls() {
 function startResponsiveTableObserver() {
   normalizeActionButtons();
   enhanceResponsiveTables();
+  document.addEventListener('keydown', event => {
+    if (event.key !== 'Escape') return;
+    const menu = event.target.closest?.('.register-more[open]');
+    if (!menu) return;
+    menu.open = false;
+    menu.querySelector('summary')?.focus();
+  });
 
   let pendingFrame = false;
   const observer = new MutationObserver(() => {
@@ -688,17 +695,20 @@ function ensureRegisterControls(key, tbody, onChange) {
   const tableCard = tbody.closest('.table-wrap') || tbody.closest('.card');
   if (!tableCard || tableCard.querySelector(`[data-register-controls="${key}"]`)) return;
 
+  const report = { staff: 'users', stock: 'stock', invoices: 'invoices' }[key];
+  const compact = ['rfqs', 'invoices', 'staff', 'stock', 'stockUsage', 'raw_material', 'packaging'].includes(key);
   const controls = document.createElement('div');
   controls.className = 'register-control-panel';
+  if (compact) controls.classList.add('compact-register-controls');
   controls.dataset.registerControls = key;
   controls.innerHTML = `
     <div class="register-search-controls">
-      <label><span>Search records</span><input type="search" data-register-search="${key}" placeholder="Search this register"></label>
+      <label><span>${key === 'stock' ? 'Search loaded results' : 'Search records'}</span><input type="search" data-register-search="${key}" placeholder="Search this register"></label>
       <label><span>Status</span><select data-register-status="${key}"><option value="">All statuses</option></select></label>
       <label><span>Sort</span><select data-register-sort="${key}"><option value="oldest">Oldest first</option><option value="newest">Newest first</option><option value="name">Name A–Z</option><option value="status">Status A–Z</option></select></label>
     </div>
-    <div>
-      <strong>Register view</strong>
+    <div class="register-result-count">
+      ${compact ? '' : '<strong>Register view</strong>'}
       <span data-register-info="${key}">Loading entries...</span>
     </div>
     <div class="register-control-actions">
@@ -708,13 +718,15 @@ function ensureRegisterControls(key, tbody, onChange) {
           ${REGISTER_PAGE_SIZES.map((size) => `<option value="${size}">${size}</option>`).join('')}
         </select>
       </label>
-      <button type="button" class="secondary-btn" data-register-prev="${key}">Previous</button>
-      <button type="button" class="secondary-btn" data-register-next="${key}">Next</button>
+      <button type="button" class="secondary-btn" ${compact ? 'data-vv-action-icon="previous"' : ''} data-register-prev="${key}">Previous</button>
+      <button type="button" class="secondary-btn" ${compact ? 'data-vv-action-icon="next"' : ''} data-register-next="${key}">Next</button>
+      ${report && hasCurrentPermission('settings') ? '<button type="button" class="secondary-btn" data-vv-action-icon="download" data-register-export>Export PDF</button>' : ''}
     </div>
   `;
 
   const table = tbody.closest('table');
   tableCard.insertBefore(controls, table || tableCard.firstChild);
+  controls.querySelector('[data-register-export]')?.addEventListener('click', () => downloadCsv(report));
   let invoiceSearchTimer;
   const refreshLocal = () => key==='invoices'?loadInvoices():registerRendererArgs[key] && renderRegisterPage(registerRendererArgs[key]);
   ['search', 'status', 'sort'].forEach(kind => {
@@ -2114,7 +2126,20 @@ function collectAccess() {
     .filter((id) => selected.has(id));
 }
 
+function openNewRfq() {
+  if (!hasCurrentPermission('rfqs_input')) return false;
+  const template = document.getElementById('rfqCreateTemplate');
+  if (!template || !showDialog('New RFQ', template.innerHTML, submitRFQ, 'Save RFQ')) return false;
+  document.getElementById('rfqCreateForm').addEventListener('submit', event => {
+    event.preventDefault();
+    document.getElementById('dialogPrimaryBtn').click();
+  });
+  return false;
+}
+
 async function submitRFQ() {
+  const form = document.getElementById('rfqCreateForm');
+  if (!form || !hasCurrentPermission('rfqs_input')) return;
   const body = {
     customer_name: document.getElementById('rfqCustomerName')?.value.trim(),
     email: document.getElementById('rfqEmail')?.value.trim(),
@@ -2124,44 +2149,37 @@ async function submitRFQ() {
     application: document.getElementById('rfqApplication')?.value.trim()
   };
 
-  const fields = { customer_name: 'rfqCustomerName', email: 'rfqEmail', quantity: 'rfqQuantity' };
-  const errors = {};
-  if (!body.customer_name) errors.customer_name = 'Enter the customer name.';
-  if (!isValidEmail(body.email)) errors.email = 'Enter a valid email address.';
-  if (!Number.isFinite(body.quantity) || body.quantity <= 0) errors.quantity = 'Enter a positive quantity.';
-  if (Object.keys(errors).length) {
-    Object.entries(errors).forEach(([field, message]) => {
-      const input = document.getElementById(fields[field]); input?.setCustomValidity(message); window.VoxelDialog.validate(input);
-    });
-    window.VoxelOperations?.showFieldErrors(errors);
-    return;
-  }
-  Object.values(fields).forEach(id => document.getElementById(id)?.setCustomValidity(''));
+  const errors = [];
+  if (!body.customer_name) errors.push({ field: 'rfqCustomerName', message: 'Enter the customer name.' });
+  if (!isValidEmail(body.email)) errors.push({ field: 'rfqEmail', message: 'Enter a valid email address.' });
+  if (!Number.isFinite(body.quantity) || body.quantity <= 0) errors.push({ field: 'rfqQuantity', message: 'Enter a positive quantity.' });
+  if (errors.length) return window.VoxelDialog.validate(form, errors);
   const serialized = JSON.stringify(body);
-  if (window.__rfqSubmission?.body !== serialized) window.__rfqSubmission = { body:serialized, key:crypto.randomUUID() };
-  const nativeWrite = window.VoxelNativeApp?.captureWrite?.(document.querySelector('[data-native-dirty-scope="rfq-create"]'));
+  const owner = Number(currentUser.id);
+  if (window.__rfqSubmission?.body !== serialized || window.__rfqSubmission.owner !== owner) {
+    window.__rfqSubmission = { body: serialized, key: crypto.randomUUID(), owner };
+  }
+  const nativeWrite = window.VoxelNativeApp?.captureWrite?.(form);
 
   const res = await fetch('/api/rfq', {
     method: 'POST',
     headers: { ...authHeaders(), 'Idempotency-Key':window.__rfqSubmission.key },
-    body: JSON.stringify(body)
+    body: serialized,
+    signal: AbortSignal.timeout(20000)
   });
 
   const data = await safeJson(res);
 
+  if (!form.isConnected || Number(currentUser.id) !== owner) return;
   if (!res.ok) {
     showToast(data.message || 'RFQ creation failed', {kind:'error'});
     return;
   }
 
-  showToast(data.message || 'RFQ created', {kind:'success',httpStatus:res.status});
+  window.VoxelDialog.markCommitted();
   window.__rfqSubmission = null;
-  const unchangedNativeWrite = !nativeWrite || window.VoxelNativeApp?.markSaved?.(nativeWrite);
-  if (unchangedNativeWrite) ['rfqCustomerName', 'rfqEmail', 'rfqPhone', 'rfqMaterial', 'rfqQuantity', 'rfqApplication']
-    .forEach((id) => {
-      const el = document.getElementById(id);
-      if (el) el.value = '';
-    });
+  if (!nativeWrite || window.VoxelNativeApp?.markSaved?.(nativeWrite)) hideDialog();
+  showToast(data.message || 'RFQ created', {kind:'success',httpStatus:res.status});
 
   await loadRFQs();
   await loadDashboardStats();
@@ -2210,11 +2228,13 @@ async function loadRFQs() {
           <button data-vv-action-icon="view" class="secondary-btn" onclick="return viewOriginalRfq(${Number(r.id)})">View &amp; History</button>
           ${canEdit && ['pending','rejected'].includes(status) ? `<button data-vv-action-icon="edit" class="secondary-btn" onclick="return editOriginalRfq(${Number(r.id)})">Edit</button>` : ''}
           ${canEdit && ['pending','rejected'].includes(status) ? `<button data-vv-action-icon="approve" class="small-btn" onclick="return updateRFQ(${Number(r.id)}, 'approve')">Approve</button>` : ''}
-          ${canEdit && ['pending','approved'].includes(status) ? `<button data-vv-action-icon="reject" class="secondary-btn" onclick="return updateRFQ(${Number(r.id)}, 'reject')">Reject</button>` : ''}
           ${canInvoice ? `<button data-vv-action-icon="document" class="small-btn" onclick="return createInvoiceFromRFQ(${r.id})">${status === 'quoted' ? 'Open Invoice' : 'Invoice'}</button>` : ''}
-          ${canEdit && !['closed'].includes(status) ? `<button data-vv-action-icon="complete" class="secondary-btn" onclick="return updateRFQ(${Number(r.id)}, 'close')">Close RFQ</button>` : ''}
-          ${canEdit && ['pending','rejected','closed'].includes(status) ? `<button data-vv-action-icon="archive" class="secondary-btn" onclick="return archiveOriginalRfq(${Number(r.id)},false)">Archive</button>` : ''}
+          ${canEdit && ['pending','rejected','closed'].includes(status) ? `<button data-vv-action-icon="archive" class="danger-btn" onclick="return archiveOriginalRfq(${Number(r.id)},false)">Archive</button>` : ''}
           ${archived && hasCurrentPermission('rfqs_input') ? `<button data-vv-action-icon="restore" class="secondary-btn" onclick="return archiveOriginalRfq(${Number(r.id)},true)">Restore</button>` : ''}
+          ${canEdit && status !== 'closed' ? `<details class="record-action-menu register-more"><summary>More<span class="register-sr-only"> for RFQ ${Number(r.id)}</span></summary><div>
+            ${['pending','approved'].includes(status) ? `<button type="button" data-vv-action-text class="secondary-btn" onclick="return updateRFQ(${Number(r.id)}, 'reject')">Reject</button>` : ''}
+            <button type="button" data-vv-action-text class="secondary-btn" onclick="return updateRFQ(${Number(r.id)}, 'close')">Close RFQ</button>
+          </div></details>` : ''}
         </div></td>
       </tr>
     `;
@@ -5017,9 +5037,11 @@ async function loadStaff() {
             <div class="staff-account-actions vv-action-toolbar">
               <button data-vv-action-icon="edit" class="small-btn" onclick="return openEditStaffDialog(${u.id})">Edit</button>
               <button data-vv-action-icon="access" class="small-btn" onclick="return openAccessDialog(${u.id})">Access</button>
-              <button data-vv-action-icon="password" class="secondary-btn" onclick="return openPasswordResetDialog(${u.id})">Reset Password</button>
-              ${Number(u.id) === Number(currentUser.id) ? '' : `<button data-vv-action-icon="security" class="secondary-btn" onclick="return openUserSecurityDialog(${u.id})">Security Actions</button>`}
               ${Number(u.id) === Number(currentUser.id) ? '' : `<button data-vv-action-icon="terminate" class="danger-btn" onclick="return openTerminateStaffDialog(${u.id})">Terminate Access</button>`}
+              <details class="record-action-menu register-more"><summary>More<span class="register-sr-only"> for ${escapeHtml(u.name)}</span></summary><div>
+                <button type="button" data-vv-action-text class="secondary-btn" onclick="return openPasswordResetDialog(${u.id})">Reset Password</button>
+                ${Number(u.id) === Number(currentUser.id) ? '' : `<button type="button" data-vv-action-text class="secondary-btn" onclick="return openUserSecurityDialog(${u.id})">Security Actions</button>`}
+              </div></details>
             </div>
           </td>
         </tr>
@@ -5667,8 +5689,11 @@ async function openAccessDialog(userId) {
     showToast('User not found', {kind:'info'});
     return;
   }
+  const savedRole = String(user.role || '').toLowerCase();
+  const customerAccount = ['viewer', 'view_only', 'customer', 'client'].includes(savedRole) &&
+    hasCurrentPermission('MANAGE_ROLES') && hasCurrentPermission('VIEW_CUSTOMERS');
 
-  showDialog(
+  const opened = showDialog(
     `Access Control: ${user.name}`,
     `
       <div class="form-grid" style="grid-template-columns:1fr 1fr;">
@@ -5684,6 +5709,7 @@ async function openAccessDialog(userId) {
           <option value="accountant" ${user.role === 'accountant' ? 'selected' : ''}>Accountant</option>
           <option value="viewer" ${user.role === 'viewer' ? 'selected' : ''}>Viewer</option>
           <option value="view_only" ${user.role === 'view_only' ? 'selected' : ''}>View Only</option>
+          ${['customer', 'client'].includes(savedRole) ? `<option value="${savedRole}" selected>Customer</option>` : ''}
           <option value="admin" ${user.role === 'admin' ? 'selected' : ''}>Admin</option>
           <option value="super_admin" ${user.role === 'super_admin' ? 'selected' : ''}>Super Admin</option>
         </select>
@@ -5709,6 +5735,16 @@ async function openAccessDialog(userId) {
         <input id="dialogAccessReason" maxlength="255" required aria-describedby="dialogAccessStatus" placeholder="Required: why is this access changing?" />
       </label>
       <p id="dialogAccessStatus" class="status-note" role="status" aria-live="polite">Enter a reason, review the permission difference, then tap Update Access. Security verification may be required.</p>
+      ${customerAccount ? `<details class="permission-difference-preview" id="customerAccountLink">
+        <summary>Customer account link</summary>
+        <p data-customer-link-status role="status" aria-live="polite"></p>
+        <label class="form-field">Customer record<select data-customer-link-record disabled><option value="">Select a customer record</option></select></label>
+        <label class="form-field">Link change reason<input data-customer-link-reason maxlength="255"></label>
+        <div class="vv-action-toolbar">
+          <button class="secondary-btn" type="button" data-customer-link-action="link" disabled>Link verified customer</button>
+          <button class="secondary-btn" type="button" data-customer-link-action="unlink" disabled>Remove link</button>
+        </div>
+      </details>` : ''}
     `,
     async () => {
       const primaryBtn = document.getElementById('dialogPrimaryBtn');
@@ -5778,7 +5814,10 @@ async function openAccessDialog(userId) {
     },
     'Update Access'
   );
+  if (!opened) return;
   document.querySelector('.dialog-panel')?.classList.add('wide-dialog', 'staff-access-dialog');
+  const customerLink = document.getElementById('customerAccountLink');
+  if (customerLink) setupCustomerAccountLink(customerLink, userId);
   const refreshPreview = async () => {
     const role = document.getElementById('dialogAccessRole')?.value || 'staff';
     const permissions = collectAccess();
@@ -5802,6 +5841,71 @@ async function openAccessDialog(userId) {
   });
   document.querySelectorAll('.dialog-panel input[type="checkbox"]').forEach((input) => input.addEventListener('change', refreshPreview));
   refreshPreview();
+}
+
+function setupCustomerAccountLink(section, userId) {
+  const route = `/api/users/${encodeURIComponent(userId)}/customer-account`;
+  const status = section.querySelector('[data-customer-link-status]');
+  const picker = section.querySelector('[data-customer-link-record]');
+  const reason = section.querySelector('[data-customer-link-reason]');
+  const link = section.querySelector('[data-customer-link-action="link"]');
+  const unlink = section.querySelector('[data-customer-link-action="unlink"]');
+  let state = null;
+  let busy = false;
+
+  function renderButtons() {
+    picker.disabled = busy || !state?.email_verified || Boolean(state?.saved_customer_id) || !state.candidates.length;
+    link.disabled = picker.disabled || !picker.value;
+    unlink.disabled = busy || !state?.saved_customer_id;
+  }
+  async function refresh() {
+    status.textContent = 'Checking verified customer access…';
+    const response = await fetch(route, { headers: authHeaders(), cache: 'no-store' });
+    const data = await safeJson(response);
+    if (!response.ok) throw new Error(data.message || 'Customer link status is unavailable.');
+    state = { ...data, candidates: Array.isArray(data.candidates) ? data.candidates : [] };
+    picker.replaceChildren(new Option('Select a customer record', ''));
+    for (const record of state.candidates) picker.add(new Option(`${record.name} · #${record.id}`, String(record.id)));
+    if (state.customer_id) status.textContent = `Verified customer record #${state.customer_id} is linked.`;
+    else if (state.saved_customer_id) status.textContent = `Saved link #${state.saved_customer_id} is inactive. Check the customer record before linking again.`;
+    else if (!state.email_verified) status.textContent = 'The customer must verify the account email in Security and sessions.';
+    else if (state.ambiguous) status.textContent = 'Multiple customer records use this email. Review the register before linking.';
+    else if (state.candidates.length) status.textContent = 'Select the verified customer record. Commercial permissions are managed separately above.';
+    else status.textContent = 'No active customer record matches this verified email.';
+  }
+  async function run(method) {
+    if (busy) return;
+    const changeReason = reason.value.trim();
+    const update = method === 'POST';
+    if (method && !changeReason) {
+      status.textContent = 'Enter a reason for this link change.';
+      reason.focus();
+      return;
+    }
+    busy = true;
+    renderButtons();
+    section.setAttribute('aria-busy', 'true');
+    if (method) section.dataset.nativeRequestState = 'pending';
+    try {
+      if (method) {
+        const response = await fetch(route, { method, headers: authHeaders(), body: JSON.stringify({ reason: changeReason, ...(update && { customer_id: Number(picker.value) }) }) });
+        const data = await safeJson(response);
+        if (!response.ok) throw new Error(data.message || 'The customer link change could not be confirmed.');
+        reason.value = '';
+      }
+      if (section.isConnected) await refresh();
+    } catch (error) { status.textContent = error.message; }
+    finally {
+      busy = false;
+      renderButtons();
+      section.setAttribute('aria-busy', 'false');
+      delete section.dataset.nativeRequestState;
+    }
+  }
+  section.addEventListener('toggle', () => { if (section.open) run(); });
+  picker.addEventListener('change', renderButtons);
+  link.addEventListener('click', () => run('POST'));
+  unlink.addEventListener('click', () => run('DELETE'));
 }
 
 async function openPasswordResetDialog(userId) {

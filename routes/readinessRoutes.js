@@ -16,6 +16,7 @@ const securityAccess = requireAnyPermission('MANAGE_SECURITY', 'VIEW_SECURITY_GO
 const securityWriteAccess = requireAnyPermission('MANAGE_SECURITY');
 
 router.get('/', securityAccess, readinessLimit, controller.details);
+router.get('/monitoring', securityAccess, recoveryLimit, controller.monitoring);
 router.get('/recovery', securityAccess, recoveryLimit, controller.recovery);
 router.get('/recovery/drill', securityAccess, recoveryLimit, controller.recoveryDrill);
 router.get('/recovery/drills', securityAccess, recoveryLimit, evidenceController.list);

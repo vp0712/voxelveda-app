@@ -3,6 +3,7 @@ const SHA256_PATTERN=/^[a-f0-9]{64}$/i;
 const EMAIL_PATTERN = /^[^\s@]{1,64}@[^\s@]{1,189}\.[^\s@]{2,63}$/;
 const AUTH_IDENTITY_PATTERN = /^[A-Za-z0-9.!#$%&'*+/=?^_`{|}~@-]{1,254}$/;
 const AUTH_CODE_PATTERN = /^[A-Za-z0-9-]{6,64}$/;
+const { getMfaChallengeToken } = require('../utils/session');
 
 function byteLength(req) {
   if (Buffer.isBuffer(req.rawBody)) return req.rawBody.length;
@@ -87,7 +88,7 @@ const mfaChallengeStartContract = requestContract({
   maxBytes: 4 * 1024,
   allowedFields: ['challenge_token'],
   validate(req) {
-    return /^[A-Za-z0-9_-]{32,200}$/.test(text(req.body?.challenge_token)) ? null : { message: 'The MFA setup session is invalid or expired', fields: ['challenge_token'] };
+    return getMfaChallengeToken(req) ? null : { message: 'The MFA setup session is invalid or expired', fields: ['challenge_token'] };
   }
 });
 
@@ -95,7 +96,7 @@ const mfaCodeContract = requestContract({
   maxBytes: 4 * 1024,
   allowedFields: ['challenge_token', 'code'],
   validate(req) {
-    if (!/^[A-Za-z0-9_-]{32,200}$/.test(text(req.body?.challenge_token))) return { message: 'Invalid or expired verification code', fields: ['challenge_token'] };
+    if (!getMfaChallengeToken(req)) return { message: 'Invalid or expired verification code', fields: ['challenge_token'] };
     if (!AUTH_CODE_PATTERN.test(text(req.body?.code))) return { message: 'Invalid or expired verification code', fields: ['code'] };
     return null;
   }

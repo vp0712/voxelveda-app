@@ -1,6 +1,6 @@
 const crypto = require('crypto');
 const path = require('path');
-const { hasSessionCookie } = require('../utils/session');
+const { hasSessionCookie, hasMfaChallengeCookie } = require('../utils/session');
 const { getRateLimitService, positiveInteger } = require('../services/rateLimitService');
 const { CONTROL_STATES, setControl, setCriticalService } = require('../services/runtimeState');
 
@@ -168,7 +168,8 @@ function csrfProtection(req, res, next) {
   const authorization = String(req.headers.authorization || '');
   const bearer = authorization.startsWith('Bearer ') ? authorization.slice(7).trim() : '';
   const hasBearer = bearer && bearer !== 'null' && bearer !== 'undefined';
-  if (!hasSessionCookie(req) || (hasBearer && req.path !== '/api/auth/logout')) return next();
+  const usesMfaCookie = String(req.path || '').toLowerCase().startsWith('/api/auth/mfa/') && hasMfaChallengeCookie(req);
+  if (!usesMfaCookie && (!hasSessionCookie(req) || (hasBearer && req.path !== '/api/auth/logout'))) return next();
   const fetchSite = String(req.headers['sec-fetch-site'] || '').toLowerCase();
   if (fetchSite === 'cross-site') return res.status(403).json({ message: 'Cross-site request rejected' });
   const origin = String(req.headers.origin || '');

@@ -32,7 +32,7 @@ const db = {
       const r = rows.get(params[6]); for (const [i, k] of ['customer_name', 'email', 'phone', 'material', 'quantity', 'application'].entries()) r[k] = params[i]; r.revision++; return [{ affectedRows: 1 }];
     }
     if (/SELECT COUNT\(\*\) AS total FROM rfqs/.test(sql)) return [[{ total: rows.size }]];
-    if (/SELECT \* FROM rfqs WHERE archived/.test(sql)) return [[...rows.values()].filter((r) => r.archived === params[0] && (!/LOWER\(email\)/.test(sql) || r.email === params[1]))];
+    if (/SELECT \* FROM rfqs WHERE archived/.test(sql)) return [[...rows.values()].filter((r) => r.archived === params[0] && (!/LOWER\(TRIM\(email\)\)/.test(sql) || r.email === params[1]))];
     if (/SELECT \* FROM workflow_instances/.test(sql)) return [[{ id: 'retired-fixture', module: 'FINANCE', status: 'PENDING', requester_id: 1 }]];
     throw new Error(`Unexpected fixture query: ${sql}`);
   }
@@ -77,7 +77,9 @@ async function run() {
   const stale = await call('updateRFQ', request({ ...input, revision: -1 }, { params: { id: 1 } })); assert.equal(stale.statusCode, 409);
   const edit = await call('updateRFQ', request({ ...input, quantity: 4, revision: rows.get(1).revision }, { params: { id: 1 } })); assert.equal(edit.statusCode, 200); assert.equal(rows.get(1).quantity, 4);
   const customer = request({}, { user: { id: 2, role: 'client', email: 'other@example.test' } });
-  const listing = await call('getRFQs', customer); assert.equal(listing.body.rfqs.length, 0);
+  const unlinked = await call('getRFQs', customer); assert.equal(unlinked.statusCode, 404);
+  customer.user.customerIdentity = { customerId: 8, email: customer.user.email };
+  const listing = await call('getRFQs', customer); assert.equal(listing.statusCode, 200); assert.equal(listing.body.rfqs.length, 0);
   const mismatch = await call('createRFQ', request(input, { user: customer.user })); assert.equal(mismatch.statusCode, 403);
   const actions = audits.map((a) => a.action);
   assert.deepEqual(actions, ['RFQ_CREATED', 'RFQ_STATUS_CHANGED', 'RFQ_STATUS_CHANGED', 'RFQ_ARCHIVED', 'RFQ_RESTORED', 'RFQ_UPDATED']);

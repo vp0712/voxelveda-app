@@ -110,6 +110,11 @@ function fixtureDatabase() {
         mutations.push({ sql: compact, params: plain(params) });
         return [{ affectedRows: 1 }];
       }
+      if (/^UPDATE (auth_action_tokens|mfa_login_challenges|user_mfa_totp) SET /.test(compact)) {
+        assert.equal(inTransaction, true, 'pending proofs are revoked in the account edit transaction');
+        mutations.push({ sql: compact, params: plain(params) });
+        return [{ affectedRows: 1 }];
+      }
       throw new Error(`Unexpected fixture SQL: ${compact}`);
     },
     async getConnection() {
@@ -141,6 +146,7 @@ async function run() {
   const audits = [];
   let schemaChecks = 0;
   const schemaCheck = async () => { schemaChecks += 1; };
+  const proofs = isolated('services/accountSecurityProofService.js', { '../config/db': f.db });
   const security = isolated('services/userSecurityService.js', {
     '../config/db': f.db,
     './securitySchema': { ensureSecuritySchema: noop },
@@ -162,9 +168,12 @@ async function run() {
       logSecurityEvent: noop
     },
     '../services/authActionTokenService': { issueToken: forbidden('invitation token'), revokeUserActionTokens: noop },
+    '../services/accountSecurityProofService': proofs,
     '../services/securityEmailService': { queueSecurityLink: forbidden('email') },
     '../config/permissionCatalog': catalog,
     '../services/authorizationService': authorization,
+    '../services/customerIdentityService': require('../services/customerIdentityService'),
+    '../services/customerRecordScope': require('../services/customerRecordScope'),
     '../services/segregationPolicyService': { assertNoSegregationConflicts: noop },
     '../services/userSecurityService': { ...security, revokeEveryCredential: forbidden('credential mutation') }
   });
@@ -176,7 +185,7 @@ async function run() {
   });
 
   const registeredRoutes = new Map();
-  const router = { use() {}, get() {}, post(route, ...handlers) { registeredRoutes.set(route, handlers); } };
+  const router = { use() {}, get() {}, delete() {}, post(route, ...handlers) { registeredRoutes.set(route, handlers); } };
   const passThrough = (_req, _res, next) => next();
   const unreachableController = Object.fromEntries(Object.keys(controller).map((key) => [key, forbidden('router controller reached before rejected retired field')]));
   isolated('routes/userRoutes.js', {
@@ -186,6 +195,7 @@ async function run() {
     '../middleware/stepUpMiddleware': () => passThrough,
     '../middleware/requestContractMiddleware': require('../middleware/requestContractMiddleware'),
     '../controllers/userController': unreachableController,
+    '../controllers/customerIdentityController': { ownSession: passThrough, adminStatus: passThrough, adminLink: passThrough, adminUnlink: passThrough },
     '../controllers/userAccessPreviewController': { previewPermissionDifference: forbidden('preview route controller') }
   });
   for (const [route, body] of [
@@ -353,7 +363,10 @@ async function run() {
 
   const mfa = isolated('services/mfaService.js', {
     crypto, '../config/db': { query: forbidden('MFA database access') },
-    './securitySchema': { ensureSecuritySchema: forbidden('MFA schema mutation') }
+    './securitySchema': { ensureSecuritySchema: forbidden('MFA schema mutation') },
+    './sessionService': { revokeUserSessions: forbidden('MFA revocation') },
+    '../utils/session': require('../utils/session'),
+    './accountSecurityProofService': proofs
   });
   for (const role of ['super_admin', 'admin', 'finance_admin', 'accountant', 'hr']) {
     assert.equal(mfa.requiresMfa(role), true, `${role} still requires MFA`);
@@ -364,13 +377,14 @@ async function run() {
   const auth = isolated('controllers/authController.js', {
     bcryptjs: { compare: async () => true }, '../config/db': f.db,
     '../services/authorizationService': authorization,
-    '../utils/session': { clearSessionCookie: noop },
+    '../utils/session': { ...require('../utils/session'), clearSessionCookie: noop, setMfaChallengeCookie: noop },
     '../services/userLifecycleService': { ensureUserLifecycleSchema: noop },
     '../services/securitySchema': { ensureSecuritySchema: noop },
     '../services/sessionService': { logSecurityEvent: noop },
     '../services/passwordPolicy': { validatePassword },
     '../services/authSessionService': { createAuthenticatedSession: async () => { sessionAttempts += 1; throw new Error('MFA bypass'); } },
     '../services/deviceNoticeService': {},
+    '../services/accountSecurityProofService': proofs,
     '../services/mfaService': { requiresMfa: mfa.requiresMfa, issueLoginChallenge: async () => 'local-mfa-fixture' }
   });
   res = await call(auth.me, request({}, { user: { id: 2 } }));

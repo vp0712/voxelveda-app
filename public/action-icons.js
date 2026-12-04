@@ -78,7 +78,7 @@
   }
   function set(node, name, value) { if (node.getAttribute(name) !== value) node.setAttribute(name, value); }
   function decorate(node) {
-    if (!node.matches('button,a,summary') || node.closest(excluded)) return;
+    if (!node.matches('button,a,summary') || node.hasAttribute('data-vv-action-text') || node.closest(excluded)) return;
     const explicit = node.getAttribute('data-vv-action-icon');
     if (!explicit && (node.closest('form,nav,header') || node.closest('[role="dialog"],.dialog-panel') && !node.closest('.vv-document-email-doc-actions,.reader-actions'))) return;
     const text = plain(node.textContent);

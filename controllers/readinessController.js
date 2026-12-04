@@ -20,6 +20,15 @@ exports.details = (req, res) => {
   return res.json(detailedReadiness());
 };
 
+exports.monitoring = async (req, res, next) => {
+  res.setHeader('Cache-Control', 'private, no-store');
+  res.setHeader('X-Robots-Tag', 'noindex, nofollow, noarchive');
+  try {
+    const report = await require('../services/operationsMonitoringService').monitoringSnapshot();
+    return res.status(report.ready ? 200 : 503).json(report);
+  } catch (error) { return next(error); }
+};
+
 async function recoverySnapshot() {
   const mandatory = String(process.env.BACKUP_ASSURANCE_REQUIRED || 'false').toLowerCase() === 'true';
   const nativeProviderClaim = String(process.env.BACKUP_STATUS_PROVIDER || 'unverified').trim().toLowerCase();
@@ -31,8 +40,8 @@ async function recoverySnapshot() {
     guidance.push({
       id: 'railway_backup_schedule',
       status: 'action_required',
-      title: 'Enable Railway volume backups',
-      detail: 'Configure Daily + Weekly + Monthly backups on the MySQL volume in Railway > MySQL > Backups. This application cannot claim that schedule is enabled until provider evidence is connected.'
+      title: 'Verify the database provider’s backup schedule',
+      detail: 'Confirm where the application database is hosted. Check scheduled backups, retention and the latest successful snapshot in that database provider. Railway volume backups apply when the database itself has a Railway volume.'
     });
     guidance.push({
       id: 'provider_telemetry',
@@ -53,8 +62,8 @@ async function recoverySnapshot() {
     guidance.push({
       id: 'mandatory_gate',
       status: 'pending',
-      title: 'Enable fail-closed recovery gate last',
-      detail: 'Set BACKUP_ASSURANCE_REQUIRED=true only after live backup evidence and a successful isolated restore drill are verified.'
+      title: 'Enable mandatory recovery evidence checks last',
+      detail: 'Set BACKUP_ASSURANCE_REQUIRED=true only after live backup evidence and a successful isolated restore drill are verified. Use the backup assurance verifier as the release check.'
     });
   }
 
@@ -67,7 +76,7 @@ async function recoverySnapshot() {
     provider_claim: nativeProviderClaim,
     summary: providerConnected
       ? result.summary
-      : 'Recovery protection is not yet evidence-backed. Do not treat backups as verified until Railway backup scheduling and restore evidence are connected.',
+      : 'Recovery protection is not yet evidence-backed. Connect the database provider’s backup telemetry and record an isolated restore before relying on this status.',
     thresholds: {
       backup_max_age_hours: Number(process.env.BACKUP_MAX_AGE_HOURS || 26),
       restore_test_max_age_days: Number(process.env.RESTORE_TEST_MAX_AGE_DAYS || 90)

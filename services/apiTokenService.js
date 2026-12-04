@@ -42,7 +42,7 @@ async function authenticateApiToken(token, req) {
      WHERE t.token_hash = ? AND t.revoked_at IS NULL AND t.expires_at > NOW() LIMIT 1`,
     [tokenHash]
   );
-  if (!row || Number(row.active) !== 1 || row.deleted_at || ['LOCKED', 'SUSPENDED', 'DISABLED', 'TERMINATED'].includes(String(row.account_status).toUpperCase())) return null;
+  if (!row || Number(row.active) !== 1 || row.deleted_at || ['INVITED', 'PASSWORD_RESET_REQUIRED', 'LOCKED', 'SUSPENDED', 'DISABLED', 'TERMINATED'].includes(String(row.account_status).toUpperCase())) return null;
   const scopes = Array.isArray(row.scopes_json) ? row.scopes_json : JSON.parse(row.scopes_json || '[]');
   await pool.query(
     'UPDATE user_api_tokens SET last_used_at = NOW(), last_used_ip = ?, last_used_user_agent = ? WHERE id = ?',

@@ -41,7 +41,7 @@ async function main(){
  assert.equal(await mayViewDelivery(user(11,['VIEW_TEAM_TIMESHEET']),delivery,deliveryDb),false);
  assert.equal(await mayViewDelivery(user(7,['VIEW_OWN_TIMESHEET']),{related_module:'timesheets',related_record_id:'7:2026-10-01:2026-10-04'},deliveryDb),true);
  assert.equal(await mayViewDelivery(user(7,['VIEW_OWN_TIMESHEET']),{related_module:'timesheets',related_record_id:'all:2026-10-01:2026-10-04'},deliveryDb),false);
- const ownClient={id:31,role:'client',email:'own@example.invalid',permissions:['VIEW_RFQS','VIEW_FINANCE']};
+ const ownClient={id:31,role:'client',email:'own@example.invalid',customerIdentity:{customerId:131,email:'own@example.invalid'},permissions:['VIEW_RFQS','VIEW_FINANCE']};
  const customerDb={async query(sql){return [[sql.includes('FROM rfqs')?{email:'other@example.invalid'}:{customer_email:'other@example.invalid'}]];}};
  assert.equal(await mayViewDocument(ownClient,document('rfq',{owner_user_id:31}),customerDb),false,'Client owner metadata cannot bypass the RFQ customer relationship');
  assert.equal(await mayViewDocument(ownClient,document('invoices'),customerDb),false);

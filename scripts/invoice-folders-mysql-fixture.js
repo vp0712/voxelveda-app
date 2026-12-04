@@ -148,7 +148,7 @@ module.exports = async function invoiceFolderMysqlFixture({ pool, assert, facts,
   assert.equal(exactFolder.folders[0].email, email);
 
   for (const role of ['client', 'customer', 'viewer', 'view_only']) {
-    const customer = { id: 21, role, email: ' INVOICE-FOLDER-MAIN@EXAMPLE.INVALID ', permissions: ['VIEW_FINANCE'] };
+    const customer = { id: 21, role, email: ' INVOICE-FOLDER-MAIN@EXAMPLE.INVALID ', customerIdentity: { customerId: 121, email }, permissions: ['VIEW_FINANCE'] };
     const visible = await folders({}, customer);
     assert.equal(visible.total, 1);
     assert.equal(visible.invoice_total, main.length);
@@ -210,7 +210,7 @@ module.exports = async function invoiceFolderMysqlFixture({ pool, assert, facts,
   const asciiKey = mailboxIndex.folders.find(folder => folder.email === mailboxRows[1][1]).key;
   assert.notEqual(accentedKey, asciiKey);
   for (const [id, recipient] of mailboxRows) {
-    const client = { id: 21, role: 'client', email: recipient, permissions: ['VIEW_FINANCE'] };
+    const client = { id: 21, role: 'client', email: recipient, customerIdentity: { customerId: 121, email: recipient.trim().toLowerCase() }, permissions: ['VIEW_FINANCE'] };
     const scoped = await folders({ search: 'IFOLDER-EMAILIDENTITY-' }, client);
     assert.equal(scoped.total, 1, 'Accent-insensitive SQL comparisons must not expose another mailbox folder.');
     assert.equal(scoped.invoice_total, 1);
@@ -261,7 +261,7 @@ module.exports = async function invoiceFolderMysqlFixture({ pool, assert, facts,
     ['\u03bf\u03c3-greek@example.invalid', [880114]]
   ];
   for (const [recipient, expectedIds] of ownershipCases) {
-    const client = { id: 21, role: 'client', email: recipient, permissions: ['VIEW_FINANCE'] };
+    const client = { id: 21, role: 'client', email: recipient, customerIdentity: { customerId: 121, email: recipient.trim().toLowerCase() }, permissions: ['VIEW_FINANCE'] };
     const visibleFolders = await folders({ search: 'IFOLDER-UNICODEOWNERSHIP-' }, client);
     assert.equal(visibleFolders.invoice_total, expectedIds.length, 'Folder counts follow the established JavaScript mailbox ownership rule.');
     assert.deepEqual(visibleFolders.folders.map(folder => folder.key).sort(), expectedIds.map(id => unicodeKeys.get(id)).sort());

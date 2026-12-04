@@ -1,13 +1,15 @@
 const bcrypt = require('bcryptjs');
 const pool = require('../config/db');
 const { activePermissionProjection, effectivePermissions } = require('../services/authorizationService');
-const { getSessionCredential, hasSessionCookie, clearSessionCookie } = require('../utils/session');
+const { getSessionCredential, hasSessionCookie, clearSessionCookie, setMfaChallengeCookie, clearMfaChallengeCookie,
+  MFA_CHALLENGE_SECONDS } = require('../utils/session');
 const { ensureUserLifecycleSchema } = require('../services/userLifecycleService');
 const { ensureSecuritySchema } = require('../services/securitySchema');
 const { revokeSession, logSecurityEvent } = require('../services/sessionService');
 const { validatePassword } = require('../services/passwordPolicy');
 const { createAuthenticatedSession } = require('../services/authSessionService');
 const { issueLoginChallenge, requiresMfa } = require('../services/mfaService');
+const { canSignIn } = require('../services/accountSecurityProofService');
 const deviceNotices = require('../services/deviceNoticeService');
 
 function normalizeRole(role) {
@@ -25,7 +27,7 @@ function publicUsernameFromEmail(email) {
     .toLowerCase()
     .replace(/[^a-z0-9._-]/g, '_')
     .slice(0, 42) || 'customer';
-  return `${base}_${String(Date.now()).slice(-5)}`;
+  return `${base}_${require('node:crypto').randomBytes(6).toString('hex')}`;
 }
 
 exports.login = async (req, res) => {
@@ -41,7 +43,7 @@ exports.login = async (req, res) => {
 
     const [rows] = await pool.query(
       `SELECT id, name, username, email, password, role, permissions, active,
-              account_status, failed_login_count, locked_until, session_version, password_reset_required, mfa_enabled
+              account_status, locked_until > NOW() AS login_locked, session_version, password_reset_required, mfa_enabled
        FROM users
        WHERE (LOWER(email) = ? OR LOWER(username) = ?)
          AND deleted_at IS NULL
@@ -56,8 +58,7 @@ exports.login = async (req, res) => {
 
     const user = rows[0];
 
-    const blockedStates = ['INVITED', 'PASSWORD_RESET_REQUIRED', 'LOCKED', 'SUSPENDED', 'DISABLED', 'TERMINATED'];
-    if (Number(user.active) === 0 || blockedStates.includes(String(user.account_status || '').toUpperCase()) || (user.locked_until && new Date(user.locked_until) > new Date())) {
+    if (!canSignIn(user)) {
       await logSecurityEvent({ targetUserId: user.id, eventType: 'LOGIN_FAILURE', result: 'DENIED', req, metadata: { reason: 'ACCOUNT_UNAVAILABLE' } });
       return res.status(401).json({ message: 'Invalid email or password' });
     }
@@ -65,13 +66,16 @@ exports.login = async (req, res) => {
     const passwordMatch = await bcrypt.compare(password, user.password);
 
     if (!passwordMatch) {
-      const attempts = Number(user.failed_login_count || 0) + 1;
-      const lockMinutes = attempts >= 10 ? Math.min(60, Math.pow(2, Math.floor((attempts - 10) / 2))) : 0;
-      await pool.query(
-        'UPDATE users SET failed_login_count = ?, locked_until = IF(? > 0, DATE_ADD(NOW(), INTERVAL ? MINUTE), locked_until) WHERE id = ?',
-        [attempts, lockMinutes, lockMinutes, user.id]
-      );
-      await logSecurityEvent({ targetUserId: user.id, eventType: 'LOGIN_FAILURE', result: 'DENIED', req, metadata: { reason: 'INVALID_CREDENTIALS', temporary_lock: lockMinutes > 0 } });
+      // InnoDB serializes this update. Compute the lock from the incremented
+      // value so requests comparing the same password snapshot cannot lose attempts.
+      await pool.query(`UPDATE users SET failed_login_count = LEAST(failed_login_count + 1, 1000000),
+        locked_until = CASE WHEN failed_login_count >= 10 THEN
+          DATE_ADD(NOW(), INTERVAL LEAST(60, POW(2, LEAST(6, FLOOR((failed_login_count - 10) / 2)))) MINUTE)
+          ELSE locked_until END
+        WHERE id = ? AND session_version = ? AND active = 1 AND deleted_at IS NULL
+          AND UPPER(COALESCE(NULLIF(TRIM(account_status), ''), 'ACTIVE')) IN ('ACTIVE', 'MFA_SETUP_REQUIRED')`, [user.id, user.session_version]);
+      const [[current]] = await pool.query('SELECT locked_until > NOW() AS login_locked FROM users WHERE id = ? AND session_version = ?', [user.id, user.session_version]);
+      await logSecurityEvent({ targetUserId: user.id, eventType: 'LOGIN_FAILURE', result: 'DENIED', req, metadata: { reason: 'INVALID_CREDENTIALS', temporary_lock: Boolean(current?.login_locked) } });
       return res.status(401).json({ message: 'Invalid email or password' });
     }
 
@@ -86,23 +90,28 @@ exports.login = async (req, res) => {
     };
 
     if (Number(user.mfa_enabled) === 1 || requiresMfa(user.role)) {
-      clearSessionCookie(req, res);
       const setupRequired = Number(user.mfa_enabled) !== 1;
-      if (setupRequired) await pool.query("UPDATE users SET account_status = 'MFA_SETUP_REQUIRED' WHERE id = ?", [user.id]);
-      const challengeToken = await issueLoginChallenge(user.id, setupRequired ? 'MFA_SETUP' : 'MFA_VERIFY', req);
+      const challengeToken = await issueLoginChallenge(user.id, setupRequired ? 'MFA_SETUP' : 'MFA_VERIFY', req, user.session_version);
+      if (!challengeToken) return res.status(401).json({ message: 'Invalid email or password' });
+      clearSessionCookie(req, res);
+      setMfaChallengeCookie(req, res, challengeToken);
       await logSecurityEvent({ actorId: user.id, targetUserId: user.id, eventType: setupRequired ? 'MFA_SETUP_REQUIRED' : 'MFA_CHALLENGE_ISSUED', req });
       return res.status(202).json({
         message: setupRequired ? 'Multi-factor authentication setup is required.' : 'Multi-factor authentication is required.',
         mfa_required: true,
         mfa_setup_required: setupRequired,
         challenge_token: challengeToken,
-        expires_in: 300
+        expires_in: MFA_CHALLENGE_SECONDS
       });
     }
 
     const session = await createAuthenticatedSession({ user: sessionUser, req, res, assuranceLevel: 1 });
-    await pool.query('UPDATE users SET failed_login_count = 0, locked_until = NULL, last_login_at = NOW() WHERE id = ?', [user.id]);
-    await logSecurityEvent({ actorId: user.id, targetUserId: user.id, sessionId: session.sessionId, eventType: 'LOGIN_SUCCESS', req });
+    if (!session) return res.status(401).json({ message: 'Invalid email or password' });
+    clearMfaChallengeCookie(req, res);
+    try {
+      await pool.query('UPDATE users SET failed_login_count = 0, locked_until = NULL, last_login_at = NOW() WHERE id = ? AND session_version = ?', [user.id, user.session_version]);
+      await logSecurityEvent({ actorId: user.id, targetUserId: user.id, sessionId: session.sessionId, eventType: 'LOGIN_SUCCESS', req });
+    } catch (error) { console.error('LOGIN_COMPLETION_TELEMETRY:', error?.code || 'UNAVAILABLE'); }
 
     res.json({
       message: 'Login successful',
@@ -144,7 +153,7 @@ exports.me = async (req, res) => {
         email: user.email,
         role: normalizeRole(user.role),
         permissions,
-        effective_permissions: [...effectivePermissions({ role: user.role, permissions })],
+        effective_permissions: [...effectivePermissions({ ...req.user, role: user.role, permissions })],
         active: Number(user.active) !== 0
       }
     });
@@ -183,31 +192,30 @@ exports.customerRegister = async (req, res) => {
       return res.status(400).json({ message: 'Please accept the privacy policy before creating an account' });
     }
 
-    const [existing] = await pool.query(
-      'SELECT id FROM users WHERE LOWER(email) = ? LIMIT 1',
-      [email]
-    );
-
-    if (existing.length) {
-      return res.status(409).json({ message: 'An account already exists for this email. Please login or contact admin.' });
-    }
-
     const hashedPassword = await bcrypt.hash(password, 10);
     const username = publicUsernameFromEmail(email);
     const role = 'viewer';
     const permissions = [];
 
-    await pool.query(
-      `INSERT INTO users (name, username, email, password, role, permissions, active, password_reset_required)
-       VALUES (?, ?, ?, ?, ?, ?, 1, 0)`,
-      [name, username, email, hashedPassword, role, JSON.stringify(permissions)]
-    );
+    const { reserveAccountEmail, claimReservedAccountEmail, transaction } = require('../services/customerIdentityService');
+    await transaction(async db => {
+      await reserveAccountEmail(db, email);
+      const [result] = await db.query(
+        `INSERT INTO users (name, username, email, password, role, permissions, active, password_reset_required)
+         VALUES (?, ?, ?, ?, ?, ?, 1, 0)`,
+        [name, username, email, hashedPassword, role, JSON.stringify(permissions)]
+      );
+      await claimReservedAccountEmail(db, email, result.insertId);
+    }, pool);
 
     res.json({
       message: 'Customer account created successfully. You can login now. Admin can add extra access if needed.'
     });
   } catch (err) {
-    console.error('CUSTOMER REGISTER ERROR:', err);
+    if (['ACCOUNT_EMAIL_EXISTS', 'ER_DUP_ENTRY'].includes(err.code)) {
+      return res.status(409).json({ message: 'An account already exists for this email. Please sign in or contact admin.', code: 'ACCOUNT_EMAIL_EXISTS' });
+    }
+    console.error('CUSTOMER REGISTER ERROR:', err.code || err.name || 'UNKNOWN');
     res.status(500).json({
       message: 'Customer account registration failed'
     });
@@ -229,6 +237,7 @@ exports.logout = async (req, res) => {
       }
     }
     clearSessionCookie(req, res);
+    clearMfaChallengeCookie(req, res);
     return res.json({ message: 'Logout successful' });
   } catch (error) {
     console.error('LOGOUT SERVICE UNAVAILABLE:', error?.code || error?.name || 'UNKNOWN');

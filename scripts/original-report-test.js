@@ -176,7 +176,7 @@ async function authoritiesAndFilters() {
   assert.equal((await fixture.download('roster', { from_date: '2026-02-30' })).error.status, 400);
   assert.equal((await fixture.download('roster', { from_date: '2026-10-03', to_date: '2026-10-01' })).error.status, 400);
   const clients = await reportFixture(); clients.state.records.rfqs = [plain(RECORDS.rfqs[0]), { ...plain(RECORDS.rfqs[1]), email: 'outside@example.test', customer_name: 'Outside client record' }];
-  const scoped = await clients.download('rfqs', { q: 'Original' }, { id: 4, role: 'customer', email: 'rfq@example.test', permissions: ['VIEW_RFQS'] });
+  const scoped = await clients.download('rfqs', { q: 'Original' }, { id: 4, role: 'customer', email: 'rfq@example.test', customerIdentity: { customerId: 104, email: 'rfq@example.test' }, permissions: ['VIEW_RFQS'] });
   assert.equal(scoped.error, undefined); const parsed = await pdfService.validatePdf(scoped.res.bytes); assert.doesNotMatch(parsed.text, /Outside client record/); assert.equal(clients.state.sourceReads[0].req.user.email, 'rfq@example.test', 'report source must retain full authenticated scope'); assert.equal(clients.state.sourceReads[0].req.query.q, 'Original');
 }
 

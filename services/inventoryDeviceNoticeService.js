@@ -2,7 +2,7 @@
 
 const pool = require('../config/db');
 const { randomUUID } = require('node:crypto');
-const { configuredOwner, canReceiveInventoryAlerts } = require('./ownerInventoryAlerts');
+const { configuredOwner, canReceiveInventoryAlerts, stockAlertLevel } = require('./ownerInventoryAlerts');
 const { inventoryNoticeScope } = require('./notificationService');
 const { configured, sendDeviceNotice } = require('./devicePushTransport');
 const { normalizeDestination, noticePayload } = require('./deviceNoticePolicy');
@@ -12,14 +12,18 @@ const liveUser = "u.active=1 AND u.deleted_at IS NULL AND UPPER(COALESCE(u.accou
 const liveSession = `s.user_id=b.user_id AND s.session_version=b.session_version AND u.session_version=b.session_version
   AND s.revoked_at IS NULL AND s.expires_at>NOW()`;
 const sessionJoin = 'JOIN auth_sessions s ON CAST(s.id AS BINARY)=CAST(b.session_id AS BINARY)';
-const notificationSource = `${inventoryNoticeScope('n')}
+const productionAllowed = `NOT EXISTS (SELECT 1 FROM notification_preferences np WHERE np.user_id=b.user_id
+    AND UPPER(np.category)='PRODUCTION' AND np.in_app_enabled=0)`;
+const notificationHistory = `${inventoryNoticeScope('n')}
   AND n.deleted_at IS NULL AND n.dismissed_at IS NULL
   AND (n.expires_at IS NULL OR n.expires_at>NOW())
-  AND n.created_at>=NOW()-INTERVAL 10 MINUTE
-  AND n.id>b.notification_floor_id
-  AND NOT EXISTS (SELECT 1 FROM notification_preferences np WHERE np.user_id=b.user_id
-    AND UPPER(np.category)='PRODUCTION' AND np.in_app_enabled=0)`;
+  AND n.id>b.notification_floor_id`;
+const freshNotification = 'n.created_at>=NOW()-INTERVAL 10 MINUTE';
+const notificationSource = `${notificationHistory} AND ${freshNotification} AND ${productionAllowed}`;
 const sourceJoins = 'JOIN notifications n ON n.user_id=b.user_id';
+const currentBinding = `d.id=? AND d.secret_hash=? AND d.platform IN ('web','android','ios') AND d.destination_hash IS NOT NULL
+    AND b.user_id=? AND CAST(b.session_id AS BINARY)=CAST(? AS BINARY)
+    AND ${liveUser} AND ${liveSession} AND ${productionAllowed}`;
 
 function validKey(key) {
   return Boolean(typeof key?.id === 'string' && /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(key.id) &&
@@ -75,12 +79,37 @@ async function inventoryStatus(key,req,env=process.env) {
   if (!user) return false;
   const [[row]]=await pool.query(`SELECT b.installation_id FROM notice_inventory_bindings b
     JOIN notice_installations d ON d.id=b.installation_id JOIN users u ON u.id=b.user_id ${sessionJoin}
-    WHERE d.id=? AND d.secret_hash=? AND d.platform IN ('web','android','ios') AND d.destination_hash IS NOT NULL
-    AND b.user_id=? AND CAST(b.session_id AS BINARY)=CAST(? AS BINARY)
-    AND ${liveUser} AND ${liveSession}
-    AND NOT EXISTS (SELECT 1 FROM notification_preferences np WHERE np.user_id=b.user_id
-      AND UPPER(np.category)='PRODUCTION' AND np.in_app_enabled=0)`,[key.id,key.hash,user.id,req.session.id]);
+    WHERE ${currentBinding}`,[key.id,key.hash,user.id,req.session.id]);
   return Boolean(row);
+}
+
+async function inventoryDeliveryOverview(key, req, env = process.env) {
+  const unavailable = { eligible: false, enabled: false, last_delivery: null, low_stock: null };
+  if (!validKey(key)) return unavailable;
+  const user = await currentUser(pool, req, false, { env });
+  if (!user) return unavailable;
+
+  const [[[latest]], [[counts]]] = await Promise.all([
+    pool.query(`SELECT n.id IS NOT NULL AS has_notice, ${freshNotification} AS fresh, q.status,
+      q.claim_at>=UTC_TIMESTAMP()-INTERVAL 5 MINUTE AS claim_current
+      FROM notice_inventory_bindings b
+      JOIN notice_installations d ON d.id=b.installation_id JOIN users u ON u.id=b.user_id ${sessionJoin}
+      LEFT JOIN notifications n ON n.user_id=b.user_id AND ${notificationHistory}
+      LEFT JOIN notice_inventory_deliveries q ON q.installation_id=b.installation_id AND q.binding_id=b.binding_id AND q.notification_id=n.id
+      WHERE ${currentBinding} ORDER BY n.id DESC LIMIT 1`, [key.id, key.hash, user.id, req.session.id]),
+    pool.query(`SELECT
+      (SELECT COUNT(*) FROM stock_batches WHERE IFNULL(deleted,0)=0 AND current_unit_qty<=?) AS batches,
+      (SELECT COUNT(*) FROM material_inventory WHERE IFNULL(deleted,0)=0 AND inventory_type='raw_material' AND current_qty<=reorder_level) AS raw_materials,
+      (SELECT COUNT(*) FROM material_inventory WHERE IFNULL(deleted,0)=0 AND inventory_type='packaging' AND current_qty<=reorder_level) AS packaging`,
+    [stockAlertLevel(env)])
+  ]);
+  let status = latest?.status;
+  if (Number(latest?.has_notice)) {
+    if (!status || status === 'queued') status = Number(latest.fresh) ? 'queued' : 'missed';
+    if (status === 'sending' && !Number(latest.claim_current)) status = 'uncertain';
+  }
+  return { eligible: true, enabled: Boolean(latest), last_delivery: status ? { status } : null,
+    low_stock: { batches: Number(counts.batches), raw_materials: Number(counts.raw_materials), packaging: Number(counts.packaging) } };
 }
 async function bindInventory(key,req,env=process.env) {
   if (!validKey(key) || !signedInIdentity(req)) return false;
@@ -276,4 +305,4 @@ async function dispatchInventoryNotices(env=process.env,send=sendDeviceNotice) {
   }
 }
 
-module.exports={inventoryEligible,inventoryStatus,bindInventory,reattachInventory,unlinkInventory,clearInstallationBinding,clearUserBindings,clearInventoryForLogout,clearDeadBinding,clearDisabledBindings,dispatchInventoryNotices};
+module.exports={inventoryEligible,inventoryStatus,inventoryDeliveryOverview,bindInventory,reattachInventory,unlinkInventory,clearInstallationBinding,clearUserBindings,clearInventoryForLogout,clearDeadBinding,clearDisabledBindings,dispatchInventoryNotices};

@@ -5,6 +5,9 @@ const { customerScoped } = require('../services/customerRecordScope');
 const SESSION_COOKIE = 'vv_session';
 const RESUME_COOKIE = 'vv_resume';
 const HOST_RESUME_COOKIE = '__Host-vv_resume';
+const MFA_CHALLENGE_COOKIE = 'vv_mfa';
+const HOST_MFA_CHALLENGE_COOKIE = '__Host-vv_mfa';
+const MFA_CHALLENGE_SECONDS = 300;
 const ACCESS_TYPE = 'vv_access';
 const RESUME_TYPE = 'vv_resume';
 const STANDARD_SESSION_SECONDS = 30 * 24 * 60 * 60;
@@ -13,7 +16,7 @@ const PRIVILEGED_SESSION_SECONDS = 2 * 60 * 60;
 const ACCESS_SECONDS = 15 * 60;
 const ADMIN_ROLES = new Set(['super_admin', 'admin']);
 const PRIVILEGED_ROLES = new Set(['super_admin', 'admin', 'finance_admin', 'accountant', 'hr']);
-const SESSION_COOKIES = new Set([SESSION_COOKIE, RESUME_COOKIE, HOST_RESUME_COOKIE]);
+const SECURITY_COOKIES = new Set([SESSION_COOKIE, RESUME_COOKIE, HOST_RESUME_COOKIE, MFA_CHALLENGE_COOKIE, HOST_MFA_CHALLENGE_COOKIE]);
 
 function sessionWindowSeconds(role, mfaVerified = false) {
   const normalized = String(role || '').trim().toLowerCase();
@@ -33,7 +36,7 @@ function parseCookies(header = '') {
     const separator = item.indexOf('=');
     if (separator < 1) continue;
     const name = item.slice(0, separator).trim();
-    if (!SESSION_COOKIES.has(name)) continue;
+    if (!SECURITY_COOKIES.has(name)) continue;
     try { cookies[name] ??= decodeURIComponent(item.slice(separator + 1).trim()); } catch { /* Ignore malformed cookies. */ }
   }
   return cookies;
@@ -109,7 +112,7 @@ function getSessionCredential(req, secret, options = {}) {
 }
 
 function secureRequest(req) {
-  return process.env.NODE_ENV === 'production' || req.secure || req.headers['x-forwarded-proto'] === 'https';
+  return process.env.NODE_ENV === 'production' || req.secure || req.headers?.['x-forwarded-proto'] === 'https';
 }
 
 function resumeCookieName(req) {
@@ -154,6 +157,29 @@ function clearSessionCookie(req, res) {
   res.clearCookie(resumeCookieName(req), cookieOptions(req, true));
 }
 
+function mfaChallengeCookieName(req) {
+  return secureRequest(req) ? HOST_MFA_CHALLENGE_COOKIE : MFA_CHALLENGE_COOKIE;
+}
+
+function hasMfaChallengeCookie(req) {
+  return Boolean(parseCookies(req.headers?.cookie)[mfaChallengeCookieName(req)]);
+}
+
+function getMfaChallengeToken(req) {
+  const token = req.body?.challenge_token === undefined
+    ? parseCookies(req.headers?.cookie)[mfaChallengeCookieName(req)]
+    : req.body.challenge_token;
+  return typeof token === 'string' && /^[A-Za-z0-9_-]{32,200}$/.test(token.trim()) ? token.trim() : '';
+}
+
+function setMfaChallengeCookie(req, res, token) {
+  res.cookie(mfaChallengeCookieName(req), token, { ...cookieOptions(req, true), maxAge: MFA_CHALLENGE_SECONDS * 1000 });
+}
+
+function clearMfaChallengeCookie(req, res) {
+  if (hasMfaChallengeCookie(req)) res.clearCookie(mfaChallengeCookieName(req), cookieOptions(req, true));
+}
+
 function safeReturnTo(value, fallback = '/') {
   const candidate = String(value || '').trim();
   if (!candidate.startsWith('/') || candidate.startsWith('//') || candidate.includes('\\') || /[\u0000-\u001f\u007f]/.test(candidate)) return fallback;
@@ -183,5 +209,6 @@ function signInReturnTo(value) {
 module.exports = {
   RESUME_TYPE, getRequestToken, getSessionCredential, hasSessionCookie, sessionWindowSeconds,
   tokenHash, sessionCredentialHash, setResumeCookie, setAccessCookie, clearSessionCookie,
+  MFA_CHALLENGE_SECONDS, hasMfaChallengeCookie, getMfaChallengeToken, setMfaChallengeCookie, clearMfaChallengeCookie,
   safeReturnTo, signInReturnTo
 };

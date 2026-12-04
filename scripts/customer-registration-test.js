@@ -58,7 +58,7 @@ async function run() {
   let schemaChecks = 0;
   const db = {
     async query(sql, params) {
-      if (sql.startsWith('SELECT id FROM users WHERE LOWER(email)')) {
+      if (sql.startsWith('SELECT id FROM users WHERE')) {
         lookups.push(params[0]);
         return [existingAccount ? [{ id: 1 }] : []];
       }
@@ -66,15 +66,20 @@ async function run() {
         inserts.push({ sql, params });
         return [{ insertId: 100 + inserts.length, affectedRows: 1 }];
       }
+      if (/^(?:INSERT INTO|SELECT user_id FROM|UPDATE) account_email_reservations/.test(sql)) return [[]];
       throw new Error('Unexpected registration database query');
-    }
+    },
+    async getConnection() { return db; }, async beginTransaction() {}, async commit() {}, async rollback() {}, release() {}
   };
   const controller = loadIsolatedModule('controllers/authController.js', {
     bcryptjs: bcrypt,
+    'node:crypto': require('node:crypto'),
     '../config/db': db,
     '../services/authorizationService': require('../services/authorizationService'),
     '../utils/session': {},
     '../services/userLifecycleService': { async ensureUserLifecycleSchema() { schemaChecks += 1; } },
+    '../services/accountSecurityProofService': require('../services/accountSecurityProofService'),
+    '../services/customerIdentityService': require('../services/customerIdentityService'),
     '../services/securitySchema': {},
     '../services/sessionService': {},
     '../services/passwordPolicy': { validatePassword },
@@ -93,6 +98,7 @@ async function run() {
   loadIsolatedModule('routes/authRoutes.js', {
     express: { Router: () => router },
     '../controllers/authController': controller,
+    '../config/customerRegistration': { isPublicCustomerRegistrationEnabled: () => registrationEnv.ALLOW_PUBLIC_CUSTOMER_REGISTRATION === 'true' },
     '../middleware/auth': passThrough,
     '../middleware/securityMiddleware': { authRateLimit: () => passThrough },
     '../middleware/publicEndpointProtection': contracts,

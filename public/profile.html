@@ -70,7 +70,17 @@
           <div id="status" class="status" role="status" aria-live="polite"></div>
         </form>
         <div class="meta"><div>Account status<strong id="accountStatus">—</strong></div><div>Profile photo<strong id="photoStatus">Not uploaded</strong></div><div>Photo updated<strong id="photoUpdated">—</strong></div><div>Profile updated<strong id="profileUpdated">—</strong></div></div>
-        <div class="securityNote">Profile photos are private to your signed-in account and authorised staff-directory access. Login identity, permissions and role cannot be changed from this screen.</div>
+        <div class="securityNote">Profile photos are private to your signed-in account and authorised staff-directory access. Voxel Veda manages your registered email, username, permissions and role.</div>
+        <section class="vv-google-connection" data-google-connection hidden aria-labelledby="google-connection-title">
+          <h2 id="google-connection-title">Google sign-in</h2>
+          <p data-google-connection-note></p>
+          <form>
+            <label for="google-current-password">Current password</label>
+            <input id="google-current-password" type="password" autocomplete="current-password" maxlength="256" required>
+            <div class="vv-google-actions"><button class="btn" type="submit">Connect Google</button></div>
+            <p class="vv-google-status" role="status" aria-live="polite"></p>
+          </form>
+        </section>
       </article>
     </section>
     <div id="device-notice-settings" data-device-notices-settings></div>
@@ -89,5 +99,9 @@
   <link rel="stylesheet" href="/notification-center.css?v=20261013-staff-mobile">
   <script src="/notification-center.js?v=20261013-staff-mobile" defer></script>
   <script src="/profile.js?v=20261013-shared-avatar" defer></script>
+  <link rel="stylesheet" href="/google-auth.css">
+  <link rel="stylesheet" href="/step-up.css">
+  <script src="/google-auth.js" defer></script>
+  <script src="/step-up.js" defer></script>
 </body>
 </html>

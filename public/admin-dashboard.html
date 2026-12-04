@@ -352,25 +352,31 @@
 
       <!-- RFQ -->
       <section id="rfqSection" class="page-section hidden-section">
-        <div class="section-head">
+        <div class="section-head register-heading">
           <h2>RFQ Management</h2>
-          <button onclick="return submitRFQ()" class="primary-btn">Create RFQ</button>
+          <button type="button" onclick="return openNewRfq()" class="primary-btn hidden-section" data-permission="rfqs_input" data-vv-action-text>New RFQ</button>
         </div>
 
-        <div class="card">
-          <h3>Create RFQ</h3>
-          <div class="form-grid" data-native-dirty-scope="rfq-create">
+        <template id="rfqCreateTemplate">
+          <form id="rfqCreateForm" class="form-grid" data-native-dirty-scope="rfq-create">
             <label class="form-field" for="rfqCustomerName"><span>Customer name</span><input id="rfqCustomerName" required placeholder="Customer Name"></label>
             <label class="form-field" for="rfqEmail"><span>Customer email</span><input id="rfqEmail" type="email" required placeholder="Email"></label>
             <label class="form-field" for="rfqPhone"><span>Phone</span><input id="rfqPhone" placeholder="Phone"></label>
             <label class="form-field" for="rfqMaterial"><span>Material</span><input id="rfqMaterial" placeholder="Material"></label>
             <label class="form-field" for="rfqQuantity"><span>Quantity</span><input id="rfqQuantity" type="number" min="0.001" step="0.001" required value="1" placeholder="Quantity"></label>
             <label class="form-field" for="rfqApplication"><span>Application</span><input id="rfqApplication" placeholder="Application"></label>
-          </div>
-        </div>
+            <button type="submit" hidden>Save RFQ</button>
+          </form>
+        </template>
 
         <div class="card table-wrap">
-          <div class="section-head"><h3>RFQ Register</h3><label class="privacy-check"><input id="rfqArchivedFilter" type="checkbox" onchange="loadRFQs()"> Show archived RFQs</label><button class="secondary-btn" type="button" onclick="return loadRFQs()">Refresh</button></div>
+          <div class="register-list-heading">
+            <h3>RFQ Register</h3>
+            <div class="register-list-actions">
+              <label class="privacy-check"><input id="rfqArchivedFilter" type="checkbox" onchange="loadRFQs()"> Show archived RFQs</label>
+              <button class="secondary-btn" type="button" onclick="return loadRFQs()" data-vv-action-icon="refresh" aria-label="Refresh RFQs">Refresh</button>
+            </div>
+          </div>
           <table>
             <thead>
               <tr>
@@ -390,14 +396,12 @@
 
       <!-- INVOICES -->
       <section id="invoiceSection" class="page-section hidden-section">
-        <div class="invoice-register-header">
-          <div>
-            <h2>Invoice register</h2>
-          </div>
-          <div class="invoice-register-actions vv-action-toolbar">
-            <button onclick="return openCustomerStatementDialog()" data-vv-action-icon="document" class="secondary-btn">Customer Statement</button>
-            <button onclick="return manualCreateInvoice()" data-vv-action-icon="link" class="secondary-btn">Create From RFQ</button>
-            <button onclick="return openManualInvoiceDialog()" data-vv-action-icon="add" class="primary-btn">Manual Invoice</button>
+        <div class="invoice-register-header register-heading">
+          <h2>Invoice register</h2>
+          <div class="invoice-register-actions register-list-actions">
+            <button type="button" onclick="return openCustomerStatementDialog()" data-vv-action-icon="document" class="secondary-btn">Customer Statement</button>
+            <button type="button" onclick="return manualCreateInvoice()" data-vv-action-icon="link" data-permission="invoices_input" class="secondary-btn hidden-section">Create From RFQ</button>
+            <button type="button" onclick="return openManualInvoiceDialog()" data-vv-action-text data-permission="invoices_input" class="primary-btn hidden-section">New Invoice</button>
           </div>
         </div>
 
@@ -508,19 +512,19 @@
 
       <!-- STOCK INPUT -->
       <section id="stockSection" class="page-section hidden-section">
-        <div class="section-head">
+        <div class="section-head register-heading">
           <div>
             <h2>Stock In</h2>
             <p>Home &bull; Inventory &bull; Stock</p>
           </div>
-          <button onclick="return openStockDialog()" class="primary-btn">Add Stock</button>
-        </div>
-
-        <div class="stock-toolbar">
-          <input id="stockSearch" placeholder="Search stock" oninput="loadStock()" />
+          <button type="button" onclick="return openStockDialog()" data-vv-action-text class="primary-btn">Add Stock</button>
         </div>
 
         <div class="card table-wrap stock-table-card">
+          <div class="stock-toolbar register-list-actions">
+            <label class="register-sr-only" for="stockSearch">Search stock batches</label>
+            <input id="stockSearch" type="search" placeholder="Search stock batches" oninput="loadStock()" />
+          </div>
           <table>
             <thead>
               <tr>
@@ -544,12 +548,12 @@
 
       <!-- STOCK USAGE -->
       <section id="stockUsageSection" class="page-section hidden-section">
-        <div class="section-head">
+        <div class="section-head register-heading">
           <div>
             <h2>Stock Out</h2>
             <p>Sold, issued, or allocated parts from available stock</p>
           </div>
-          <button onclick="return openIssueStockDialog()" class="primary-btn">Minus Stock</button>
+          <button type="button" onclick="return openIssueStockDialog()" data-vv-action-text class="primary-btn">Minus Stock</button>
         </div>
 
         <div class="card table-wrap stock-table-card">
@@ -576,12 +580,12 @@
 
       <!-- RAW MATERIAL -->
       <section id="rawMaterialSection" class="page-section hidden-section">
-        <div class="section-head">
+        <div class="section-head register-heading">
           <div>
             <h2>Raw Material Control</h2>
             <p>Material on hand, reorder levels, and total worth</p>
           </div>
-          <button onclick="return openMaterialDialog('raw_material')" class="primary-btn">Add Raw Material</button>
+          <button type="button" onclick="return openMaterialDialog('raw_material')" data-vv-action-text class="primary-btn">Add Raw Material</button>
         </div>
         <div class="metric-grid">
           <div class="card"><h3>Raw Material Value</h3><p><strong id="rawMaterialValue">$0.00</strong></p></div>
@@ -609,12 +613,12 @@
 
       <!-- PACKAGING -->
       <section id="packagingSection" class="page-section hidden-section">
-        <div class="section-head">
+        <div class="section-head register-heading">
           <div>
             <h2>Packaging Control</h2>
             <p>Boxes, inserts, bags, labels, and remaining value</p>
           </div>
-          <button onclick="return openMaterialDialog('packaging')" class="primary-btn">Add Packaging</button>
+          <button type="button" onclick="return openMaterialDialog('packaging')" data-vv-action-text class="primary-btn">Add Packaging</button>
         </div>
         <div class="metric-grid">
           <div class="card"><h3>Packaging Value</h3><p><strong id="packagingValue">$0.00</strong></p></div>
@@ -953,9 +957,9 @@
       </section>
 
       <!-- STAFF -->      <section id="staffSection" class="page-section hidden-section">
-        <div class="section-head">
+        <div class="section-head register-heading">
           <h2>Staff Management</h2>
-          <button onclick="return openAddStaff()" class="primary-btn">Add Staff</button>
+          <button type="button" onclick="return openAddStaff()" data-vv-action-text class="primary-btn">Add Staff</button>
         </div>
         <div class="card admin-workhub-control">
           <div class="admin-workhub-head">
@@ -1503,18 +1507,6 @@
               <button class="system-action" onclick="return openSystemPage('/privacy')">
                 <strong>Privacy Policy</strong>
                 <span>View the customer privacy policy.</span>
-              </button>
-              <button class="system-action" onclick="return downloadCsv('users')">
-                <strong>Export Staff</strong>
-                <span>Download staff and access data as a PDF report.</span>
-              </button>
-              <button class="system-action" onclick="return downloadCsv('stock')">
-                <strong>Export Stock</strong>
-                <span>Download stock batch data as a PDF report.</span>
-              </button>
-              <button class="system-action" onclick="return downloadCsv('invoices')">
-                <strong>Export Invoices</strong>
-                <span>Download invoice register data as a PDF report.</span>
               </button>
               <button class="system-action" onclick="return downloadCsv('competitors')">
                 <strong>Export Competitors</strong>

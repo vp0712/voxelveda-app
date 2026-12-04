@@ -2,7 +2,6 @@ const crypto = require('crypto');
 const pool = require('../config/db');
 const { ensureSecurityOperationsSchema } = require('../services/securityOperationsSchema');
 const { transitionAccount } = require('../services/userSecurityService');
-const { issueToken } = require('../services/authActionTokenService');
 const { queueSecurityLink } = require('../services/securityEmailService');
 const { logSecurityEvent } = require('../services/sessionService');
 const { logAudit } = require('../services/auditService');
@@ -140,10 +139,10 @@ exports.prepareRecovery = async (req, res, next) => {
     const reason = text(req.body.reason, 1000);
     if (!targetUserId || reason.length < 5) return res.status(400).json({ message: 'Target user and recovery reason are required' });
     const target = await assertTargetAuthority(req, targetUserId);
-    await transitionAccount({ actorId: req.user.id, targetUserId, state: 'PASSWORD_RESET_REQUIRED', reason, req });
-    const token = await issueToken({ userId: targetUserId, type: 'PASSWORD_RESET', minutes: 30, createdBy: req.user.id });
+    const recovery = await transitionAccount({ actorId: req.user.id, targetUserId, state: 'PASSWORD_RESET_REQUIRED', reason, req,
+      issueRecoveryLink: true, expectedTargetRole: target.role });
     let delivered = true;
-    try { await queueSecurityLink({ user: target, token, type: 'PASSWORD_RESET', createdBy: req.user.id }); }
+    try { await queueSecurityLink({ user: recovery.before, token: recovery.resetToken, type: 'PASSWORD_RESET', createdBy: req.user.id }); }
     catch (error) { delivered = false; console.error('Incident recovery email delivery failed:', error.message); }
     await addIncidentAction({ incidentId: incident.id, actionType: 'RECOVERY_INITIATED', actorId: req.user.id, targetUserId, reason, result: delivered ? 'SUCCESS' : 'PARTIAL', req, metadata: { delivery_queued: delivered } });
     await logSecurityEvent({ actorId: req.user.id, targetUserId, eventType: 'INCIDENT_RECOVERY_INITIATED', result: delivered ? 'SUCCESS' : 'PARTIAL', req, metadata: { incident_id: incident.id } });
@@ -187,8 +186,8 @@ exports.revokeOrganisationSessions = async (req, res, next) => {
     }
     connection = await pool.getConnection();
     await connection.beginTransaction();
-    const [revoked] = await connection.query("UPDATE auth_sessions SET revoked_at = COALESCE(revoked_at, NOW()), revoke_reason = COALESCE(revoke_reason, 'ORGANISATION_SECURITY_EVENT') WHERE revoked_at IS NULL");
     await connection.query('UPDATE users SET session_version = session_version + 1 WHERE active = 1 AND deleted_at IS NULL');
+    const [revoked] = await connection.query("UPDATE auth_sessions SET revoked_at = COALESCE(revoked_at, NOW()), revoke_reason = COALESCE(revoke_reason, 'ORGANISATION_SECURITY_EVENT') WHERE revoked_at IS NULL");
     await addIncidentAction({ incidentId: incident.id, actionType: 'ORGANISATION_SESSIONS_REVOKED', actorId: req.user.id, reason, req, metadata: { sessions_revoked: revoked.affectedRows }, connection });
     await connection.query("UPDATE security_incidents SET status = 'CONTAINED', contained_at = COALESCE(contained_at, NOW()) WHERE id = ?", [incident.id]);
     await connection.commit();

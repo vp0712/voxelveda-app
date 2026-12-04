@@ -91,7 +91,7 @@ function notificationKind(row) {
 // on a role name or a notification recipient to grant access to another record.
 function visibleNotificationWhere(user,{alias='notifications',respectPreferences=true,allowInventory=true}={}) {
   const {hasPermission,hasAnyPermission}=require('./authorizationService');
-  const {customerScoped,customerEmail}=require('./customerRecordScope');
+  const {customerScoped,customerEmail,customerScope}=require('./customerRecordScope');
   const actor=Number(user?.id);if(!Number.isSafeInteger(actor) || actor<1)throw Object.assign(new Error('Authentication required'),{status:401});
   if(!/^[a-z_]+$/i.test(alias))throw new Error('Invalid notification query alias');
   const n=alias,rawModule=`UPPER(COALESCE(${n}.linked_module,''))`,rawUrl=`LOWER(COALESCE(${n}.action_url,''))`,params=[actor];
@@ -123,7 +123,8 @@ function visibleNotificationWhere(user,{alias='notifications',respectPreferences
     clauses.push(`(${module} NOT IN (${modules})${enabled?` OR (${scope || '1=1'})`:''})`);if(enabled)params.push(...scopeParams);
   }
   const finance=hasPermission(user,'VIEW_FINANCE') && (!customerScoped(user) || Boolean(customerEmail(user)));
-  rule(['INVOICE','INVOICES','FINANCE'],finance,customerScoped(user)?`(${linkedId} IS NULL OR EXISTS (SELECT 1 FROM invoices ni WHERE ni.id=${linkedId} AND LOWER(TRIM(ni.customer_email))=?))`:'',[customerEmail(user)].filter(()=>customerScoped(user)));
+  const invoiceScope=customerScope(user,'ni.customer_email');
+  rule(['INVOICE','INVOICES','FINANCE'],finance,customerScoped(user)?`(${linkedId} IS NULL OR EXISTS (SELECT 1 FROM invoices ni WHERE ni.id=${linkedId}${invoiceScope.sql}))`:'',invoiceScope.params);
   rule(['EXPENSE','EXPENSES'],finance && !customerScoped(user));
   rule(['INVENTORY'],allowInventory && canReceiveInventoryAlerts(user),inventoryNoticeScope(n));
   const jobsAll=hasPermission(user,'MANAGE_JOBS'),jobsTeam=hasPermission(user,'MANAGE_TEAM_JOBS'),jobsOwn=hasPermission(user,'VIEW_OWN_JOBS');
@@ -144,7 +145,8 @@ function visibleNotificationWhere(user,{alias='notifications',respectPreferences
   rule(['PROCUREMENT','PURCHASE_ORDER','PURCHASE_ORDERS','PURCHASE_REQUISITION'],hasPermission(user,'VIEW_PROCUREMENT'),hasPermission(user,'MANAGE_PROCUREMENT_RECORDS')?'':`(${linkedId} IS NULL OR ${linkedId} NOT REGEXP '^[a-fA-F0-9]{8}-' OR EXISTS (SELECT 1 FROM procurement_records pr WHERE pr.id=${linkedText} AND pr.owner_user_id=?))`,hasPermission(user,'MANAGE_PROCUREMENT_RECORDS')?[]:[actor]);
   rule(['STAFF_MESSAGES','STAFF_WORK_REQUESTS'],jobsAll);
   rule(['QMS','QUALITY'],hasAnyPermission(user,['VIEW_QMS','VIEW_COMPLIANCE']));
-  rule(['RFQ','RFQS','QUOTATION','QUOTATIONS'],hasPermission(user,'VIEW_RFQS'),customerScoped(user)?`(${linkedId} IS NULL OR EXISTS (SELECT 1 FROM rfqs nr WHERE nr.id=${linkedId} AND LOWER(TRIM(nr.email))=?))`:'',customerScoped(user)?[customerEmail(user)]:[]);
+  const rfqScope=customerScope(user,'nr.email');
+  rule(['RFQ','RFQS','QUOTATION','QUOTATIONS'],hasPermission(user,'VIEW_RFQS'),customerScoped(user)?`(${linkedId} IS NULL OR EXISTS (SELECT 1 FROM rfqs nr WHERE nr.id=${linkedId}${rfqScope.sql}))`:'',rfqScope.params);
   return {sql:clauses.join(' AND '),params};
 }
 function recordId(row) {

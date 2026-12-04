@@ -125,7 +125,7 @@ async function documentIsolation() {
   }
   assert.equal(queries.length, 0, 'Known expense documents are denied before any record read');
   assert.equal(await service.mayViewDocument({ id: 801, role: 'finance_user' }, { module: 'expense', owner_user_id: 999 }, pool), true, 'Internal invoice/expense authority is preserved');
-  const client = { id: 701, role: 'customer', email: 'one-client@example.invalid', permissions: ['VIEW_FINANCE', 'VIEW_QMS'] };
+  const client = { id: 701, role: 'customer', email: 'one-client@example.invalid', customerIdentity: { customerId: 1701, email: 'one-client@example.invalid' }, permissions: ['VIEW_FINANCE', 'VIEW_QMS'] };
   assert.equal(await service.mayViewDocument(client, { module: 'invoice', record_id: 901, owner_user_id: 999 }, pool), true, 'The intended own invoice remains accessible');
   assert.equal(await service.mayViewDocument(client, { module: 'invoice', record_id: 902, owner_user_id: 701 }, pool), false, 'A foreign invoice remains inaccessible even with a misleading owner');
   assert.equal(await service.mayViewDocument(client, { module: 'qms', owner_user_id: 999 }, pool), true, 'Explicit original QMS authority is not blanket-disabled');
@@ -176,6 +176,12 @@ async function main() {
   }
   // Internal roles keep their existing permission projections and original totals.
   const internal = loadController();
+  const schemaStatements = [];
+  const temporarilyOffline = { query: async () => { throw Object.assign(new Error('Fixture database unavailable'), { code: 'FIXTURE_DATABASE_OFFLINE' }); } };
+  await assert.rejects(internal.controller.ensureDashboardTables(temporarilyOffline), { code: 'FIXTURE_DATABASE_OFFLINE' });
+  await internal.controller.ensureDashboardTables({ query: async sql => schemaStatements.push(sql) });
+  assert.equal(schemaStatements.length, 4, 'The startup check succeeds on a later database attempt');
+  assert(schemaStatements.every(sql => /^SELECT\b/i.test(sql)));
   for (const role of ['super_admin', 'admin', 'finance_admin', 'finance_user', 'accountant', 'hr', 'manager', 'supervisor', 'sales', 'production', 'staff']) {
     const user = { id: 801, role, permissions: [] }, res = await invoke(internal, user);
     assert.equal(res.code, 200, role + ' company dashboard contract is preserved');
@@ -188,6 +194,7 @@ async function main() {
     if (!canRfq) assert.deepEqual(JSON.parse(JSON.stringify(res.body.rfqs)), {});
     if (!canFinance) for (const field of ['invoices', 'finance', 'supplier_payables']) assert.deepEqual(JSON.parse(JSON.stringify(res.body[field])), {});
   }
+  assert(internal.queries.every(({ sql }) => /^SELECT\b/i.test(sql.trim())), 'Dashboard entry reads the already initialized schema');
   const explicit = await invoke(internal, { id: 802, role: 'staff', permissions: ['VIEW_RFQS', 'VIEW_FINANCE'] });
   assert.equal(explicit.body.rfqs.total_rfqs, 37, 'Existing explicit internal commercial authority is preserved');
   assert.equal(explicit.body.finance.revenue, '123456.78');

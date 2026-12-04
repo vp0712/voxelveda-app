@@ -10,7 +10,7 @@ const { logSecurityEvent } = require('./sessionService');
 const { isStepUpFresh, stepUpTtlMinutes } = require('./stepUpService');
 const { documentModuleAvailable } = require('./applicationRetirement');
 const { validatePdf, safePdfFilename, storedDocumentArtifact } = require('./documentPdfService');
-const { customerScoped, ownsCustomerRecord } = require('./customerRecordScope');
+const { customerScoped, ownsCustomerRecord, findRfqRecord } = require('./customerRecordScope');
 
 const UPLOAD_ROOT = path.resolve(__dirname, '..', 'uploads');
 const CLASSIFICATIONS = new Set(['PUBLIC', 'INTERNAL', 'CONFIDENTIAL', 'RESTRICTED']);
@@ -69,10 +69,9 @@ async function mayViewDocument(user,document,db=pool){
     if (!hasPermission(user, invoiceModule ? 'VIEW_FINANCE' : 'VIEW_RFQS')) return false;
     const id = Number(document.record_id);
     if (!Number.isSafeInteger(id) || id < 1) return false;
-    const [[record]] = invoiceModule
-      ? await db.query('SELECT customer_email FROM invoices WHERE id=? AND IFNULL(deleted,0)=0 LIMIT 1', [id])
-      : await db.query('SELECT email FROM rfqs WHERE id=? AND IFNULL(deleted,0)=0 LIMIT 1', [id]);
-    return Boolean(record && ownsCustomerRecord(user, invoiceModule ? record.customer_email : record.email));
+    if (!invoiceModule) return Boolean(await findRfqRecord(db, user, id));
+    const [[record]] = await db.query('SELECT customer_email FROM invoices WHERE id=? AND IFNULL(deleted,0)=0 LIMIT 1', [id]);
+    return Boolean(record && ownsCustomerRecord(user, record.customer_email));
   }
   const ownsDocument=Number(document.owner_user_id)>0 && Number(document.owner_user_id)===Number(user.id);
   if(ownsDocument)return true;
@@ -98,7 +97,7 @@ async function mayViewDocument(user,document,db=pool){
   return false;
 }
 
-async function registerDocument({ module, recordType, recordId, ownerUserId, uploadedBy, file, classification = 'CONFIDENTIAL' }) {
+async function registerDocument({ module, recordType, recordId, ownerUserId, uploadedBy, file, classification = 'CONFIDENTIAL', authorizeWrite }) {
   requireAvailableDocumentModule(module);
   const normalizedModule = String(module).toLowerCase();
   await ensureSecurityOperationsSchema();
@@ -113,15 +112,24 @@ async function registerDocument({ module, recordType, recordId, ownerUserId, upl
   const scanStatus = scanStatusForFile(file);
   let storagePath = safePath;
   let objectKey = null;
+  const db = authorizeWrite ? await pool.getConnection() : pool;
+  let commitAttempted = false;
+  let failure;
 
   try {
+    if (authorizeWrite) {
+      await db.beginTransaction();
+      // Recheck the source under its row lock after receiving and scanning the
+      // file. Keep that lock until the attachment reference is committed.
+      await authorizeWrite(db);
+    }
     if (objectStorageDocumentsEnabled()) {
       objectKey = documentObjectKey(id, file);
       await putObject(objectKey, body, file.mimetype || 'application/octet-stream');
       storagePath = storageUri(objectKey);
     }
 
-    await pool.query(
+    await db.query(
       `INSERT INTO secure_documents
        (id, module, record_type, record_id, owner_user_id, uploaded_by, original_name, stored_name,
         storage_path, mime_type, size_bytes, content_sha256, classification, access_policy, scan_status)
@@ -130,13 +138,39 @@ async function registerDocument({ module, recordType, recordId, ownerUserId, upl
         file.filename, storagePath, file.mimetype, Number(file.size || body.length), contentSha256, normalClassification,
         ACCESS_POLICIES[normalClassification], scanStatus]
     );
+    if (authorizeWrite) {
+      commitAttempted = true;
+      await db.commit();
+    }
   } catch (error) {
-    if (objectKey) await deleteObject(objectKey).catch(() => {});
-    throw error;
+    failure = error;
+    if (authorizeWrite) await db.rollback().catch(() => {});
+  } finally {
+    if (authorizeWrite) db.release();
+  }
+
+  if (failure) {
+    // A lost commit acknowledgement can leave a valid immutable reference.
+    // Check it after releasing the transaction before deleting its bytes.
+    const check = commitAttempted && await pool.query('SELECT id FROM secure_documents WHERE id=? FOR SHARE', [id]).catch(() => null);
+    if (check === null) {
+      failure.preserveUpload = true;
+      throw failure;
+    }
+    if (!check || !check[0].length) {
+      if (objectKey) await deleteObject(objectKey).catch(() => {});
+      throw failure;
+    }
   }
 
   if (objectKey) await fs.promises.unlink(safePath).catch(() => {});
-  if (scanStatus === 'PENDING_SCAN') await queueDocumentScan(id, uploadedBy);
+  if (scanStatus === 'PENDING_SCAN') {
+    try { await queueDocumentScan(id, uploadedBy); }
+    catch (error) {
+      if (authorizeWrite) error.preserveUpload = true;
+      throw error;
+    }
+  }
   return {
     id,
     classification: normalClassification,
