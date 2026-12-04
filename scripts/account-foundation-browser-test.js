@@ -15,6 +15,9 @@ app.get('/api/device-notices/installation',(_req,res)=>res.json({registered:fals
 app.post('/api/device-notices/installation/account',(_req,res)=>res.json({eligible:false,registered:false}));
 app.get('/api/auth/mfa/status',(req,res)=>res.json({enabled:false,required:false,recovery_codes_remaining:0,assurance_level:1}));
 app.get('/api/auth/sessions',(req,res)=>res.json({sessions:[{id:1,current:true,user_agent:'Local browser fixture',last_seen_at:'2026-10-09T12:00:00Z'}]}));
+app.get('/api/auth/google/configuration',(_req,res)=>res.json({sign_in_available:false,signup_available:false}));
+app.get('/api/auth/google/connection',(_req,res)=>res.json({linked:false,link_available:false}));
+app.get('/api/auth/customer-email',(_req,res)=>res.json({customer_account:true,email_verified:false,customer_id:null}));
 app.post('/api/auth/logout',(req,res)=>res.json({message:'Signed out'}));
 for(const [route,file] of Object.entries({'/dashboard':'workspace.html','/profile':'profile.html','/security':'security.html','/':'index.html','/login':'login.html','/register':'register.html','/forgot-password':'forgot-password.html','/reset-password':'reset-password.html','/support':'support.html'})) app.get(route,(req,res)=>res.type('html').send(injectGlobalBrand(fs.readFileSync(path.join(project,'public',file),'utf8'))));
 app.use(express.static(path.join(project,'public')));
@@ -45,6 +48,7 @@ app.use(express.static(path.join(project,'public')));
    if(view.name==='phone'||view.name==='desktop')await page.screenshot({path:path.join(out,'local-profile-'+view.name+'.png'),fullPage:true});
    await page.getByRole('link',{name:'← Workspace'}).click();await page.getByRole('heading',{name:'Welcome, Ana Fixture'}).waitFor();
    await page.getByRole('link',{name:'Open security settings'}).click();await page.waitForURL('**/security');await page.getByText('Not enabled — strongly recommended.').waitFor();
+   await page.locator('#customerEmailVerification').waitFor({state:'visible'});
    await inspectLayout('security');
    if(view.name==='phone'||view.name==='desktop')await page.screenshot({path:path.join(out,'local-security-'+view.name+'.png'),fullPage:true});
    await page.getByRole('link',{name:'Return to workspace'}).click();await page.getByRole('heading',{name:'Welcome, Ana Fixture'}).waitFor();
@@ -55,7 +59,7 @@ app.use(express.static(path.join(project,'public')));
    }
    assert.deepEqual(errors,[]);
    assert.deepEqual(assetFailures,[],'All retained scripts, styles, images and fonts load successfully');
-   assert.ok(apiCalls.every(api=>['/api/auth/me','/api/profile','/api/auth/mfa/status','/api/auth/sessions','/api/notifications/preferences',
+   assert.ok(apiCalls.every(api=>['/api/auth/me','/api/profile','/api/auth/mfa/status','/api/auth/sessions','/api/auth/google/connection','/api/auth/customer-email','/api/notifications/preferences',
     '/api/device-notices/configuration','/api/device-notices/installation','/api/device-notices/installation/account'].includes(api)),
     'Only retained account and own notification-settings APIs are called');
    const publicLayouts=[];

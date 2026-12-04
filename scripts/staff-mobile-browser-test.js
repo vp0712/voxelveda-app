@@ -146,6 +146,7 @@ async function makeServer(publicDirectory, photo, configure) {
   app.post('/api/device-notices/installation/account', (_req, res) => res.json({ eligible: false, registered: false }));
   app.get('/api/ai-team/status', (_req, res) => res.json({ eligible: false }));
   app.get('/api/auth/me', authController.me);
+  app.get('/api/auth/google/connection', (_req, res) => res.json({ linked: false, link_available: false }));
   app.get('/api/profile', (req, res) => {
     const user = identities.get(Number(req.user.id));
     const hasPhoto = state.photo && user.id === 9401;

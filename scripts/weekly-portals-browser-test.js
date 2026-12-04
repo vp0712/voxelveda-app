@@ -8,7 +8,13 @@ const root=path.resolve(__dirname,'..'),out=process.env.UI_PROOF_DIR||'/tmp/voxe
 const baseline='129708ab1d8d6d20fc98c3e3b2f20ece5c925fb1',before=fs.mkdtempSync(path.join(os.tmpdir(),'vv-weekly-before-'));
 execFileSync('git',['archive',baseline,'public','--output='+path.join(before,'source.tar')],{cwd:root});execFileSync('tar',['-xf',path.join(before,'source.tar'),'-C',before]);
 const roles=['staff','hr','manager','supervisor','production','sales','admin','super_admin','finance_admin','finance_user','accountant','viewer','view_only','client','customer'];
-for(const [i,role]of roles.entries())fixtures.identities.set(9500+i,{id:9500+i,name:'Synthetic '+role+' with a long authorised display name',username:'fixture.'+role,email:role+'@example.invalid',role,active:1,account_status:'ACTIVE',session_version:1,mfa_enabled:['admin','super_admin'].includes(role)?1:0,permissions:['viewer','view_only','client','customer'].includes(role)?['VIEW_RFQS','VIEW_FINANCE']:[]});
+for(const [i,role] of roles.entries()) {
+ const id=9500+i,email=role+'@example.invalid';
+ const customer=['viewer','view_only','client','customer'].includes(role);
+ fixtures.identities.set(id,{id,name:'Synthetic '+role+' with a long authorised display name',username:'fixture.'+role,email,role,
+  active:1,account_status:'ACTIVE',session_version:1,mfa_enabled:['admin','super_admin'].includes(role)?1:0,
+  permissions:customer?['VIEW_RFQS','VIEW_FINANCE']:[],...(customer?{customerIdentity:{customerId:19500+i,email}}:{})});
+}
 function token(id){const value=jwt.sign({id},process.env.JWT_SECRET,{expiresIn:'1h',jwtid:crypto.randomUUID()});fixtures.sessions.set(crypto.createHash('sha256').update(value).digest('hex'),{id:'weekly-fixture-'+id,user_id:id,session_version:1,assurance_level:2});return value;}
 let failed=true,weeklyFailed=false,htmlOnlyReady=false,loads=0;const optionalPdfRequests=[];const editWrites=[],retiredWrites=[],editPosts=[],editReceipts=new Map();let reviewedStatus='FINAL',reviewedHours=8,reviewVersion=2,attendanceRevision=1,lastEditRequestId=null;
 let workedRow={id:161,user_id:9401,work_date:'2026-10-12',allocated_work_date:'2026-10-12',clock_in:'2026-10-11T22:00:00Z',clock_out:'2026-10-12T06:00:00Z',clock_in_utc_text:'2026-10-11 22:00:00',clock_out_utc_text:'2026-10-12 06:00:00',timestamp_basis:'UTC',clock_out_timestamp_basis:'UTC',recorded_timezone:'Australia/Sydney',break_minutes:0,total_minutes:480,total_hours:8,verified_worked_minutes:480,verification_status:'VERIFIED',revision:1,notes:'Synthetic source shift'};

@@ -17,6 +17,14 @@ function functions(dir){
  const names=['renderCharts','renderSupplierPayables','renderSupplierCategoryFlows','renderExpenseCharts','formatMoney','escapeHtml','isMobileShellViewport','toggleMobileMenu'];
  return names.map(name=>{const start=source.indexOf('function '+name+'(');assert(start>=0);const end=source.indexOf('\nfunction ',start+1);return source.slice(start,end<0?source.length:end);}).join('\n');
 }
+function dashboardAggregation(source){
+ const start=source.indexOf('exports.getDashboardStats = ');
+ const end=source.indexOf('\n  } catch (error)',start);
+ assert(start>=0&&end>start,'The dashboard aggregation handler is present');
+ // The historical handler initialized schema on first use. Compare the
+ // complete authority, queries and response without that startup call.
+ return source.slice(start,end).replace(/^    await ensureDashboardTables\(\);\r?\n/m,'');
+}
 const fixture={
  dashboard:{rfqs:{total_rfqs:16,statuses:[{status:'pending',count:7},{status:'approved',count:5},{status:'closed',count:4}]},invoices:{statuses:[{status:'draft',count:3},{status:'sent',count:8},{status:'paid',count:5}]},finance:{financial_year:'2026–27',currency:'AUD',basis:'Issued invoices and recorded bills',revenue:17300,expenses:9800,net_result:7500,months:[{month_key:'2026-07',revenue:6000,expenses:3500},{month_key:'2026-08',revenue:4800,expenses:2800},{month_key:'2026-09',revenue:6500,expenses:3500}]}},
  payables:{financial_year:'2026–27',pending_value:2400,paid_value:7400,overdue_value:700,supplier_count:5,pending_count:3,next_payment:{balance_due:900},categories:[{category:'Materials',paid_value:4200,pending_value:1400,bill_count:4},{category:'Packaging',paid_value:1600,pending_value:800,bill_count:3},{category:'Operating supplies',paid_value:1600,pending_value:200,bill_count:2}],upcoming:[],suppliers:[]},
@@ -143,8 +151,8 @@ async function interactions(page){
   assert.deepEqual(after.charts.map(({size,...c})=>c),before.charts.map(({size,...c})=>c),'Preserve all chart data, order, scales, units, legend, tooltip and rows');
   for(let i=0;i<before.charts.length;i++){assert.equal(after.charts[i].size.height,before.charts[i].size.height,'Preserve chart frame height '+before.charts[i].id);const ratio=after.charts[i].size.width/before.charts[i].size.width;assert(ratio>0.75&&ratio<1.25,'Only modest responsive width change '+before.charts[i].id);if(exactCurrentFrames)assert(Math.abs(after.charts[i].size.width-before.charts[i].size.width)<0.001,'Preserve current approved chart frame width '+before.charts[i].id);}
  }
- const sourceFiles=['controllers/dashboardController.js','controllers/expenseController.js'];
- const calculation_sources=Object.fromEntries(sourceFiles.map(file=>[file,{before:hash(fs.readFileSync(path.join(baseline,'..',file))),after:hash(fs.readFileSync(path.join(root,file)))}]));
+ const sourceFiles={'controllers/dashboardController.js':dashboardAggregation,'controllers/expenseController.js':source=>source};
+ const calculation_sources=Object.fromEntries(Object.entries(sourceFiles).map(([file,select])=>[file,{before:hash(select(fs.readFileSync(path.join(baseline,'..',file),'utf8'))),after:hash(select(fs.readFileSync(path.join(root,file),'utf8')))}]));
  for(const [file,pair] of Object.entries(calculation_sources))assert.equal(pair.before,pair.after,'Server chart source and aggregation unchanged '+file);
  const proof={calculation_sources,scope:'Isolated current production chart functions, markup and shared browser assets; deterministic synthetic records; no private live account data; rotation, actual retained drawer function, hidden-panel navigation, persisted pageshow handler and real refresh. Physical-device or actual background-tab restoration is not established by these browser fixtures.',baseline:baselineCommit,exact_current_frames:exactCurrentFrames,fixture_sha256:hash(JSON.stringify(fixture)),function_source:{before:hash(functions(baseline)),after:hash(functions(current))},renderer:{before:hash(fs.readFileSync(path.join(baseline,'workspace-charts.js'))),after:hash(fs.readFileSync(path.join(current,'workspace-charts.js')))},results};
  assert.equal(proof.function_source.after,proof.function_source.before,'Original chart calculations and actions unchanged');assert.equal(proof.renderer.after,proof.renderer.before,'Original shared chart renderer unchanged');
