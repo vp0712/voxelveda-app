@@ -15,9 +15,28 @@ fixture.identities.set(9410,{id:9410,name:'Synthetic Android Admin',username:'sy
 fixture.setNativeQuery(async(sql,params)=>{
  if(/FROM users/.test(sql)&&/LOWER\(email\)/.test(sql))return [[...fixture.identities.values()].filter(u=>u.email===params[0]),[]];
  if(/^UPDATE users/.test(sql))return [{affectedRows:1},[]];
- if(/^INSERT INTO mfa_login_challenges/.test(sql)){challenges.set(params[2],{id:params[0],user_id:params[1],challenge_type:params[3],attempts:0,used_at:null,expires:Date.now()+300000});return [{affectedRows:1},[]];}
- if(/FROM mfa_login_challenges/.test(sql)){const row=challenges.get(params[0]);return [[row].filter(r=>r&&!r.used_at&&r.expires>Date.now()),[]];}
- if(/^UPDATE mfa_login_challenges/.test(sql)){for(const row of challenges.values())if(/WHERE user_id/.test(sql)?row.user_id===params[0]:row.id===params[0]){if(/attempts/.test(sql))row.attempts++;else row.used_at=new Date();}return [{affectedRows:1},[]];}
+ if(/^INSERT INTO mfa_login_challenges/.test(sql)){
+  const [id,user_id,hash,challenge_type,issued_session_version,lifetime]=params;
+  challenges.set(hash,{id,user_id,challenge_type,issued_session_version,attempts:0,used_at:null,expires:Date.now()+Number(lifetime)*1000});
+  return [{affectedRows:1},[]];
+ }
+ if(/FROM mfa_login_challenges/.test(sql)){
+  const [hash,userOrType,lockedType]=params, row=challenges.get(hash);
+  const matches=row&&(lockedType===undefined||row.user_id===userOrType)&&row.challenge_type===(lockedType??userOrType)&&
+    !row.used_at&&row.expires>Date.now()&&row.attempts<5;
+  return [matches?[row]:[],[]];
+ }
+ if(/^UPDATE mfa_login_challenges/.test(sql)){
+  const rows=[...challenges.values()].filter(row=>/WHERE user_id/.test(sql)?row.user_id===params[0]:row.id===params[0]);
+  let affectedRows=0;
+  for(const row of rows){
+   if(/used_at IS NULL/.test(sql)&&row.used_at)continue;
+   if(/expires_at > NOW/.test(sql)&&row.expires<=Date.now())continue;
+   if(/SET attempts/.test(sql))row.attempts++;else row.used_at=new Date();
+   affectedRows++;
+  }
+  return [{affectedRows},[]];
+ }
  if(/FROM user_mfa_totp/.test(sql))return [[mfaRecord],[]];
  if(/^UPDATE user_mfa_totp SET last_used_step/.test(sql)){mfaRecord.last_used_step=params[0];return [{affectedRows:1},[]];}
  if(/FROM mfa_recovery_codes/.test(sql))return [[],[]];
