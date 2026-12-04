@@ -140,13 +140,13 @@ function samePermissions(left, right) {
   return JSON.stringify([...new Set(left)].sort()) === JSON.stringify([...new Set(right)].sort());
 }
 
-async function assertRoleAuthority(req, targetUserId, requestedRole) {
+async function assertRoleAuthority(req, targetUserId, requestedRole, db = pool) {
   if (requestedRole === 'super_admin' && !isSuperAdmin(req)) return 'Only a super administrator can grant that role';
   if (Number(req.user.id) === Number(targetUserId) && requestedRole && requestedRole !== req.user.role) {
     return 'You cannot change your own role';
   }
   if (targetUserId) {
-    const [[target]] = await pool.query('SELECT role FROM users WHERE id = ? AND deleted_at IS NULL LIMIT 1', [targetUserId]);
+    const [[target]] = await db.query('SELECT role FROM users WHERE id = ? AND deleted_at IS NULL LIMIT 1', [targetUserId]);
     if (normalizeRole(target?.role) === 'super_admin' && !isSuperAdmin(req)) return 'Only a super administrator can manage that account';
   }
   return null;
@@ -204,12 +204,15 @@ exports.createUser = async (req, res) => {
     await ensureSecurityGovernanceSchema();
     connection = await pool.getConnection();
     await connection.beginTransaction();
+    const customerIdentity = require('../services/customerIdentityService');
+    await customerIdentity.reserveAccountEmail(connection, email);
     const [result] = await connection.query(
       `INSERT INTO users
        (name, username, email, password, role, permissions, active, password_reset_required, department, manager_id, access_scope, timesheet_delivery_email)
        VALUES (?, ?, ?, ?, ?, ?, 0, 1, ?, ?, ?, ?)`,
       [name, username, email, disabledPassword, role, JSON.stringify(permissions), department, managerId, JSON.stringify(accessScope), timesheetDeliveryEmail]
     );
+    await customerIdentity.claimReservedAccountEmail(connection, email, result.insertId);
 
     await connection.query(
       "UPDATE users SET account_status = 'INVITED', user_uuid = COALESCE(user_uuid, UUID()), employee_number = COALESCE(employee_number, CONCAT('VV-', LPAD(id, 6, '0'))) WHERE id = ?",
@@ -238,7 +241,7 @@ exports.createUser = async (req, res) => {
       user_id: result.insertId
     });
   } catch (error) {
-    console.error('createUser error:', error);
+    console.error('createUser error:', error.code || error.name || 'UNKNOWN');
     res.status(error.statusCode || 500).json({
       message: error.statusCode ? error.message : 'Failed to create user',
       code: error.code,
@@ -362,50 +365,43 @@ exports.updateUserAccess = async (req, res) => {
       return res.status(400).json({ message: 'You cannot disable your own account' });
     }
 
-    const [[before]] = await pool.query(
-      'SELECT role, permissions, active, mfa_enabled, account_status FROM users WHERE id = ? AND deleted_at IS NULL LIMIT 1',
-      [userId]
-    );
-    if (!before) return res.status(404).json({ message: 'User not found' });
-    if (!existingRoleOrAssignable(role, before.role)) return res.status(400).json({ message: 'This role is not available for assignment.' });
-    const storedRole = role === normalizeRole(before.role) ? before.role : role;
-    const storedPermissions = preserveArchivedPermissions(before.permissions, permissions);
-    const accessDifference = permissionDifference(
-      [...new Set([...(ROLE_TEMPLATES[normalizeRole(before.role)] || []), ...parsePermissions(before.permissions)])],
-      [...new Set([...(ROLE_TEMPLATES[role] || []), ...permissions])]
-    );
-
-    const [result] = await pool.query(
-      `UPDATE users
-       SET role = ?, permissions = ?, active = ?
-       WHERE id = ? AND deleted_at IS NULL`,
-      [storedRole, JSON.stringify(storedPermissions), active ? 1 : 0, userId]
-    );
-
-    if (result.affectedRows === 0) {
-      return res.status(404).json({ message: 'User not found' });
-    }
-
-    await revokeUserSessions(userId, 'ACCESS_CHANGED');
-    if (!active) await revokeEveryCredential(pool, userId, 'ACCESS_DISABLED');
-    const nextAccountStatus = !active
-      ? 'DISABLED'
-      : (before.account_status === 'INVITED' ? 'INVITED' : (PRIVILEGED_MFA_ROLES.has(role) && Number(before.mfa_enabled) !== 1 ? 'MFA_SETUP_REQUIRED' : 'ACTIVE'));
-    await pool.query('UPDATE users SET session_version = session_version + 1, account_status = ? WHERE id = ?', [nextAccountStatus, userId]);
-    await logSecurityEvent({ actorId: req.user.id, targetUserId: userId, eventType: 'ROLE_OR_PERMISSION_CHANGED', req });
-    await logAudit(pool, {
-      actorId: req.user.id,
-      action: 'USER_ACCESS_CHANGED',
-      module: 'security',
-      recordType: 'user',
-      recordId: userId,
-      oldValue: { role: before.role, permissions: parsePermissions(before.permissions), active: Boolean(before.active) },
-      newValue: { role, permissions, active, reason },
-      ipAddress: req.ip,
-      userAgent: req.get('user-agent')
+    const { inSecurityTransaction, lockSecurityAccount, revokePendingProofs } = require('../services/accountSecurityProofService');
+    const updated = await inSecurityTransaction(async (db) => {
+      const before = await lockSecurityAccount(db, userId);
+      if (!before) return { status: 404, message: 'User not found' };
+      const currentAuthorityError = await assertRoleAuthority(req, userId, role, db);
+      if (currentAuthorityError) return { status: 403, message: currentAuthorityError };
+      if (!existingRoleOrAssignable(role, before.role)) return { status: 400, message: 'This role is not available for assignment.' };
+      if (active && before.security_compromised_at && Number(before.password_reset_required) === 1 && before.account_status !== 'PASSWORD_RESET_REQUIRED') {
+        return { status: 409, message: 'Complete controlled password recovery before enabling this account.' };
+      }
+      const storedRole = role === normalizeRole(before.role) ? before.role : role;
+      const storedPermissions = preserveArchivedPermissions(before.permissions, permissions);
+      const difference = permissionDifference(
+        [...new Set([...(ROLE_TEMPLATES[normalizeRole(before.role)] || []), ...parsePermissions(before.permissions)])],
+        [...new Set([...(ROLE_TEMPLATES[role] || []), ...permissions])]
+      );
+      const nextStatus = !active ? 'DISABLED' : ['INVITED', 'PASSWORD_RESET_REQUIRED'].includes(before.account_status)
+        ? before.account_status : (PRIVILEGED_MFA_ROLES.has(role) && Number(before.mfa_enabled) !== 1 ? 'MFA_SETUP_REQUIRED' : 'ACTIVE');
+      await db.query(`UPDATE users SET role = ?, permissions = ?, active = ? WHERE id = ? AND deleted_at IS NULL`,
+        [storedRole, JSON.stringify(storedPermissions), active && nextStatus !== 'INVITED' ? 1 : 0, userId]);
+      await db.query('UPDATE users SET session_version = session_version + 1, account_status = ? WHERE id = ?', [nextStatus, userId]);
+      if (active) {
+        await revokeUserSessions(userId, 'ACCESS_CHANGED', db);
+        await revokePendingProofs(db, userId);
+      } else await revokeEveryCredential(db, userId, 'ACCESS_DISABLED');
+      const { customerScoped } = require('../services/customerRecordScope');
+      if (customerScoped(before) && !customerScoped({ role })) await require('../services/customerIdentityService').invalidateCustomerMailbox(db, userId);
+      await logAudit(db, {
+        actorId: req.user.id, action: 'USER_ACCESS_CHANGED', module: 'security', recordType: 'user', recordId: userId,
+        oldValue: { role: before.role, permissions: parsePermissions(before.permissions), active: Boolean(before.active) },
+        newValue: { role, permissions, active, reason }, ipAddress: req.ip, userAgent: req.get('user-agent')
+      });
+      return { difference };
     });
-
-    res.json({ message: 'User access updated successfully', permission_difference: accessDifference });
+    if (updated.status) return res.status(updated.status).json({ message: updated.message });
+    await logSecurityEvent({ actorId: req.user.id, targetUserId: userId, eventType: 'ROLE_OR_PERMISSION_CHANGED', req });
+    res.json({ message: 'User access updated successfully', permission_difference: updated.difference });
   } catch (error) {
     console.error('updateUserAccess error:', error);
     res.status(error.statusCode || 500).json({
@@ -485,15 +481,22 @@ exports.revokeInvitation = async (req, res) => {
 
 exports.forceRevokeSessions = async (req, res) => {
   try {
+    await ensureSecuritySchema();
     const userId = Number(req.params.id);
     const reason = String(req.body.reason || '').trim().slice(0, 500);
     if (!userId || !reason) return res.status(400).json({ message: 'User and reason are required' });
-    const [[target]] = await pool.query('SELECT role FROM users WHERE id = ? AND deleted_at IS NULL LIMIT 1', [userId]);
-    if (!target) return res.status(404).json({ message: 'User not found' });
-    const authorityError = await assertRoleAuthority(req, userId, target.role);
-    if (authorityError) return res.status(403).json({ message: authorityError });
-    await revokeUserSessions(userId, 'ADMIN_REVOKED');
-    await pool.query('UPDATE users SET session_version = session_version + 1 WHERE id = ?', [userId]);
+    const { inSecurityTransaction, lockSecurityAccount, revokePendingProofs } = require('../services/accountSecurityProofService');
+    const failure = await inSecurityTransaction(async (db) => {
+      const target = await lockSecurityAccount(db, userId);
+      if (!target) return { status: 404, message: 'User not found' };
+      const authorityError = await assertRoleAuthority(req, userId, target.role, db);
+      if (authorityError) return { status: 403, message: authorityError };
+      await db.query('UPDATE users SET session_version = session_version + 1 WHERE id = ?', [userId]);
+      await revokeUserSessions(userId, 'ADMIN_REVOKED', db);
+      await revokePendingProofs(db, userId);
+      return null;
+    });
+    if (failure) return res.status(failure.status).json({ message: failure.message });
     await logSecurityEvent({ actorId: req.user.id, targetUserId: userId, eventType: 'SESSION_REVOKED', req, metadata: { reason } });
     return res.json({ message: 'All active sessions were revoked.' });
   } catch (error) {
@@ -615,6 +618,11 @@ exports.updateUser = async (req, res) => {
       return res.status(400).json({ message: 'Email or username is already used by another account' });
     }
 
+    const { customerScoped, normaliseEmail } = require('../services/customerRecordScope');
+    const customerIdentity = require('../services/customerIdentityService');
+    const mailboxChanged = normaliseEmail(before.email) !== email;
+    if (mailboxChanged) await customerIdentity.reserveAccountEmail(connection, email, userId);
+
     const [result] = await connection.query(
       `UPDATE users
        SET name = ?,
@@ -635,11 +643,18 @@ exports.updateUser = async (req, res) => {
       return res.status(404).json({ message: 'User not found' });
     }
 
+    if (mailboxChanged) {
+      await customerIdentity.claimReservedAccountEmail(connection, email, userId);
+      await customerIdentity.releaseReservedAccountEmail(connection, before.email, userId);
+    }
+    if ((mailboxChanged || !customerScoped({ role })) && (customerScoped(before) || customerScoped({ role }))) {
+      await customerIdentity.invalidateCustomerMailbox(connection, userId);
+    }
+
     await connection.query('UPDATE auth_sessions SET revoked_at = NOW(), revoke_reason = ? WHERE user_id = ? AND revoked_at IS NULL', ['ACCOUNT_CHANGED', userId]);
     if (!active) await revokeEveryCredential(connection, userId, 'ACCESS_DISABLED');
-    const nextAccountStatus = !active
-      ? 'DISABLED'
-      : (before.account_status === 'INVITED' ? 'INVITED' : (PRIVILEGED_MFA_ROLES.has(role) && Number(before.mfa_enabled) !== 1 ? 'MFA_SETUP_REQUIRED' : 'ACTIVE'));
+    const retainedState = ['INVITED', 'PASSWORD_RESET_REQUIRED'].includes(before.account_status) ? before.account_status : null;
+    const nextAccountStatus = !active ? 'DISABLED' : retainedState || (PRIVILEGED_MFA_ROLES.has(role) && Number(before.mfa_enabled) !== 1 ? 'MFA_SETUP_REQUIRED' : 'ACTIVE');
     await connection.query('UPDATE users SET session_version = session_version + 1, account_status = ? WHERE id = ?', [nextAccountStatus, userId]);
     await logAudit(connection, {
       actorId: req.user.id,
@@ -657,7 +672,7 @@ exports.updateUser = async (req, res) => {
 
     res.json({ message: 'Account details updated successfully' });
   } catch (error) {
-    console.error('updateUser error:', error);
+    console.error('updateUser error:', error.code || error.name || 'UNKNOWN');
     res.status(error.statusCode || 500).json({
       message: error.statusCode ? error.message : 'Failed to update account details',
       code: error.code,
@@ -680,39 +695,38 @@ exports.resetUserPassword = async (req, res) => {
     const reason = String(req.body.reason || '').trim().slice(0, 500);
     if (!userId || reason.length < 10) return res.status(400).json({ message: 'User ID and a detailed reset reason are required' });
 
-    const [[targetUser]] = await pool.query('SELECT id, name, username, email, role, account_status FROM users WHERE id = ? AND deleted_at IS NULL LIMIT 1', [userId]);
-    if (!targetUser) return res.status(404).json({ message: 'User not found' });
-    if (['SUSPENDED', 'DISABLED', 'TERMINATED'].includes(String(targetUser.account_status || '').toUpperCase())) {
-      return res.status(409).json({ message: 'Enable and review this account before resetting its password' });
-    }
-    const authorityError = await assertRoleAuthority(req, userId, targetUser.role);
-    if (authorityError) return res.status(403).json({ message: authorityError });
-    const [result] = await pool.query(
-      `UPDATE users
-       SET password_reset_required = 1,
-           last_password_reset_at = NOW(),
-           session_version = session_version + 1,
-           account_status = 'PASSWORD_RESET_REQUIRED'
-       WHERE id = ? AND deleted_at IS NULL`,
-      [userId]
-    );
-
-    if (result.affectedRows === 0) {
-      return res.status(404).json({ message: 'User not found' });
-    }
-
-    await revokeUserSessions(userId, 'PASSWORD_RESET');
-    const resetToken = await issueToken({ userId, type: 'PASSWORD_RESET', minutes: 30, createdBy: req.user.id });
-    await queueSecurityLink({ user: targetUser, token: resetToken, type: 'PASSWORD_RESET', createdBy: req.user.id });
-    await logSecurityEvent({ actorId: req.user.id, targetUserId: userId, eventType: 'PASSWORD_RESET', req, metadata: { reason } });
-    await logAudit(pool, {
-      actorId: req.user.id, action: 'ADMIN_PASSWORD_RESET_REQUESTED', module: 'security', recordType: 'user', recordId: userId,
-      newValue: { reason }, ipAddress: req.ip, userAgent: req.get('user-agent'), requestId: req.requestId,
-      sessionId: req.session?.id, metadata: { delivery: 'single_use_link' }
+    const { accountState, inSecurityTransaction, lockSecurityAccount } = require('../services/accountSecurityProofService');
+    const reset = await inSecurityTransaction(async (db) => {
+      const user = await lockSecurityAccount(db, userId);
+      if (!user) return { status: 404, message: 'User not found' };
+      if (accountState(user) === 'INVITED') return { status: 409, message: 'Resend the invitation for this account' };
+      if (['SUSPENDED', 'DISABLED', 'TERMINATED'].includes(accountState(user))) {
+        return { status: 409, message: 'Enable and review this account before resetting its password' };
+      }
+      const authorityError = await assertRoleAuthority(req, userId, user.role, db);
+      if (authorityError) return { status: 403, message: authorityError };
+      await db.query(`UPDATE users SET password_reset_required = 1, last_password_reset_at = NOW(), active = 1,
+        session_version = session_version + 1, account_status = 'PASSWORD_RESET_REQUIRED' WHERE id = ?`, [userId]);
+      await revokeEveryCredential(db, userId, 'PASSWORD_RESET');
+      const token = await issueToken({ userId, type: 'PASSWORD_RESET', minutes: 30, createdBy: req.user.id }, db);
+      if (!token) throw new Error('Could not issue the password reset link');
+      await logAudit(db, {
+        actorId: req.user.id, action: 'ADMIN_PASSWORD_RESET_REQUESTED', module: 'security', recordType: 'user', recordId: userId,
+        newValue: { reason }, ipAddress: req.ip, userAgent: req.get('user-agent'), requestId: req.requestId,
+        sessionId: req.session?.id, metadata: { delivery: 'single_use_link' }
+      });
+      return { user, token };
     });
+    if (reset.status) return res.status(reset.status).json({ message: reset.message });
+    let delivered = true;
+    try { await queueSecurityLink({ user: reset.user, token: reset.token, type: 'PASSWORD_RESET', createdBy: req.user.id }); }
+    catch (error) { delivered = false; console.error('Password reset link delivery failed:', error?.code || error?.name || 'UNKNOWN'); }
+    await logSecurityEvent({ actorId: req.user.id, targetUserId: userId, eventType: 'PASSWORD_RESET', req, metadata: { reason } });
 
-    res.json({
-      message: 'Secure password-reset link queued. Existing sessions were revoked.'
+    res.status(delivered ? 200 : 202).json({
+      message: delivered ? 'Secure password-reset link queued. Existing sessions were revoked.' :
+        'Existing sessions were revoked. The reset email could not be sent. Retry sending the reset link.',
+      reset_link_delivered: delivered
     });
   } catch (error) {
     console.error('resetUserPassword error:', error);
@@ -730,14 +744,15 @@ exports.resendUserInvitation = async (req, res) => {
     const reason = String(req.body.reason || '').trim().slice(0, 500);
     if (!userId || reason.length < 10) return res.status(400).json({ message: 'User ID and a detailed reissue reason are required' });
     const [[user]] = await pool.query(
-      `SELECT id, name, email, role, account_status FROM users
+      `SELECT id, name, email, role, account_status, session_version FROM users
        WHERE id = ? AND deleted_at IS NULL LIMIT 1`, [userId]
     );
     if (!user) return res.status(404).json({ message: 'User not found' });
     const authorityError = await assertRoleAuthority(req, userId, user.role);
     if (authorityError) return res.status(403).json({ message: authorityError });
     if (user.account_status !== 'INVITED') return res.status(409).json({ message: 'Only invited accounts can receive a replacement invitation' });
-    const token = await issueToken({ userId, type: 'INVITE', minutes: 1440, createdBy: req.user.id });
+    const token = await issueToken({ userId, type: 'INVITE', minutes: 1440, createdBy: req.user.id, expectedSessionVersion: user.session_version });
+    if (!token) return res.status(409).json({ message: 'The invitation changed. Review the account before retrying.' });
     await queueSecurityLink({ user, token, type: 'INVITE', createdBy: req.user.id });
     await logSecurityEvent({ actorId: req.user.id, targetUserId: userId, eventType: 'INVITATION_REISSUED', req, metadata: { reason } });
     await logAudit(pool, {
@@ -818,6 +833,8 @@ exports.deleteUser = async (req, res) => {
            password = ?,
            permissions = '[]',
            active = 0,
+           account_status = 'TERMINATED',
+           session_version = session_version + 1,
            password_reset_required = 0,
            deleted_at = NOW(),
            deleted_by = ?,
@@ -846,9 +863,8 @@ exports.deleteUser = async (req, res) => {
       userAgent: req.get('user-agent')
     });
 
+    await revokeEveryCredential(connection, userId, 'ACCOUNT_TERMINATED');
     await connection.commit();
-    await revokeUserSessions(userId, 'ACCOUNT_TERMINATED');
-    await revokeUserActionTokens(userId);
     await logSecurityEvent({ actorId: req.user.id, targetUserId: userId, eventType: 'USER_TERMINATED', req });
     return res.json({
       message: 'User account deleted. Login access was removed and historical records were preserved.'

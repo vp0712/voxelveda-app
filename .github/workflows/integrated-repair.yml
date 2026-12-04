@@ -71,6 +71,14 @@ jobs:
         run: |
           node scripts/qr-staff-timesheet-mysql-test.js --location
           node scripts/qr-staff-timesheet-mysql-test.js --remote --location
+      - name: Verify customer email and authorised commercial record linking
+        run: node scripts/customer-identity-mysql-test.js
+      - name: Verify account recovery and MFA proof invalidation through authenticated HTTP
+        run: node scripts/account-security-proofs-mysql-test.js
+      - name: Verify Google sign-in and explicit linking with a simulated provider and MySQL
+        run: node scripts/google-oauth-mysql-test.js
+      - name: Verify RFQ attachment ownership and immutable writes through authenticated HTTP
+        run: node scripts/rfq-attachment-scope-mysql-test.js
       - name: Preserve complete register and PDF evidence
         if: always()
         uses: actions/upload-artifact@v4

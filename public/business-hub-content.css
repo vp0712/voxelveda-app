@@ -181,7 +181,12 @@ body[data-vv-theme="navy-blue"] .page-section:not(#dashboardSection) .badge.acti
   color:var(--primary) !important;
 }
 body[data-vv-theme="navy-blue"] .page-section#staffSection .admin-workhub-card {
-  min-height:84px !important;
+  flex-direction:row;
+  justify-content:space-between;
+  align-items:center;
+  gap:6px;
+  min-height:44px !important;
+  padding:8px !important;
   border:1px solid var(--border) !important;
   border-radius:var(--hub-content-radius) !important;
   background:var(--surface) !important;
@@ -304,4 +309,103 @@ body[data-vv-theme="navy-blue"] .hub-companion-content .hub-record-error { paddi
   body[data-vv-theme="navy-blue"] .hub-companion-content .hub-record-table tr { padding:10px 12px;border-bottom:1px solid var(--border); }
   body[data-vv-theme="navy-blue"] .hub-companion-content .hub-record-table td { display:grid;grid-template-columns:minmax(80px,35%) minmax(0,1fr);gap:10px;padding:7px 0;border:0; }
   body[data-vv-theme="navy-blue"] .hub-companion-content .hub-record-table td::before { content:attr(data-label);font-size:12px;font-weight:600;color:var(--text-secondary); }
+}
+
+/* Keep register decisions near the relevant heading, filters or record. */
+body[data-vv-theme="navy-blue"] .page-section > .register-heading {
+  flex-direction:row !important;
+  align-items:center !important;
+  gap:8px 16px !important;
+  margin:0 0 12px;
+  padding:0 0 12px !important;
+  border:0 !important;
+  border-bottom:1px solid var(--border) !important;
+  background:transparent !important;
+  box-shadow:none !important;
+}
+body[data-vv-theme="navy-blue"] .page-section > .register-heading h2 { margin:0; }
+body[data-vv-theme="navy-blue"] .page-section > .register-heading > div:first-child { flex:1 1 195px; }
+body[data-vv-theme="navy-blue"] .page-section > .register-heading > button,
+body[data-vv-theme="navy-blue"] .page-section > .register-heading > .register-list-actions {
+  width:auto !important;
+  max-width:100%;
+}
+body[data-vv-theme="navy-blue"] .register-heading button[data-vv-action-text] {
+  flex:0 1 auto !important;
+  min-height:44px;
+  white-space:normal;
+}
+.register-list-heading,
+.register-list-actions {
+  display:flex;
+  align-items:center;
+  flex-wrap:wrap;
+  gap:8px;
+  min-width:0;
+}
+.register-list-heading { justify-content:space-between; }
+.register-list-heading h3 { margin:0; }
+.register-list-actions .privacy-check { margin:0; }
+.stock-table-card > .register-list-actions { max-width:none; margin:0; }
+.stock-table-card > .register-list-actions > input { flex:0 1 320px; min-height:44px; }
+
+#invoiceCompanyFolders .vv-invoice-folder-actions { gap:8px; max-width:100%; }
+#invoiceCompanyFolders .vv-invoice-folder-actions > [data-invoice-folder-all] {
+  width:auto !important;
+  min-width:0;
+  padding-inline:12px !important;
+}
+
+body[data-vv-theme="navy-blue"] .compact-register-controls {
+  gap:8px !important;
+  padding:8px !important;
+  margin:8px 0 !important;
+}
+.compact-register-controls .register-search-controls { gap:8px !important; }
+.compact-register-controls .register-result-count { color:var(--text-secondary); }
+.compact-register-controls input[type="search"],
+.compact-register-controls select { min-height:44px; max-width:100%; min-width:0; }
+.compact-register-controls .register-control-actions {
+  align-items:end;
+  justify-content:flex-start;
+  gap:8px !important;
+}
+.compact-register-controls .register-control-actions label { width:66px; flex:0 0 66px; }
+.compact-register-controls .register-control-actions button { min-height:44px; }
+.compact-register-controls .register-filter-note { margin:0; }
+@media(min-width:1024px) {
+  body[data-vv-theme="navy-blue"] .compact-register-controls {
+    grid-template-columns:minmax(0,1fr) auto !important;
+    align-items:end;
+  }
+  .compact-register-controls .register-search-controls {
+    grid-column:1/-1;
+    grid-template-columns:repeat(3,minmax(0,1fr)) !important;
+  }
+  .compact-register-controls[data-register-controls="invoices"] .register-search-controls {
+    grid-template-columns:minmax(0,2fr) repeat(3,minmax(0,1fr)) !important;
+  }
+  .compact-register-controls .register-filter-note { grid-column:1/-1; }
+}
+
+.register-more { width:max-content; max-width:100%; }
+.register-more[open] { flex-basis:100%; }
+.register-more > summary { max-width:max-content; }
+.register-more > div > button { text-align:left; }
+.register-sr-only {
+  position:absolute;
+  width:1px;
+  height:1px;
+  padding:0;
+  margin:-1px;
+  overflow:hidden;
+  clip-path:inset(50%);
+  white-space:nowrap;
+}
+
+body[data-vv-theme="navy-blue"] #staffSection .admin-workhub-control { padding:12px !important; }
+body[data-vv-theme="navy-blue"] #staffSection .admin-workhub-head { margin-bottom:8px; }
+body[data-vv-theme="navy-blue"] #staffSection .admin-workhub-grid {
+  grid-template-columns:repeat(auto-fit,minmax(min(100%,120px),1fr)) !important;
+  gap:8px;
 }

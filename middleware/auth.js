@@ -20,6 +20,13 @@ function parsePermissions(value) {
   }
 }
 
+async function attachCustomerIdentity(user) {
+  const { hasCustomerCommercialGrant } = require('../services/authorizationService');
+  if (hasCustomerCommercialGrant(user)) {
+    user.customerIdentity = await require('../services/customerIdentityService').resolveCustomerIdentity(pool, user.id);
+  }
+}
+
 module.exports = async (req, res, next) => {
   try {
     const token = getRequestToken(req);
@@ -45,6 +52,7 @@ module.exports = async (req, res, next) => {
       req.authType = 'api_token';
       req.apiTokenId = integration.tokenId;
       req.session = null;
+      await attachCustomerIdentity(req.user);
       return next();
     }
 
@@ -71,7 +79,7 @@ module.exports = async (req, res, next) => {
       [decoded.id]
     );
 
-    const blocked = ['LOCKED', 'SUSPENDED', 'DISABLED', 'TERMINATED'];
+    const blocked = ['INVITED', 'PASSWORD_RESET_REQUIRED', 'LOCKED', 'SUSPENDED', 'DISABLED', 'TERMINATED'];
     if (!freshUser || Number(freshUser.active) === 0 || blocked.includes(String(freshUser.account_status).toUpperCase()) || Number(freshUser.session_version) !== Number(session.session_version)) {
       clearSessionCookie(req, res);
       return res.status(401).json({
@@ -163,6 +171,7 @@ module.exports = async (req, res, next) => {
       }
     }
 
+    await attachCustomerIdentity(req.user);
     if (credential.type === RESUME_TYPE) setAccessCookie(req, res, credential, process.env.JWT_SECRET);
     next();
   } catch (err) {

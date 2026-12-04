@@ -25,7 +25,7 @@ assert.match(controller, /last active super administrator cannot be disabled or 
 assert.match(controller, /Privileged users cannot approve their own access review/);
 assert.match(controller, /Only a super administrator can grant high-risk permissions/);
 assert.match(controller, /PRIVILEGED_MFA_ROLES/);
-assert.match(controller, /revokeEveryCredential\(pool, userId, 'ACCESS_DISABLED'\)/);
+assert.match(controller, /inSecurityTransaction\(async \(db\)[\s\S]*revokeEveryCredential\(db, userId, 'ACCESS_DISABLED'\)/);
 assert.match(controller, /employee_number = COALESCE/, 'original employee identity is assigned only when absent');
 assert.match(routes, /bodyContract\(\[[^\]]*['\"]department['\"]/);
 assert.match(controller, /Reporting hierarchy is too deep|reporting cycle/);

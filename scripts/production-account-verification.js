@@ -76,7 +76,19 @@ async function main(){
   fs.writeFileSync(path.join(out,'live-company-form.pdf'),bytes);
  }
  const register=await fetch(origin+'/api/auth/customer-register',{method:'POST',headers:{'Content-Type':'application/json','Origin':origin},body:'{}',signal:AbortSignal.timeout(15000)});
- assert.equal(register.status,400,'Invalid registration is rejected without creating an account');proof.checks.push({route:'/api/auth/customer-register',invalid_empty_input:400});
+ assert.ok([400,404].includes(register.status),'Invalid registration or disabled signup is rejected before account creation');
+ const registrationPage=await fetch(origin+'/register');assert.equal(registrationPage.status,200);
+ assert.equal(/<form id="registerForm" hidden>/.test(await registrationPage.text()),register.status===404,'The public form reflects the active server signup gate');
+ proof.checks.push({route:'/api/auth/customer-register',invalid_empty_input:register.status});
+ const googleConfig=await fetch(origin+'/api/auth/google/configuration');assert.equal(googleConfig.status,200);
+ const googleAvailability=await googleConfig.json();
+ assert.equal(typeof googleAvailability.sign_in_available,'boolean');assert.equal(typeof googleAvailability.signup_available,'boolean');
+ if(register.status===404)assert.equal(googleAvailability.signup_available,false,'Google signup uses the same registration gate');
+ proof.checks.push({route:'/api/auth/google/configuration',sign_in_available:googleAvailability.sign_in_available,signup_available:googleAvailability.signup_available});
+ for(const route of ['/api/security/readiness/monitoring','/api/auth/customer-email']){
+  const response=await fetch(origin+route,{signal:AbortSignal.timeout(15000)});assert.equal(response.status,401,route+' requires authentication');
+  proof.checks.push({route,status:401});
+ }
  const worker=await fetch(origin+'/service-worker.js');assert.equal(worker.status,200);assert.match(await worker.text(),/voxel-veda-public-v6-restored-20261011/);proof.checks.push({service_worker:'v6-restored-20261011'});
  const browser=await chromium.launch({headless:true,args:['--no-sandbox']});
  try{

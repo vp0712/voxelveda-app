@@ -71,7 +71,11 @@ async function open(page,origin,kind){
     assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),kind+' fits '+width+'/'+theme);
     assert.equal(await page.locator('.sidebar').count(),1,'Content never adds a competing navigation');
     if(kind==='rfqs'){
+     await page.getByRole('button',{name:'New RFQ',exact:true}).click();
+     const createRfq=page.getByRole('dialog',{name:'New RFQ',exact:true});
+     await createRfq.waitFor();
      for(const [id,label]of [['rfqCustomerName','Customer name'],['rfqEmail','Customer email'],['rfqQuantity','Quantity'],['taskDueDate','Due date'],['taskAssignedTo','Assigned staff']])assert(await page.locator('#'+id).evaluate((input,label)=>[...input.labels].some(node=>node.querySelector(':scope > span')?.textContent.trim()===label),label),'Existing field keeps its exact visible label: '+id);
+     await createRfq.getByRole('button',{name:'Cancel',exact:true}).click();
      const missing=await page.evaluate(()=>[...document.querySelectorAll('.page-section:not(#dashboardSection) .form-grid>input,.page-section:not(#dashboardSection) .form-grid>select,.page-section:not(#dashboardSection) .form-grid>textarea')].filter(input=>!['hidden','checkbox','radio'].includes(input.type)).map(input=>input.id));assert.deepEqual(missing,[],'Non-home admin form-grid fields retain visible associated labels');
      const staffMissing=await page.evaluate(html=>[...new DOMParser().parseFromString(html,'text/html').querySelectorAll('.page-section:not(#dashboardSection) .form-grid>input,.page-section:not(#dashboardSection) .form-grid>select,.page-section:not(#dashboardSection) .form-grid>textarea')].filter(input=>!['hidden','checkbox','radio'].includes(input.type)).map(input=>input.id),fs.readFileSync(path.join(root,'public/staff-dashboard.html'),'utf8'));assert.deepEqual(staffMissing,[],'Existing staff form-grid source has the same label components');
      assert.equal(await page.locator('#rfqTableBody>tr').count(),2);

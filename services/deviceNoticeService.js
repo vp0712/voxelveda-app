@@ -273,6 +273,7 @@ module.exports = { deviceKey, findDevice, saveDevice, rotateDestination, disable
   activeAuthorization, reconcileBinding, reattachBinding, bindDevice, unlinkDevice, onSignIn, onLogout,
   inventoryFeatureAvailable:(env=process.env)=>Boolean(configuredOwner(env)),
   inventoryEligible:inventory.inventoryEligible,inventoryStatus:inventory.inventoryStatus,
+  inventoryDeliveryOverview:inventory.inventoryDeliveryOverview,
   bindInventory:inventory.bindInventory,unlinkInventory:inventory.unlinkInventory,
   attendanceStatus:attendance.attendanceStatus,latestAttendanceDelivery:attendance.latestAttendanceDelivery,
   bindAttendance:attendance.bindAttendance,unlinkAttendance:attendance.unlinkAttendance,

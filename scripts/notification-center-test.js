@@ -12,7 +12,7 @@ const plain=value=>JSON.parse(JSON.stringify(value));
 function load(file,deps={},suffix=''){const filename=path.join(root,file),fallback=createRequire(filename),module={exports:{}};vm.runInNewContext(fs.readFileSync(filename,'utf8')+suffix,{module,exports:module.exports,require:key=>Object.hasOwn(deps,key)?deps[key]:fallback(key),console,process,Buffer,URL,setTimeout,clearTimeout},{filename});return module.exports;}
 const staff={id:4,role:'staff',permissions:['VIEW_OWN_JOBS','VIEW_ATTENDANCE','VIEW_OWN_TIMESHEET'],permission_boundary:['VIEW_OWN_JOBS','VIEW_ATTENDANCE','VIEW_OWN_TIMESHEET'],email:'staff@example.invalid'};
 const other={...staff,id:5,email:'other@example.invalid'};
-const customer={id:6,role:'client',email:'client@example.invalid',permissions:['VIEW_FINANCE','VIEW_RFQS'],permission_boundary:['VIEW_FINANCE','VIEW_RFQS']};
+const customer={id:6,role:'client',email:'client@example.invalid',customerIdentity:{customerId:106,email:'client@example.invalid'},permissions:['VIEW_FINANCE','VIEW_RFQS'],permission_boundary:['VIEW_FINANCE','VIEW_RFQS']};
 const admin={id:9,role:'super_admin',permissions:[]};
 let failTarget=false;
 const tasks=new Map([[11,{id:11,title:'Actual assigned task',description:'Current scoped task detail',assigned_to:4,status:'pending',priority:'normal',due_date:'2026-10-15',deleted:0}],[12,{id:12,title:'Another staff task',assigned_to:5,status:'pending',deleted:0}],[13,{id:13,title:'Archived assigned task',assigned_to:4,status:'done',deleted:1}]]);

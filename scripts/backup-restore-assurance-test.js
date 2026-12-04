@@ -1,5 +1,5 @@
 const assert = require('assert');
-const { assessBackupRestoreStatus, verifyBackupRestoreProvider } = require('../config/backupRestoreAssurance');
+const { assessBackupRestoreStatus, parseTimestamp, verifyBackupRestoreProvider } = require('../config/backupRestoreAssurance');
 
 const NOW = new Date('2026-09-17T06:00:00.000Z');
 const hoursAgo = (hours) => new Date(NOW.getTime() - hours * 3600000).toISOString();
@@ -36,6 +36,16 @@ assert.equal(failedRestore.state, 'blocked');
 
 const malformed = assessBackupRestoreStatus(null, { now: NOW });
 assert.equal(malformed.state, 'blocked');
+assert.equal(parseTimestamp('2026-02-30T08:30:00.000Z'), null);
+assert.equal(parseTimestamp('2026-09-16T08:30:00'), null);
+assert.equal(parseTimestamp('2026-09-16T08:30:00.000000+10:00').toISOString(), '2026-09-15T22:30:00.000Z');
+const missingRestoreResult = assessBackupRestoreStatus({
+  status: 'healthy', latest_backup_at: hoursAgo(1), latest_restore_test_at: daysAgo(1)
+}, { now: NOW });
+assert.equal(missingRestoreResult.state, 'degraded');
+assert.equal(missingRestoreResult.ready, false);
+assert(missingRestoreResult.checks.some((item) => item.id === 'restore_verification' && item.status === 'degraded'));
+assert.equal(assessBackupRestoreStatus({ status: 'healthy', latest_backup_at: hoursAgo(1), latest_restore_test_result: 'failed' }, { now: NOW }).ready, false);
 
 (async () => {
   const missingRequired = await verifyBackupRestoreProvider({ NODE_ENV: 'production', BACKUP_ASSURANCE_REQUIRED: 'true' }, { now: NOW });
@@ -43,6 +53,10 @@ assert.equal(malformed.state, 'blocked');
 
   const insecure = await verifyBackupRestoreProvider({ NODE_ENV: 'production', BACKUP_ASSURANCE_REQUIRED: 'true', BACKUP_STATUS_URL: 'http://backup.local/status' }, { now: NOW });
   assert.equal(insecure.state, 'blocked');
+  const embedded = await verifyBackupRestoreProvider({ NODE_ENV: 'production', BACKUP_STATUS_URL: 'https://fixture:fixture@provider.invalid/status' }, {
+    now: NOW, fetch: () => assert.fail('Embedded credentials must be rejected before a request')
+  });
+  assert.equal(embedded.state, 'blocked');
 
   const unavailable = await verifyBackupRestoreProvider({ NODE_ENV: 'production', BACKUP_ASSURANCE_REQUIRED: 'true', BACKUP_STATUS_URL: 'https://backup.example/status' }, {
     now: NOW,
@@ -63,6 +77,7 @@ assert.equal(malformed.state, 'blocked');
     now: NOW,
     fetch: async (_url, options) => {
       capturedAuthorization = options.headers.authorization;
+      assert.equal(options.redirect, 'error');
       return { ok: true, status: 200, json: async () => ({ status: 'ok', latest_backup_at: hoursAgo(1), latest_restore_test_at: daysAgo(7), latest_restore_test_result: 'success' }) };
     }
   });

@@ -25,10 +25,11 @@ async function createAuthenticatedSession({ user, req, res, assuranceLevel = 1 }
   const decoded = { id: user.id, session_type: RESUME_TYPE, iat: signedInAt, exp: expiry, jti: sessionId };
   const token = jwt.sign(decoded, secret, { algorithm: 'HS256' });
   const expiresAt = new Date(expiry * 1000);
-  await createSession({
+  const created = await createSession({
     id: sessionId, token, userId: user.id, sessionVersion: Number(user.session_version || 1),
     assuranceLevel, expiresAt, req
   });
+  if (created === false) return null;
   try {
     await deviceNotices.onSignIn(req, user.id, sessionId);
   } catch (error) {

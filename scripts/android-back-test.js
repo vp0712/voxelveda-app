@@ -57,10 +57,13 @@ async function actualOperationalSaveHooks(){
   for(const outcome of ['failed','saved','later-edit']){
    const success=outcome!=='failed';
    const f=fixture();f.forms.length=0;const field={id:scopeName,type:'text',value:'Saved source value'},scope={dataset:{nativeDirtyScope:scopeName,nativeDirty:'true'},isConnected:true,querySelectorAll:()=>[field]};f.scopes.push(scope);
-   f.context.document.getElementById=id=>({value:id==='taskAssignedTo'?'42':id==='rfqQuantity'?'1':id==='rfqEmail'?'staff@fixture.invalid':id==='taskDueDate'?'2026-10-29':'Fixture '+id,setCustomValidity(){}});
-   Object.assign(f.context,{fetch:async()=>{if(outcome==='later-edit')field.value='Later user edit';return{ok:success,status:success?200:422};},safeJson:async()=>({message:'Explicit fixture result'}),authHeaders:()=>({}),showToast(){},isValidEmail:value=>value.includes('@'),crypto:{randomUUID:()=> 'synthetic-request'},loadRFQs:async()=>{},loadTasks:async()=>{},loadDashboardStats:async()=>{},updateQrTargetFromType(){}});
+   let dialogClosed = 0;
+   f.context.document.getElementById=id=>id==='rfqCreateForm'?scope:({value:id==='taskAssignedTo'?'42':id==='rfqQuantity'?'1':id==='rfqEmail'?'staff@fixture.invalid':id==='taskDueDate'?'2026-10-29':'Fixture '+id,setCustomValidity(){}});
+   Object.assign(f.context,{fetch:async()=>{if(outcome==='later-edit')field.value='Later user edit';return{ok:success,status:success?200:422};},safeJson:async()=>({message:'Explicit fixture result'}),authHeaders:()=>({}),showToast(){},isValidEmail:value=>value.includes('@'),crypto:{randomUUID:()=> 'synthetic-request'},loadRFQs:async()=>{},loadTasks:async()=>{},loadDashboardStats:async()=>{},updateQrTargetFromType(){},
+    hasCurrentPermission:permission=>permission==='rfqs_input',currentUser:{id:37},AbortSignal,VoxelDialog:{markCommitted(){}},hideDialog(){dialogClosed++;}});
    vm.runInNewContext(source,f.context);await f.context[name]();
    assert.equal(scope.dataset.nativeDirty,outcome==='saved'?undefined:'true',name+' clears only the authoritative successful unchanged save');
+   if(name==='submitRFQ')assert.equal(dialogClosed,outcome==='saved'?1:0,'The RFQ dialog stays open after a failed save or a later edit');
   }
  }
 }

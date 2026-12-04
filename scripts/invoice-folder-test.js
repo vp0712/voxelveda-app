@@ -6,6 +6,7 @@ const path = require('node:path');
 const domain = require('../services/invoiceFolderService');
 const admin = { id: 41, role: 'admin' };
 const key = '4e'.repeat(32);
+const verifiedClient = (email, id = 42) => ({ id, role: 'client', email, customerIdentity: { customerId: 100 + id, email: email.trim().toLowerCase() } });
 
 async function main() {
   const all = domain.selection({}, admin);
@@ -45,7 +46,7 @@ async function main() {
     [' ångström@example.invalid ', ['ÅNGSTRÖM@example.invalid']],
     ['angstrom@example.invalid', ['angstrom@example.invalid']]
   ]) {
-    const scoped = await domain.scopedSelection(candidateDb, { folder: key }, { id: 42, role: 'client', email });
+    const scoped = await domain.scopedSelection(candidateDb, { folder: key }, verifiedClient(email));
     assert.match(scoped.where, /^WHERE CAST\(customer_email AS BINARY\) IN \(\?(?:,\?)*\) AND SHA2\(/);
     assert.deepEqual(scoped.params.slice(0, -1).map(value => value.toString()), expected, 'only exact JavaScript ownership may reach rows, counts or folder aggregates');
     assert.equal(scoped.params.at(-1), key);
@@ -54,13 +55,13 @@ async function main() {
   const beforeEmpty = candidateQueries;
   const noAccount = await domain.scopedSelection(candidateDb, {}, { id: 42, role: 'client', email: '' });
   assert.equal(noAccount.where, 'WHERE 1=0'); assert.deepEqual(noAccount.params, []); assert.equal(candidateQueries, beforeEmpty);
-  const noMatch = await domain.scopedSelection(candidateDb, { folder: key }, { id: 42, role: 'client', email: 'another@example.invalid' });
+  const noMatch = await domain.scopedSelection(candidateDb, { folder: key }, verifiedClient('another@example.invalid'));
   assert.match(noMatch.where, /^WHERE 1=0 AND SHA2\(/); assert.deepEqual(noMatch.params, [key]);
-  await assert.rejects(domain.scopedSelection({ query: async () => [Array.from({ length: 1001 }, () => mailbox('i@example.invalid'))] }, {}, { role: 'client', email: 'i@example.invalid' }), error => error.status === 422 && error.code === 'INVOICE_SCOPE_REVIEW_REQUIRED');
+  await assert.rejects(domain.scopedSelection({ query: async () => [Array.from({ length: 1001 }, () => mailbox('i@example.invalid'))] }, {}, verifiedClient('i@example.invalid')), error => error.status === 422 && error.code === 'INVOICE_SCOPE_REVIEW_REQUIRED');
   const rawLatin1 = Buffer.from([0xc5, ...Buffer.from('NGSTR\xd6M@example.invalid', 'latin1')]);
-  const legacy = await domain.scopedSelection({ query: async () => [[{ scope_email: rawLatin1, scope_value: 'ÅNGSTRÖM@example.invalid' }]] }, {}, { role: 'client', email: 'ångström@example.invalid' });
+  const legacy = await domain.scopedSelection({ query: async () => [[{ scope_email: rawLatin1, scope_value: 'ÅNGSTRÖM@example.invalid' }]] }, {}, verifiedClient('ångström@example.invalid'));
   assert.deepEqual(legacy.params, [rawLatin1], 'retain the actual stored bytes separately from decoded UTF-8 identity');
-  await assert.rejects(domain.scopedSelection({ query: async () => [[{ scope_email: 'incorrectly decoded raw bytes', scope_value: 'i@example.invalid' }]] }, {}, { role: 'client', email: 'i@example.invalid' }), error => error.code === 'INVOICE_SCOPE_REVIEW_REQUIRED');
+  await assert.rejects(domain.scopedSelection({ query: async () => [[{ scope_email: 'incorrectly decoded raw bytes', scope_value: 'i@example.invalid' }]] }, {}, verifiedClient('i@example.invalid')), error => error.code === 'INVOICE_SCOPE_REVIEW_REQUIRED');
   for (const query of [
     { folder: '../other-company' }, { folder: 'a'.repeat(63) }, { folder: ['a'.repeat(64)] }, { folder: { key } },
     { folder: '' }, { folder: '   ' }, { folder: key.toUpperCase() }, { folder: ' ' + key }, { folder: null }, { folder: undefined },
@@ -90,7 +91,7 @@ async function main() {
     return ++groupQueries % 2 ? [[{ total: '13', invoice_total: '49' }]] : [rows];
   } };
   const query = { page: '2', limit: '1', company_search: '50%_! Company', search: 'INV-1', status: 'approved', sort: 'invoice_count', direction: 'desc' };
-  const user = { id: 44, role: 'client', email: 'ACCOUNTS@example.invalid' };
+  const user = verifiedClient('ACCOUNTS@example.invalid', 44);
   const result = await domain.listFolders(db, query, user);
   assert.equal(result.total, 13); assert.equal(result.pages, 13); assert.equal(result.invoice_total, 49);
   assert.equal(result.page, 2); assert.equal(result.limit, 1);

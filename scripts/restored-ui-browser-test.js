@@ -77,6 +77,10 @@ function result(rows) { return [rows, []]; }
 async function query(statement, parameters = []) {
   const sql = String(statement).replace(/\s+/g,' ').trim();
   statements.push({ sql, parameters });
+  if (/FROM customer_account_links l/.test(sql)) {
+    return result(Number(parameters[0]) === 903 ? [{ customer_id: 1903, verified_email: 'fixture@example.invalid', user_email: 'fixture@example.invalid', customer_email: 'fixture@example.invalid' }] : []);
+  }
+  if (/FROM customers WHERE id<>\?/.test(sql)) return result([]);
   if (/UTC_TIMESTAMP\(\)/i.test(sql) && /server_utc/i.test(sql)) return result([{ server_utc:new Date().toISOString().slice(0,19).replace('T',' ') }]);
   if (/\b(?:DROP|TRUNCATE)\b/i.test(sql)) throw new Error('Destructive SQL is forbidden in the verification fixture');
   if (/^(?:CREATE|ALTER|SET|DELETE)/i.test(sql)) return result({ affectedRows:0 });

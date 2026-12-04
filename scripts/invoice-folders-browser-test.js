@@ -19,7 +19,7 @@ fs.mkdirSync(out, { recursive: true });
 const accounts = [
   { id: 9881, name: 'Synthetic invoice administrator', username: 'synthetic.invoice.admin', email: 'invoice-admin@example.invalid', role: 'super_admin', mfa_enabled: 1, permissions: [] },
   { id: 9882, name: 'Synthetic permitted sales employee', username: 'synthetic.invoice.sales', email: 'invoice-sales@example.invalid', role: 'sales', mfa_enabled: 0, permissions: ['VIEW_FINANCE'] },
-  { id: 9883, name: 'Synthetic own-scope client', username: 'synthetic.invoice.client', email: 'alpha@example.invalid', role: 'client', mfa_enabled: 0, permissions: ['VIEW_FINANCE'] },
+  { id: 9883, name: 'Synthetic own-scope client', username: 'synthetic.invoice.client', email: 'alpha@example.invalid', customerIdentity: { customerId: 19883, email: 'alpha@example.invalid' }, role: 'client', mfa_enabled: 0, permissions: ['VIEW_FINANCE'] },
   { id: 9884, name: 'Synthetic restricted staff', username: 'synthetic.invoice.denied', email: 'invoice-denied@example.invalid', role: 'integration_fixture', mfa_enabled: 0, permissions: [] }
 ];
 for (const account of accounts) fixtures.identities.set(account.id, { ...account, active: 1, account_status: 'ACTIVE', session_version: 1 });

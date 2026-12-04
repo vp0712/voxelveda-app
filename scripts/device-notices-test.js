@@ -278,7 +278,11 @@ async function attendanceRouteCheck() {
       bindAttendance:async()=>{calls++;return true;},
       unlinkAttendance:async()=>canUnlink,
       inventoryFeatureAvailable:()=>inventoryAvailable,inventoryEligible,
-      inventoryStatus:async()=>inventoryEnabled,
+      inventoryDeliveryOverview:async(_key,request)=>{
+        const eligible=await inventoryEligible(request);
+        return {eligible, enabled:eligible && inventoryEnabled, last_delivery:eligible && inventoryEnabled?{status:'missed'}:null,
+          low_stock:eligible?{batches:2,raw_materials:1,packaging:3}:null};
+      },
       bindInventory:async()=>{inventoryEnabled=true;return true;},
       unlinkInventory:async()=>{inventoryEnabled=false;return true;}
     },
@@ -334,7 +338,12 @@ async function attendanceRouteCheck() {
   platform='web';
   assert.equal((await call('get','/configuration',{query:{platform:'web'}})).body.inventory_push_available,true);
   assert.equal((await call('put',inventoryPath,session)).body.enabled,true);
-  assert.equal((await call('get',inventoryPath,session)).body.enabled,true);
+  const inventoryOverview=(await call('get',inventoryPath,session)).body;
+  assert.equal(inventoryOverview.enabled,true);
+  assert.deepEqual(inventoryOverview.last_delivery,{status:'missed'});
+  assert.deepEqual(inventoryOverview.low_stock,{batches:2,raw_materials:1,packaging:3});
+  assert.equal((await call('get',inventoryPath,{...session,user:{id:5}})).body.last_delivery,null);
+  assert.equal((await call('get',inventoryPath,{...session,user:{id:5}})).body.low_stock,null);
   assert.equal((await call('delete',inventoryPath,session)).body.enabled,false);
   console.log('Attendance push route fixture passed: cookie-session scope, explicit consent and native-only availability.');
   console.log('Inventory consent route fixture passed: fail-closed flag, owner session, provider availability, Web Push enrollment and opt-out.');

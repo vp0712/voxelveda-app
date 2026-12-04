@@ -1,7 +1,7 @@
 async function createCustomerAccount() {
   const status = document.getElementById('registerStatus');
   const button = document.getElementById('registerButton');
-  if (button?.disabled) return;
+  if (button?.disabled || document.getElementById('registerForm')?.hidden) return;
   const name = document.getElementById('name')?.value.trim();
   const email = document.getElementById('email')?.value.trim();
   const password = document.getElementById('password')?.value;

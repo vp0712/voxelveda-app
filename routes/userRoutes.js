@@ -19,6 +19,7 @@ const {
   completeAccessReview
 } = require('../controllers/userController');
 const { previewPermissionDifference } = require('../controllers/userAccessPreviewController');
+const customerIdentity = require('../controllers/customerIdentityController');
 
 const router = express.Router();
 
@@ -29,6 +30,9 @@ router.post('/', requireStepUp('CREATE_USER'), bodyContract(['name','username','
 router.post('/:id', requireStepUp('CHANGE_USER_RECORD'), bodyContract(['name','username','email','role','permissions','active','department','manager_id','access_scope','timesheet_delivery_email','reason'], { required: ['name','username','email'] }), updateUser);
 router.post('/:id/access', requireStepUp('CHANGE_ROLE_OR_PERMISSIONS'), bodyContract(['role','active','permissions','reason'], { required: ['role','active','permissions','reason'] }), updateUserAccess);
 router.post('/:id/access/preview', bodyContract(['role','permissions'], { required: ['role'] }), previewPermissionDifference);
+router.get('/:id/customer-account', requireAnyPermission('MANAGE_ROLES'), requireAnyPermission('VIEW_CUSTOMERS'), customerIdentity.ownSession, customerIdentity.adminStatus);
+router.post('/:id/customer-account', requireAnyPermission('MANAGE_ROLES'), requireAnyPermission('VIEW_CUSTOMERS'), customerIdentity.ownSession, requireStepUp('LINK_CUSTOMER_ACCOUNT'), bodyContract(['customer_id','reason'], { required: ['customer_id','reason'] }), customerIdentity.adminLink);
+router.delete('/:id/customer-account', requireAnyPermission('MANAGE_ROLES'), requireAnyPermission('VIEW_CUSTOMERS'), customerIdentity.ownSession, requireStepUp('UNLINK_CUSTOMER_ACCOUNT'), bodyContract(['reason'], { required: ['reason'] }), customerIdentity.adminUnlink);
 router.post('/:id/account-state', requireStepUp('TERMINATE_USER_ACCESS'), bodyContract(['state','reason','transfer_to_user_id'], { required: ['state','reason'] }), changeAccountState);
 router.post('/:id/compromised', requireStepUp('MARK_ACCOUNT_COMPROMISED'), bodyContract(['reason'], { required: ['reason'] }), markAccountCompromised);
 router.post('/:id/revoke-invitation', requireStepUp('REVOKE_USER_INVITATION'), bodyContract(['reason'], { required: ['reason'] }), revokeInvitation);

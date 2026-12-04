@@ -29,10 +29,7 @@ async function revokeEveryCredential(connection, userId, reason) {
     'UPDATE auth_sessions SET revoked_at = COALESCE(revoked_at, NOW()), revoke_reason = COALESCE(revoke_reason, ?) WHERE user_id = ?',
     [safeReason, userId]
   );
-  await connection.query(
-    'UPDATE auth_action_tokens SET revoked_at = COALESCE(revoked_at, NOW()) WHERE user_id = ? AND used_at IS NULL',
-    [userId]
-  );
+  await require('./accountSecurityProofService').revokePendingProofs(connection, userId);
   await connection.query(
     'UPDATE user_api_tokens SET revoked_at = COALESCE(revoked_at, NOW()), revoked_reason = COALESCE(revoked_reason, ?) WHERE user_id = ?',
     [safeReason, userId]
@@ -96,21 +93,26 @@ async function transferOwnedRecords(connection, sourceUserId, destinationUserId,
   return counts;
 }
 
-async function transitionAccount({ actorId, targetUserId, state, reason, req, compromised = false, transferToUserId = null }) {
+async function transitionAccount({ actorId, targetUserId, state, reason, req, compromised = false, transferToUserId = null,
+  issueRecoveryLink = false, expectedTargetRole }) {
   await ensureSecuritySchema();
   await ensureSecurityGovernanceSchema();
   const nextState = normalizeAccountState(state);
   if (!ACCOUNT_STATES.includes(nextState)) throw Object.assign(new Error('Invalid account state'), { statusCode: 400 });
+  if (issueRecoveryLink && nextState !== 'PASSWORD_RESET_REQUIRED') throw new Error('Recovery requires a password reset state');
   if (!String(reason || '').trim()) throw Object.assign(new Error('A reason is required'), { statusCode: 400 });
 
   const connection = await pool.getConnection();
   try {
     await connection.beginTransaction();
     const [[before]] = await connection.query(
-      'SELECT id, role, account_status, active, session_version, password_reset_required, security_compromised_at FROM users WHERE id = ? AND deleted_at IS NULL FOR UPDATE',
+      'SELECT id, name, email, role, account_status, active, session_version, password_reset_required, security_compromised_at FROM users WHERE id = ? AND deleted_at IS NULL FOR UPDATE',
       [targetUserId]
     );
     if (!before) throw Object.assign(new Error('User not found'), { statusCode: 404 });
+    if (expectedTargetRole !== undefined && before.role !== expectedTargetRole) {
+      throw Object.assign(new Error('Account access changed. Review this account before retrying.'), { statusCode: 409 });
+    }
     if (nextState === 'ACTIVE' && before.security_compromised_at && Number(before.password_reset_required) === 1) {
       throw Object.assign(new Error('Complete the controlled password-reset recovery before restoring this compromised account'), { statusCode: 409 });
     }
@@ -131,6 +133,9 @@ async function transitionAccount({ actorId, targetUserId, state, reason, req, co
     );
     if (!active || compromised || nextState === 'PASSWORD_RESET_REQUIRED') {
       await revokeEveryCredential(connection, targetUserId, compromised ? 'ACCOUNT_COMPROMISED' : `ACCOUNT_${nextState}`);
+    } else {
+      await require('./sessionService').revokeUserSessions(targetUserId, `ACCOUNT_${nextState}`, connection);
+      await require('./accountSecurityProofService').revokePendingProofs(connection, targetUserId);
     }
     if (compromised) {
       await connection.query('DELETE FROM user_mfa_totp WHERE user_id = ?', [targetUserId]);
@@ -145,8 +150,12 @@ async function transitionAccount({ actorId, targetUserId, state, reason, req, co
         nextState, String(reason).trim().slice(0, 500), req?.requestId || null, req?.ip || null,
         String(req?.get?.('user-agent') || '').slice(0, 255)]
     );
+    const resetToken = issueRecoveryLink ? await require('./authActionTokenService').issueToken({
+      userId: targetUserId, type: 'PASSWORD_RESET', minutes: 30, createdBy: actorId
+    }, connection) : null;
+    if (issueRecoveryLink && !resetToken) throw new Error('Could not issue the controlled recovery link');
     await connection.commit();
-    return { before, state: nextState, active, ownershipTransfers };
+    return { before, state: nextState, active, ownershipTransfers, resetToken };
   } catch (error) {
     await connection.rollback().catch(() => {});
     throw error;

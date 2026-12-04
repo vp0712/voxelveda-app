@@ -1,24 +1,77 @@
 (function () {
   const status = document.getElementById('status');
-  const setStatus = (message, ok = false) => { if (status) { status.textContent = message; status.style.color = ok ? 'var(--success)' : 'var(--danger)'; } };
-  document.getElementById('recoveryForm')?.addEventListener('submit', async (event) => {
-    event.preventDefault();
-    const email = document.getElementById('recoveryEmail').value.trim();
-    const response = await fetch('/api/auth/password-reset/request', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email }) });
-    const data = await response.json().catch(() => ({}));
-    setStatus(data.message || 'If the account exists, a reset link will be sent.', true);
-  });
-  document.getElementById('passwordTokenForm')?.addEventListener('submit', async (event) => {
-    event.preventDefault();
+  function setStatus(message, tone = 'error') {
+    status.textContent = message;
+    status.style.color = { error: 'var(--danger)', progress: 'var(--primary)', success: 'var(--success)' }[tone];
+  }
+
+  function handleForm(id, progress, timeoutMessage, request) {
+    const form = document.getElementById(id);
+    if (!form) return;
+    const button = form.querySelector('button[type="submit"]');
+    const label = button.textContent;
+    let busy = false;
+    let completed = false;
+    form.addEventListener('submit', async event => {
+      event.preventDefault();
+      if (busy || completed) return;
+      const submission = request(form);
+      if (!submission) return;
+      busy = true;
+      button.disabled = true;
+      button.textContent = progress;
+      form.setAttribute('aria-busy', 'true');
+      setStatus(progress, 'progress');
+      const controller = new AbortController();
+      const timeout = setTimeout(() => controller.abort(), 20000);
+      try {
+        const response = await fetch(submission.url, {
+          method: 'POST', credentials: 'same-origin', signal: controller.signal,
+          headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(submission.body)
+        });
+        const data = await response.json().catch(() => ({}));
+        if (!response.ok) {
+          setStatus(data.message || 'Unable to complete the request. Try again.');
+          return;
+        }
+        setStatus(data.message || submission.success, 'success');
+        if (submission.redirect) {
+          completed = true;
+          try { history.replaceState({}, document.title, location.pathname); } catch {}
+          setTimeout(() => location.replace('/login?message=' + encodeURIComponent('Password updated. Please sign in.')), 1200);
+        }
+      } catch (error) {
+        setStatus(error.name === 'AbortError' ? timeoutMessage : 'Connection interrupted. Check your connection and try again.');
+      } finally {
+        clearTimeout(timeout);
+        busy = false;
+        form.removeAttribute('aria-busy');
+        button.textContent = completed ? 'Password updated' : label;
+        button.disabled = completed;
+      }
+    });
+  }
+
+  handleForm('recoveryForm', 'Sending reset request…', 'The request timed out. Check your inbox or try again.', () => ({
+    url: '/api/auth/password-reset/request',
+    body: { email: document.getElementById('recoveryEmail').value.trim() },
+    success: 'If the account is eligible, a reset link will be sent.'
+  }));
+
+  handleForm('passwordTokenForm', 'Saving password…', 'The request timed out. Try signing in with your new password before retrying.', form => {
     const password = document.getElementById('newPassword').value;
-    if (password !== document.getElementById('confirmPassword').value) return setStatus('Passwords do not match.');
-    const token = new URLSearchParams(location.hash.replace(/^#/, '')).get('token') || '';
-    const endpoint = event.currentTarget.dataset.type === 'invite' ? '/api/auth/invitation/accept' : '/api/auth/password-reset/complete';
-    const response = await fetch(endpoint, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ token, password }) });
-    const data = await response.json().catch(() => ({}));
-    if (!response.ok) return setStatus(data.message || 'Unable to update password.');
-    history.replaceState({}, document.title, location.pathname);
-    setStatus(data.message, true);
-    setTimeout(() => location.replace('/login?message=' + encodeURIComponent('Password updated. Please sign in.')), 1200);
+    if (password !== document.getElementById('confirmPassword').value) {
+      setStatus('Passwords do not match.');
+      return null;
+    }
+    const token = new URLSearchParams(location.hash.replace(/^#/, '')).get('token');
+    if (!token) {
+      setStatus('This link is missing its verification token. Open your latest email link.');
+      return null;
+    }
+    return {
+      url: form.dataset.type === 'invite' ? '/api/auth/invitation/accept' : '/api/auth/password-reset/complete',
+      body: { token, password }, success: 'Password updated.', redirect: true
+    };
   });
 })();

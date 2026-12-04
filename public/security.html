@@ -55,6 +55,17 @@
         </form>
       </section>
     </div>
+    <section class="hub-security-card" aria-labelledby="customerEmailHeading" id="customerEmailVerification" hidden>
+      <h2 id="customerEmailHeading">Customer email</h2>
+      <p id="customerEmailStatus" role="status" aria-live="polite"></p>
+      <div id="customerEmailControls">
+        <button class="button button-secondary" id="requestCustomerEmailCode" type="button">Send verification code</button>
+        <form id="customerEmailCodeForm">
+          <label for="customerEmailCode">Verification code<input id="customerEmailCode" required maxlength="24" autocomplete="one-time-code" spellcheck="false" autocapitalize="none"></label>
+          <button class="button" type="submit">Verify email</button>
+        </form>
+      </div>
+    </section>
     <section class="hub-security-card" aria-labelledby="sessionsHeading">
       <h2 id="sessionsHeading">Active sessions</h2>
       <p>Review the devices using your account. Signing out another session does not change your current device.</p>
@@ -71,5 +82,6 @@
 </main>
 <script src="/step-up.js?v=20260905"></script>
 <script src="/security-page.js?v=20261029-account-actions"></script>
+<script src="/customer-identity.js"></script>
 </body>
 </html>

@@ -4,9 +4,9 @@ const pool = require('../config/db');
 const { logAudit } = require('../services/auditService');
 const { hasPermission } = require('../services/authorizationService');
 const { ensureRfqSchema } = require('../services/rfqSchema');
+const { customerScope, customerScoped } = require('../services/customerRecordScope');
 
 const STATUSES = new Set(['pending', 'approved', 'quoted', 'rejected', 'closed']);
-const CLIENT_ROLES = new Set(['client', 'customer', 'viewer', 'view_only']);
 class RfqError extends Error {
   constructor(message, status = 400, fields = null, code = 'RFQ_VALIDATION_ERROR') { super(message); Object.assign(this, { status, fields, code }); }
 }
@@ -29,9 +29,9 @@ function id(value) {
   return number;
 }
 function scope(req) {
-  if (!CLIENT_ROLES.has(String(req.user?.role || '').toLowerCase())) return { sql: '', params: [] };
-  if (!req.user?.email) throw new RfqError('RFQ not found', 404, null, 'RFQ_NOT_FOUND');
-  return { sql: ' AND LOWER(email) = ?', params: [String(req.user.email).toLowerCase()] };
+  const scoped = customerScope(req.user, 'email');
+  if (customerScoped(req.user) && !scoped.params.length) throw new RfqError('RFQ not found', 404, null, 'RFQ_NOT_FOUND');
+  return scoped;
 }
 function error(res, err) {
   if (err instanceof RfqError) return res.status(err.status).json({ message: err.message, code: err.code, fields: err.fields || undefined });
@@ -138,6 +138,7 @@ exports.updateRFQ = async (req, res) => {
     const recordId = id(req.params.id || req.body.rfq_id), data = input(req.body);
     const revision = await transaction(async (db) => {
       const row = await record(db, req, recordId);
+      if (customerScoped(req.user) && data.email !== scope(req).params[0]) throw new RfqError('Use your account email address', 403, { email: 'Use your account email' });
       if (!['pending', 'rejected'].includes(String(row.status).toLowerCase())) throw new RfqError('Only pending or rejected RFQs can be edited', 409, null, 'RFQ_EDIT_CONFLICT');
       if (req.body.revision !== undefined && Number(req.body.revision) !== Number(row.revision)) throw new RfqError('This RFQ was edited by another person. Reload it before saving.', 409, null, 'RFQ_VERSION_CONFLICT');
       await db.query('UPDATE rfqs SET customer_name = ?, email = ?, phone = ?, material = ?, quantity = ?, application = ?, revision = revision + 1, updated_at = NOW() WHERE id = ?', [...Object.values(data), recordId]);
@@ -154,8 +155,9 @@ exports.getRFQ = async (req, res) => {
     const [[rfq]] = await pool.query(`SELECT * FROM rfqs WHERE id = ?${isolation.sql}`, [recordId, ...isolation.params]);
     if (!rfq) throw new RfqError('RFQ not found', 404, null, 'RFQ_NOT_FOUND');
     const financial = hasPermission(req.user, 'VIEW_FINANCE');
-    const [documents] = await pool.query(`SELECT id, invoice_no, ${financial ? 'total,' : ''} status, created_at FROM invoices WHERE rfq_id = ? AND IFNULL(deleted, 0) = 0 ORDER BY id`, [recordId]);
-    const [history] = await pool.query(`SELECT a.action, a.old_value, a.new_value, a.created_at, u.name AS actor_name FROM audit_logs a LEFT JOIN users u ON u.id = a.actor_id WHERE LOWER(a.module) = 'rfq' AND a.record_id = ? ORDER BY a.id DESC LIMIT 100`, [String(recordId)]);
+    const documentScope = customerScope(req.user, 'customer_email');
+    const [documents] = await pool.query(`SELECT id, invoice_no, ${financial ? 'total,' : ''} status, created_at FROM invoices WHERE rfq_id = ? AND IFNULL(deleted, 0) = 0${documentScope.sql} ORDER BY id`, [recordId, ...documentScope.params]);
+    const [history] = customerScoped(req.user) ? [[]] : await pool.query(`SELECT a.action, a.old_value, a.new_value, a.created_at, u.name AS actor_name FROM audit_logs a LEFT JOIN users u ON u.id = a.actor_id WHERE LOWER(a.module) = 'rfq' AND a.record_id = ? ORDER BY a.id DESC LIMIT 100`, [String(recordId)]);
     return res.json({ rfq, documents, history });
   } catch (err) { return error(res, err); }
 };

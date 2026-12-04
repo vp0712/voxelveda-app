@@ -132,7 +132,11 @@
     device = { ...await call('/installation'), eligible };
   }
   function acceptInventory(value) {
-    inventory = { loaded: true, enabled: value?.enabled === true, eligible: value?.eligible === true, error: '' };
+    const count = value?.low_stock;
+    const lowStock = count && [count.batches, count.raw_materials, count.packaging].every(value => Number.isSafeInteger(value) && value >= 0)
+      ? count : null;
+    inventory = { loaded: true, enabled: value?.enabled === true, eligible: value?.eligible === true,
+      lastDelivery: value?.last_delivery?.status, lowStock, error: '' };
   }
   async function refreshInventory() {
     if (!loggedIn || !Object.hasOwn(configuration || {}, 'inventory_push_available')) {
@@ -172,6 +176,20 @@
       ? 'The push provider did not accept the latest attendance alert. Refresh the status or contact an administrator.'
       : 'The latest attendance alert failed to send. Refresh the status or contact an administrator.';
     return 'The latest attendance delivery status is unavailable. Refresh the status or contact an administrator.';
+  }
+  function inventoryDeliveryMessage() {
+    if (!inventory.enabled) return '';
+    const messages = {
+      missed: 'The latest inventory push missed its 10-minute delivery window. The alert is still available in Production inventory.',
+      skipped: 'The latest inventory push was skipped because its delivery requirements changed. The alert is still available in Production inventory.',
+      queued: 'The latest inventory push is waiting to be sent.',
+      sending: 'The latest inventory push is being sent.',
+      accepted: 'The push provider accepted the latest inventory alert. Receipt on this device is unconfirmed.',
+      failed: 'The latest inventory push could not be sent. The alert is still available in Production inventory.',
+      uncertain: 'The latest inventory push result is unconfirmed. Automatic resend is paused to avoid a duplicate.'
+    };
+    if (!inventory.lastDelivery) return 'No inventory alerts recorded since this device was connected.';
+    return Object.hasOwn(messages, inventory.lastDelivery) ? messages[inventory.lastDelivery] : '';
   }
   async function unsubscribeWhenUnused() {
     if (device.registered || device.release_opt_in || device.team_linked || attendance.enabled || inventory.enabled) return;
@@ -419,6 +437,21 @@
     if (isSettings && loggedIn && (inventory.eligible || inventory.enabled || inventory.error)) {
       panel.append(element('h3', 'Inventory alerts'));
       panel.append(element('p', 'Receive a generic alert on this device when inventory work needs your attention. Sign in to view the details in Production inventory.'));
+      if (inventory.eligible && inventory.lowStock) {
+        const { batches, raw_materials, packaging } = inventory.lowStock;
+        const summary = batches + raw_materials + packaging === 0 ? 'No items are currently at or below their alert level.' :
+          `${batches} stock ${batches === 1 ? 'batch' : 'batches'}, ${raw_materials} raw ${raw_materials === 1 ? 'material' : 'materials'} and ${packaging} packaging ${packaging === 1 ? 'item' : 'items'} are at or below their alert level.`;
+        const details = element('p', summary, 'vv-device-status');
+        details.setAttribute('data-inventory-low-stock', '');
+        panel.append(details);
+      }
+      const deliveryMessage = inventoryDeliveryMessage();
+      if (deliveryMessage) {
+        const delivery = element('p', deliveryMessage, 'vv-device-status');
+        delivery.setAttribute('data-inventory-delivery-status', '');
+        delivery.setAttribute('role', 'status');
+        panel.append(delivery);
+      }
       const available = configuration.inventory_push_available === true && (platform.native
         ? native()?.available && platform.version && platform.pushConfigured : webAvailable());
       if (inventory.error) panel.append(element('p', inventory.error), button('Retry inventory settings', () => change(async () => {
@@ -431,6 +464,7 @@
           acceptInventory(await call('/installation/inventory', 'DELETE'));
           await reloadInstallation();
           await unsubscribeWhenUnused();
+          await refreshInventory();
           return 'Inventory alerts turned off for this device.';
         }
         const destination = await makeDestination({ request: true });
@@ -439,9 +473,18 @@
         acceptInventory(await call('/installation/inventory', 'PUT', { enabled: true }));
         if (!inventory.enabled) throw new Error('Inventory alerts were not enabled. Please try again.');
         await reloadInstallation();
+        await refreshInventory();
         return 'Inventory alerts enabled for this signed-in account on this device.';
       }, output)));
       else panel.append(element('p', 'Inventory push is unavailable on this installation. You can view inventory alerts in Notifications. On iPhone or iPad, use the installed app or add Voxel Veda to your Home Screen.'));
+      if (inventory.eligible) panel.append(button('Refresh inventory status', () => change(async () => {
+        await refreshInventory();
+        if (inventory.error) throw new Error(inventory.error);
+        return 'Inventory status refreshed.';
+      }, output)));
+      if (inventory.enabled && ['missed', 'skipped', 'failed'].includes(inventory.lastDelivery)) {
+        panel.append(button('Open Production inventory', () => noticeTapped('inventory', { direct: true })));
+      }
     }
     panel.append(output);
     host.replaceChildren(panel);

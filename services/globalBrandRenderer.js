@@ -23,6 +23,9 @@ function canonicalizeLogoPaths(html) {
 function injectGlobalBrand(html) {
   let rendered = canonicalizeLogoPaths(html);
   if (!rendered) return rendered;
+  const googleContinuation = /<section\b[^>]*\bdata-google-continuation\b/i.test(rendered);
+  const authEntry = googleContinuation || /<form\b[^>]*\bid=["'](?:loginForm|registerForm|recoveryForm|passwordTokenForm|mfaForm)["']/i.test(rendered);
+  const authDeviceEntry = googleContinuation || /<form\b[^>]*\bid=["'](?:loginForm|mfaForm)["']/i.test(rendered);
   rendered=rendered.replace(/<link\b[^>]*href=["']\/?(?:advanced-theme|role-portal)\.css(?:\?[^"']*)?["'][^>]*>/gi, '');
   rendered=rendered.replace(/(["'])(\/?style\.css)(?:\?[^"'\s>]*)?\1/g, '$1$2?v=20261009-navy-blue$1');
   // Canonicalize existing links before adding them to prevent duplicated styles.
@@ -49,24 +52,25 @@ function injectGlobalBrand(html) {
   if (!rendered.includes('id="vvGlobalBrandLoader"')) rendered = rendered.replace(/<body([^>]*)>/i, (match) => `${match}${loaderMarkup}`);
   if (!rendered.includes(BRAND_JS)) rendered = rendered.replace(/<\/body>/i, `  <script src="${BRAND_JS}" defer></script>\n</body>`);
   if (!rendered.includes('/responsive-foundation.css')) rendered=rendered.replace(/<\/head>/i,'<link rel="stylesheet" href="/responsive-foundation.css">\n</head>');
-  if (!rendered.includes('/responsive-foundation.js')) rendered=rendered.replace(/<\/body>/i,'<script src="/responsive-foundation.js" defer></script>\n</body>');
-
+  if (!authEntry && !rendered.includes('/responsive-foundation.js')) rendered=rendered.replace(/<\/body>/i,'<script src="/responsive-foundation.js" defer></script>\n</body>');
   // Every retained page uses the same overlay lifecycle, including Android Back
   // handling for the dedicated-page navigation drawer and foreground feedback.
-  if(!rendered.includes('/workspace-overlays.js'))rendered=rendered.replace(/<\/head>/i,'<script src="/workspace-overlays.js" defer></script>\n</head>');
-  if(!rendered.includes('/action-feedback.js'))rendered=rendered.replace(/<\/head>/i,'<link rel="stylesheet" href="/action-feedback.css"><script src="/action-feedback.js" defer></script>\n</head>');
-  if(!rendered.includes('/workspace-dialog.js'))rendered=rendered.replace(/<\/head>/i,'<link rel="stylesheet" href="/workspace-dialog.css"><script src="/workspace-dialog.js" defer></script>\n</head>');
-  if(!rendered.includes('/invoice-detail.js'))rendered=rendered.replace(/<\/head>/i,'<link rel="stylesheet" href="/invoice-detail.css"><script src="/invoice-detail.js" defer></script>\n</head>');
+  if (!authEntry) {
+    if(!rendered.includes('/workspace-overlays.js'))rendered=rendered.replace(/<\/head>/i,'<script src="/workspace-overlays.js" defer></script>\n</head>');
+    if(!rendered.includes('/action-feedback.js'))rendered=rendered.replace(/<\/head>/i,'<link rel="stylesheet" href="/action-feedback.css"><script src="/action-feedback.js" defer></script>\n</head>');
+    if(!rendered.includes('/workspace-dialog.js'))rendered=rendered.replace(/<\/head>/i,'<link rel="stylesheet" href="/workspace-dialog.css"><script src="/workspace-dialog.js" defer></script>\n</head>');
+    if(!rendered.includes('/invoice-detail.js'))rendered=rendered.replace(/<\/head>/i,'<link rel="stylesheet" href="/invoice-detail.css"><script src="/invoice-detail.js" defer></script>\n</head>');
+  }
   if(!rendered.includes('/android-app.js'))rendered=rendered.replace(/<\/head>/i,'<script src="/android-app.js" defer></script>\n</head>');
-  if(!rendered.includes('/device-notices.js'))rendered=rendered.replace(/<\/head>/i,
+  if((!authEntry || authDeviceEntry) && !rendered.includes('/device-notices.js'))rendered=rendered.replace(/<\/head>/i,
     '<link rel="stylesheet" href="/device-notices.css"><script src="/native-device-push.js" defer></script><script src="/device-notices.js" defer></script>\n</head>');
   // Report readers need the shared PDF helper. Public authentication/profile
   // pages keep their existing form lifecycle and must not gain its interceptors.
   if(!rendered.includes('/operations-ui.js')&&/\bclass=["'][^"']*\bdocument-reader\b/.test(rendered))rendered=rendered.replace(/<\/head>/i,
     '<script src="/operations-ui.js" defer></script>\n</head>');
-  if(!rendered.includes('/document-email.js'))rendered=rendered.replace(/<\/head>/i,
+  if(!authEntry && !rendered.includes('/document-email.js'))rendered=rendered.replace(/<\/head>/i,
     `<link rel="stylesheet" href="${DOCUMENT_EMAIL_CSS}"><script src="${DOCUMENT_EMAIL_JS}" defer></script>\n</head>`);
-  if(!rendered.includes('/action-icons.js'))rendered=rendered.replace(/<\/head>/i,
+  if(!authEntry && !rendered.includes('/action-icons.js'))rendered=rendered.replace(/<\/head>/i,
     `<link rel="stylesheet" href="${ACTION_ICONS_CSS}"><script src="${ACTION_ICONS_JS}" defer></script>\n</head>`);
   // Keep the shared presentation last, after retained role/module styles. It
   // never rewrites permissions, chart configuration or business navigation.
@@ -74,7 +78,7 @@ function injectGlobalBrand(html) {
     `<link rel="stylesheet" href="${BUSINESS_HUB_CONTENT_CSS}">\n</head>`);
   if (!rendered.includes(BUSINESS_HUB_CSS)) rendered = rendered.replace(/<\/head>/i,
     `<link rel="stylesheet" href="${BUSINESS_HUB_CSS}">\n</head>`);
-  if (!rendered.includes('/business-hub-shell.js')) rendered = rendered.replace(/<\/body>/i,
+  if (!authEntry && !rendered.includes('/business-hub-shell.js')) rendered = rendered.replace(/<\/body>/i,
     `<script src="${BUSINESS_HUB_JS}" defer></script>\n</body>`);
   return rendered;
 }

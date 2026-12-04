@@ -1,7 +1,10 @@
 let vvClientUser={};
 let clientRequestBusy=false,clientRecordEpoch=0,clientInvoiceCompanyFolderPanel=null;
 const clientRecordState={RFQ:{page:1,search:''},Invoice:{page:1,search:''}};
-const clientOwner=()=>String(vvClientUser.id||'')+':'+String(localStorage.getItem('user')||'');
+const clientOwner=()=>{
+  try { return String(vvClientUser.id || '') + ':' + String(localStorage.getItem('user') || ''); }
+  catch { return String(vvClientUser.id || ''); }
+};
 const clientInvoiceSelectedFolder=()=>new URLSearchParams(location.search).get('invoice_folder')||'';
 function selectClientInvoiceCompanyFolder(folder){
  const url=new URL(location.href);if(folder)url.searchParams.set('invoice_folder',folder);else url.searchParams.delete('invoice_folder');
@@ -30,7 +33,7 @@ async function loadClientIdentity(){
   if(!['viewer','view_only','client','customer'].includes(role)){
     window.location.replace(role==='admin'||role==='super_admin'?'/admin':'/dashboard'); return;
   }
-  localStorage.setItem('user',JSON.stringify(vvClientUser));localStorage.setItem('role',vvClientUser.role);
+  try { localStorage.setItem('user',JSON.stringify(vvClientUser)); localStorage.setItem('role',vvClientUser.role); } catch {}
   const name=vvClientUser.name||'Client';
   document.getElementById('clientWelcome').textContent='Welcome, '+name;
   document.getElementById('clientProfileName').textContent=name;
@@ -79,15 +82,16 @@ async function submitClientRfq(){
 async function clientLogout(){
   try{const response=await fetch('/api/auth/logout',{method:'POST',credentials:'same-origin',headers:window.VVDeviceNotices?.headers?.()});if(!response.ok)throw new Error();}catch{clientStatus('Sign out could not be confirmed. Retry when connected.','error');return;}
   clientRecordEpoch++;
-  localStorage.removeItem('user');localStorage.removeItem('role');localStorage.removeItem('token');
+  try { localStorage.removeItem('user'); localStorage.removeItem('role'); localStorage.removeItem('token'); } catch {}
   window.location.href='/login';
 }
 
 document.addEventListener('DOMContentLoaded',loadClientIdentity);
 async function loadClientRecords(){
   const epoch=++clientRecordEpoch,owner=clientOwner();
-  const permissions=[...(Array.isArray(vvClientUser.permissions)?vvClientUser.permissions:[]),...(Array.isArray(vvClientUser.effective_permissions)?vvClientUser.effective_permissions:[])];
+  const permissions=Array.isArray(vvClientUser.effective_permissions)?vvClientUser.effective_permissions:[];
   const sources=[];if(permissions.includes('VIEW_RFQS')||permissions.includes('rfqs'))sources.push(['/api/rfq','rfqs','RFQ']);if(permissions.includes('VIEW_FINANCE')||permissions.includes('finance'))sources.push(['/api/invoice','invoices','Invoice']);
+  const verification=document.getElementById('clientEmailVerification');if(verification)verification.hidden=Boolean(sources.length);
   const panel=document.getElementById('clientRecords'),list=document.getElementById('clientRecordList');clientInvoiceCompanyFolderPanel?.destroy();clientInvoiceCompanyFolderPanel=null;list.replaceChildren();panel.hidden=!sources.length;
   for(const [url,key,label]of sources){
     const section=document.createElement('section'),heading=document.createElement('h3');heading.textContent=label==='RFQ'?'RFQs & quotations':'Invoices & documents';section.append(heading);list.append(section);

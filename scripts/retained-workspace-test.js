@@ -13,7 +13,7 @@ function storage(initial = {}) {
 function nodes() {
   const map = new Map();
   const get = (id) => {
-    if (!map.has(id)) map.set(id, { id, value: '', textContent: '', hidden: false, disabled: false, checked: false, dataset: {}, attributes: {}, events: {}, setAttribute(key, value) { this.attributes[key] = value; }, addEventListener(type, handler) { this.events[type] = handler; }, reportValidity: () => true });
+    if (!map.has(id)) map.set(id, { id, value: '', textContent: '', hidden: false, disabled: false, checked: false, style: {}, dataset: {}, attributes: {}, events: {}, setAttribute(key, value) { this.attributes[key] = value; }, removeAttribute(key) { delete this.attributes[key]; }, addEventListener(type, handler) { this.events[type] = handler; }, reportValidity: () => true, focus() {} });
     return map.get(id);
   };
   return { get, document: { getElementById: get, addEventListener() {} } };
@@ -22,6 +22,9 @@ function harness(file, fetchImpl, opts = {}) {
   const dom = nodes();
   const destinations = [];
   const context = { document: dom.document, fetch: fetchImpl, localStorage: storage({ user: 'cached', role: 'admin', token: 'old' }), sessionStorage: storage(opts.session), console, URLSearchParams, AbortController, setTimeout, clearTimeout, Date, window: { location: { pathname: '/login', hash: opts.hash || '', search: opts.search || '', replace: (target) => destinations.push(target) } }, history: { replaceState() {} } };
+  if (opts.storageUnavailable) {
+    for (const key of ['localStorage', 'sessionStorage']) Object.defineProperty(context, key, { get() { throw new Error('Storage blocked'); } });
+  }
   vm.createContext(context);
   vm.runInContext(read(file), context, { filename: file });
   return { ...dom, context, destinations };
@@ -102,6 +105,25 @@ async function run() {
   const expired = harness('login.js', async () => response(401, {}));
   assert.equal(await expired.context.redirectSavedSession(), 'anonymous');
   assert.equal(expired.context.localStorage.getItem('user'), null, 'a confirmed expired session clears saved identity');
+  const blockedStorage = harness('login.js', async () => response(200, { user: { id: 56, role: 'staff' } }), { storageUnavailable: true, search: '?returnTo=%2Fprofile' });
+  assert.equal(await blockedStorage.context.redirectSavedSession(), 'redirected');
+  assert.deepEqual(blockedStorage.destinations, ['/profile']);
+  blockedStorage.get('email').value = 'fixture@example.invalid';
+  blockedStorage.get('password').value = 'Fixture-password';
+  await blockedStorage.context.login();
+  assert.equal(blockedStorage.context.window.location.href, '/profile');
+  const cookieVerification = harness('mfa.js', async (url, request) => {
+    if (url.endsWith('/start')) return response(200, { qr_code: 'fixture-image', manual_key: 'fixture-key' });
+    assert.deepEqual(JSON.parse(request.body), { code: '123456' }, 'The cookie handoff does not depend on optional browser storage.');
+    return response(200, { user: { id: 56, role: 'staff' }, recovery_codes: ['fixture-one-time-code'] });
+  }, { storageUnavailable: true, search: '?setup=1&handoff=cookie&returnTo=%2Fsecurity' });
+  await flush();
+  cookieVerification.get('mfaCode').value = '123456';
+  await cookieVerification.get('mfaForm').events.submit(event);
+  assert.equal(cookieVerification.get('recoveryPanel').hidden, false);
+  assert.equal(cookieVerification.get('recoveryCodes').textContent, 'fixture-one-time-code');
+  cookieVerification.get('continueLogin').events.click();
+  assert.deepEqual(cookieVerification.destinations, ['/security']);
   for (const target of ['/admin', '/finance/reports/RPT_example/view', '/portal/staff', '/request-quote', '//evil.invalid', '/security?returnTo=%2Fdashboard', '/dashboard?team_activity=1']) {
     const mfa = harness('mfa.js', async () => response(200, { user: { role: 'finance_admin' } }), { session: { vv_mfa_challenge: 'test-challenge', vv_mfa_return_to: target } });
     await mfa.get('mfaForm').events.submit(event);

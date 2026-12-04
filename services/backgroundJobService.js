@@ -75,6 +75,7 @@ class BackgroundJobService {
     this.jobs.set(jobKey, {
       jobKey,
       handler: definition.handler,
+      intervalMs: definition.intervalMs,
       leaseMs: boundedInteger(definition.leaseMs ?? this.env.BACKGROUND_JOB_LEASE_MS, 120000, 10000, 3600000),
       maxAttempts: boundedInteger(definition.maxAttempts ?? this.env.BACKGROUND_JOB_MAX_ATTEMPTS, 5, 1, 20),
       retryBaseMs: boundedInteger(definition.retryBaseMs ?? this.env.BACKGROUND_JOB_RETRY_BASE_MS, 30000, 1000, 3600000),
@@ -86,9 +87,10 @@ class BackgroundJobService {
   }
 
   registeredJobs() {
-    return [...this.jobs.values()].map(({ handler: _handler, enabled, ...job }) => ({
+    return [...this.jobs.values()].map(({ handler: _handler, enabled, intervalMs, ...job }) => ({
       ...job,
-      enabled: Boolean(enabled())
+      enabled: Boolean(enabled()),
+      scheduleIntervalMs: intervalMs === undefined ? null : boundedInteger(typeof intervalMs === 'function' ? intervalMs() : intervalMs, 300000, 1000, 86400000)
     }));
   }
 
@@ -278,6 +280,7 @@ class BackgroundJobService {
           job_key: job.jobKey,
           description: job.description,
           enabled: job.enabled,
+          schedule_interval_ms: job.scheduleIntervalMs,
           lease_active: Number(lease?.lease_active || 0) === 1,
           heartbeat_at: lease?.heartbeat_at || null,
           lease_expires_at: lease?.lease_expires_at || null,

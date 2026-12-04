@@ -57,7 +57,7 @@ function pageAuth({ adminOnly = false, allowMfaSetup = false, signInEntry = fals
          LIMIT 1`,
         [decoded.id]
       );
-      const blocked = ['LOCKED', 'SUSPENDED', 'DISABLED', 'TERMINATED'];
+      const blocked = ['INVITED', 'PASSWORD_RESET_REQUIRED', 'LOCKED', 'SUSPENDED', 'DISABLED', 'TERMINATED'];
       if (!user || Number(user.active) === 0 || blocked.includes(String(user.account_status).toUpperCase()) || Number(user.session_version) !== Number(session.session_version)) return rejectSession();
 
       const role = String(user.role || decoded.role || 'staff').trim().toLowerCase();

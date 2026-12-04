@@ -323,10 +323,15 @@ async function main() {
       { method, input, cookie, headers: deviceHeaders });
     const registration = { platform: 'android', installed_version: '1', destination: { token: installation.token } };
     ok(await deviceApi('PUT','',registration));
-    assert.deepEqual(ok(await deviceApi('GET','/inventory')), { eligible: true, enabled: false });
+    const beforeOverview = ok(await deviceApi('GET','/inventory'));
+    assert.equal(beforeOverview.eligible, true); assert.equal(beforeOverview.enabled, false); assert.equal(beforeOverview.last_delivery, null);
+    const lowItem = ok(await write('/api/stock', stockBody(prefix + '-SUMMARY-LOW', 0)));
+    assert.deepEqual(ok(await deviceApi('GET','/inventory')).low_stock, { ...beforeOverview.low_stock, batches: beforeOverview.low_stock.batches + 1 });
+    ok(await write('/api/stock/delete', { id: lowItem.stock_id }));
+    assert.deepEqual(ok(await deviceApi('GET','/inventory')).low_stock, beforeOverview.low_stock);
     assert.equal((await deviceApi('PUT','/inventory',{})).status, 422);
     assert.deepEqual(ok(await deviceApi('PUT','/inventory',{ enabled: true })), { eligible: true, enabled: true });
-    assert.deepEqual(ok(await deviceApi('GET','/inventory',undefined,actors.foreign.cookie)), { eligible: false, enabled: false });
+    assert.deepEqual(ok(await deviceApi('GET','/inventory',undefined,actors.foreign.cookie)), { eligible: false, enabled: false, last_delivery: null, low_stock: null });
     assert.equal((await deviceApi('PUT','/inventory',{ enabled: true },actors.foreign.cookie)).status, 403);
     assert.equal(ok(await deviceApi('GET','/inventory')).enabled, true, 'A foreign account cannot consume or replace the owner\'s consent.');
     const [[bound]] = await pool.query('SELECT * FROM notice_inventory_bindings WHERE installation_id=?', [installation.id]);
@@ -338,9 +343,20 @@ async function main() {
     const pushed = [], acceptPush = async (platform,destination,payload) => {
       pushed.push({platform,destination,payload}); return { status: 'accepted', code: 'FIXTURE_INVENTORY_ACCEPTED' };
     };
+    assert.equal(ok(await deviceApi('GET','/inventory')).last_delivery, null, 'No delivery history is read from before the current consent.');
+    const missedSource = await newPushSource('OUTAGE');
+    await pool.query('UPDATE notifications SET created_at=NOW()-INTERVAL 11 MINUTE WHERE id=?', [missedSource.notice.id]);
+    assert.deepEqual(ok(await deviceApi('GET','/inventory')).last_delivery, { status: 'missed' });
+    await inventoryPush.dispatchInventoryNotices(process.env,acceptPush);
+    assert.equal(pushed.length, 0); assert.equal(await delivery(missedSource.notice.id), undefined);
+    assert(ok(await inventoryList(actors.owner.cookie)).notifications.some(notice => String(notice.id) === String(missedSource.notice.id)));
+    const wrongInstallation = await api('/api/device-notices/installation/inventory', { headers: { ...deviceHeaders,
+      'X-VV-Installation-Key': crypto.randomBytes(32).toString('base64url') } });
+    assert.equal(ok(wrongInstallation).last_delivery, null, 'Delivery state requires the current installation credential.');
     // No sleep or timestamp rewriting: a genuine immediate post-consent HTTP
     // write must survive the legacy second-precision notification timestamp.
     const firstPush = await newPushSource('IMMEDIATE');
+    assert.deepEqual(ok(await deviceApi('GET','/inventory')).last_delivery, { status: 'queued' });
     ok(await deviceApi('PUT','/inventory',{ enabled: true }));
     assert.deepEqual((await pool.query('SELECT * FROM notice_inventory_bindings WHERE installation_id=?', [installation.id]))[0][0], bound);
     await Promise.all([inventoryPush.dispatchInventoryNotices(process.env,acceptPush),inventoryPush.dispatchInventoryNotices(process.env,acceptPush)]);
@@ -349,6 +365,7 @@ async function main() {
     assert.equal(pushed[0].payload.body,titleFor('New stock added',prefix+'-PUSH-IMMEDIATE',actors.foreign));
     assert.ok(!JSON.stringify(pushed[0].payload).includes('PRIVATE-BATCH') && !JSON.stringify(pushed[0].payload).includes('Synthetic private notes'));
     assert.equal((await delivery(firstPush.notice.id)).status, 'accepted'); assert.equal((await delivery(firstPush.notice.id)).attempts, 1);
+    assert.deepEqual(ok(await deviceApi('GET','/inventory')).last_delivery, { status: 'accepted' });
     assert.equal((await pool.query('SELECT COUNT(*) n FROM notice_inventory_deliveries WHERE installation_id=?', [installation.id]))[0][0].n, 1, 'Consent never backfills previously saved inventory notices.');
     await inventoryPush.dispatchInventoryNotices(process.env,acceptPush); assert.equal(pushed.length, 1, 'Accepted owner pushes do not repeat after dispatch restart.');
     const legacyPush=await newPushSource('LEGACY');
@@ -369,6 +386,14 @@ async function main() {
     await pool.query("UPDATE notice_inventory_deliveries SET next_attempt_at=DATE_SUB(UTC_TIMESTAMP(3),INTERVAL 1 SECOND) WHERE installation_id=? AND notification_id=? AND status='queued'", [installation.id,retrySource.notice.id]);
     await inventoryPush.dispatchInventoryNotices(process.env,retryPush);
     assert.equal(retryCalls, 2); assert.equal((await delivery(retrySource.notice.id)).status, 'accepted'); assert.equal((await delivery(retrySource.notice.id)).attempts, 2);
+    const expiredQueue = await newPushSource('EXPIRED-QUEUE');
+    await inventoryPush.dispatchInventoryNotices(process.env,async () => ({ status:'retry',code:'FIXTURE_RATE_LIMIT' }));
+    assert.equal((await delivery(expiredQueue.notice.id)).status, 'queued');
+    await pool.query('UPDATE notifications SET created_at=NOW()-INTERVAL 11 MINUTE WHERE id=?', [expiredQueue.notice.id]);
+    await pool.query('UPDATE notice_inventory_deliveries SET next_attempt_at=UTC_TIMESTAMP(3) WHERE installation_id=? AND notification_id=?', [installation.id,expiredQueue.notice.id]);
+    assert.deepEqual(ok(await deviceApi('GET','/inventory')).last_delivery, { status:'missed' });
+    await inventoryPush.dispatchInventoryNotices(process.env,async () => { throw new Error('An expired retry reached the push provider'); });
+    assert.deepEqual(ok(await deviceApi('GET','/inventory')).last_delivery, { status:'skipped' });
     const permissionSource = await newPushSource('REVOKED'); let revokedCalls = 0;
     await inventoryPush.dispatchInventoryNotices(process.env,async () => { revokedCalls++; return { status:'retry',code:'FIXTURE_PENDING_PERMISSION_RECHECK' }; });
     await pool.query('UPDATE users SET permissions=JSON_ARRAY() WHERE id=?', [ownerId]);
@@ -405,7 +430,8 @@ async function main() {
       no_historical_backfill: true, compatibility_originals_preserved: true, own_unread_foreign_denied: true,
       safe_first_party_targets: true, native_push_http_opt_in: true, push_sender_simulated: true,
       exact_owner_device_only: true, concurrent_push_claim_once: true, safe_actor_item_push_preview: true, legacy_preview_generic:true,push_retry_and_uncertainty: true,
-      push_source_permission_optout_logout_rechecks: true, native_device_receipt_unverified: true });
+      push_source_permission_optout_logout_rechecks: true, missed_push_status_preserves_in_app: true,
+      owner_low_stock_summary: true, native_device_receipt_unverified: true });
     if (process.env.OWNER_INVENTORY_PROOF_DIR) { await fs.mkdir(process.env.OWNER_INVENTORY_PROOF_DIR, { recursive: true }); await fs.writeFile(path.join(process.env.OWNER_INVENTORY_PROOF_DIR, 'owner-inventory-mysql.json'), JSON.stringify(proof,null,2)); }
     console.log('OWNER_INVENTORY_MYSQL_OK: authenticated stock/material quantity changes, fresh actor/item snapshots, same/cross-batch corrections and void retries, scoped owner visibility, safe push previews with legacy fallback, global unread, permission/status isolation and atomic notification rollback. Disposable fixtures only.');
   } finally { await new Promise(resolve => server.close(resolve)); }

@@ -63,9 +63,9 @@ async function main() {
   assert.equal(results.reduce((sum, value) => sum + value.skipped, 0), RETAINED_MIGRATIONS.length * 2);
   await assertOriginalRegisterSchemas(pool);
   const registeredMigrations = discoverMigrations(RETAINED_MIGRATIONS_DIR);
-  const migration = registeredMigrations[0], latestMigration = '20261201_inventory_device_notices';
-  assert.equal(RETAINED_MIGRATIONS.length,9,'This release contains exactly the nine reviewed additive migrations.');
-  assert.equal(RETAINED_MIGRATIONS.at(-1),latestMigration);
+  const migration = registeredMigrations[0], latestMigration = RETAINED_MIGRATIONS.at(-1);
+  assert(RETAINED_MIGRATIONS.includes('20261204_customer_identity'));
+  assert(RETAINED_MIGRATIONS.includes('20261204_google_oauth'));
   assert(results.every(result=>result.schema_version===latestMigration),'Every concurrent runner reports the actual latest applied schema.');
   const [allLedger]=await pool.query('SELECT migration_id,checksum_sha256,status,applied_at,started_at,updated_at FROM schema_migrations ORDER BY migration_id');
   assert.deepEqual(allLedger.map(row=>row.migration_id),[...RETAINED_MIGRATIONS],'Fresh and upgrade ledgers contain every registered migration exactly once.');

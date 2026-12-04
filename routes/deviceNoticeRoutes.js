@@ -106,9 +106,7 @@ router.delete('/installation/attendance', auth, browserSession, endpoint(async (
   res.json({ eligible: attendanceEligible(req.user), enabled: false });
 }));
 router.get('/installation/inventory', auth, browserSession, endpoint(async (req,res) => {
-  const eligible = await service.inventoryEligible(req);
-  const enabled = eligible && await service.inventoryStatus(req.deviceKey,req);
-  return res.json({ eligible, enabled });
+  return res.json(await service.inventoryDeliveryOverview(req.deviceKey, req));
 }));
 router.put('/installation/inventory', auth, browserSession, endpoint(async (req,res) => {
   if (!(await service.inventoryEligible(req))) return res.status(403).json({ message:'Authorised owner inventory access is required.' });

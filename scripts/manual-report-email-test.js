@@ -215,11 +215,12 @@ async function main() {
   assert.equal(f.invoiceReads.at(-1).query.version, version, 'Prepare must preserve the reviewed invoice version contract');
   await service.getSnapshot(f.request(), versionedInvoice.snapshot_id);
   assert.equal(f.invoiceReads.at(-1).query.version, undefined, 'Current ownership/model scope recheck must not bind harmless delivery-state version changes');
-  const customer = { ...f.staff, role: 'customer' }, customerReq = f.request(customer);
+  const customer = { ...f.staff, role: 'customer', customerIdentity: { customerId: 81, email: f.staff.email } }, customerReq = f.request(customer);
+  await assert.rejects(() => service.prepare(f.request({ ...customer, customerIdentity: null }), { type: 'invoice', record_id: 9 }), { code: 'PERMISSION_DENIED' });
   const ownInvoice = await service.prepare(customerReq, { type: 'invoice', record_id: 9 });
   await assert.rejects(() => service.send(customerReq, ownInvoice.snapshot_id, { ...input, expected_sha256: ownInvoice.sha256, request_id: crypto.randomUUID(), to: 'other@example.invalid' }), { code: 'REPORT_EMAIL_RECIPIENT_FORBIDDEN' });
-  await assert.rejects(() => service.prepare(f.request({ ...customer, email: 'other@example.invalid' }), { type: 'invoice', record_id: 9 }), { code: 'CUSTOMER_RECORD_NOT_FOUND' });
-  const changedCustomer = { ...customer, email: 'other@example.invalid' }, customerReadsBefore = f.storageReads.length;
+  const changedCustomer = { ...customer, email: 'other@example.invalid', customerIdentity: { customerId: 82, email: 'other@example.invalid' } }, customerReadsBefore = f.storageReads.length;
+  await assert.rejects(() => service.prepare(f.request(changedCustomer), { type: 'invoice', record_id: 9 }), { code: 'CUSTOMER_RECORD_NOT_FOUND' });
   await assert.rejects(() => service.getSnapshot(f.request(changedCustomer), ownInvoice.snapshot_id, { recheck: false }), { code: 'CUSTOMER_RECORD_NOT_FOUND' });
   await assert.rejects(() => service.status(f.request(changedCustomer), ownInvoice.snapshot_id), { code: 'CUSTOMER_RECORD_NOT_FOUND' });
   await assert.rejects(() => service.send(f.request(changedCustomer), ownInvoice.snapshot_id, { to: changedCustomer.email, expected_sha256: ownInvoice.sha256, request_id: crypto.randomUUID() }), { code: 'CUSTOMER_RECORD_NOT_FOUND' });

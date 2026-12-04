@@ -6,13 +6,17 @@ const { isSecurityEventCapacityError, pruneSecurityEvents } = require('./securit
 
 async function createSession({ id, token, userId, sessionVersion, assuranceLevel = 1, expiresAt, req }) {
   await ensureSecuritySchema();
-  await pool.query(
+  const [result] = await pool.query(
     `INSERT INTO auth_sessions
      (id, user_id, token_hash, assurance_level, session_version, ip_address, user_agent, expires_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, FROM_UNIXTIME(?))`,
+     SELECT ?, ?, ?, ?, ?, ?, ?, FROM_UNIXTIME(?) FROM users
+     WHERE id = ? AND session_version = ? AND active = 1 AND deleted_at IS NULL
+       AND UPPER(COALESCE(NULLIF(TRIM(account_status), ''), 'ACTIVE')) IN ('ACTIVE', 'MFA_SETUP_REQUIRED')
+       AND (locked_until IS NULL OR locked_until <= NOW())`,
     [id, userId, tokenHash(token), assuranceLevel, sessionVersion, req.ip || null,
-      String(req.get('user-agent') || '').slice(0, 255), Math.floor(expiresAt.getTime() / 1000)]
+      String(req.get('user-agent') || '').slice(0, 255), Math.floor(expiresAt.getTime() / 1000), userId, sessionVersion]
   );
+  return result.affectedRows === 1;
 }
 
 async function validateSession(token, decoded) {
@@ -43,9 +47,9 @@ async function revokeSession(token, decoded, reason = 'LOGOUT') {
   return result.affectedRows === 1;
 }
 
-async function revokeUserSessions(userId, reason) {
+async function revokeUserSessions(userId, reason, connection = pool) {
   await ensureSecuritySchema();
-  await pool.query(
+  await connection.query(
     'UPDATE auth_sessions SET revoked_at = NOW(), revoke_reason = ? WHERE user_id = ? AND revoked_at IS NULL',
     [String(reason || 'SECURITY_CHANGE').slice(0, 100), userId]
   );

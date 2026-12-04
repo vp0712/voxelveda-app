@@ -1,4 +1,7 @@
 const { LEGACY_PERMISSION_MAP, PERMISSIONS, ROLE_TEMPLATES, TIMESHEET_PERMISSION_ALIASES } = require('../config/permissionCatalog');
+const { customerScoped, customerEmail } = require('./customerRecordScope');
+
+const customerCommercialPermissions = new Set(['VIEW_FINANCE', 'EDIT_FINANCE', 'VIEW_RFQS', 'EDIT_RFQS', 'POST_TRANSACTION', 'VOID_TRANSACTION', 'APPROVE_PAYMENT']);
 
 const timesheetEquivalents = new Map(Object.entries(TIMESHEET_PERMISSION_ALIASES).flatMap(([previous, current]) => [
   [previous, Object.freeze([current, previous])],
@@ -23,7 +26,7 @@ function activePermissionProjection(value) {
   return [...new Set(parsePermissions(value).flatMap(canonicalPermission))];
 }
 
-function effectivePermissions(user) {
+function declaredPermissions(user) {
   const role = String(user?.role || '').trim().toLowerCase();
   const grants = new Set((ROLE_TEMPLATES[role] || []).flatMap(canonicalPermission));
   for (const value of parsePermissions(user?.permissions)) for (const permission of canonicalPermission(value)) grants.add(permission);
@@ -33,6 +36,21 @@ function effectivePermissions(user) {
   if (!boundary.length) return grants;
   const allowed = new Set(boundary.flatMap(canonicalPermission));
   return new Set([...grants].filter((permission) => allowed.has(permission)));
+}
+
+function hasCustomerCommercialGrant(user) {
+  return customerScoped(user) && [...declaredPermissions(user)].some(permission => customerCommercialPermissions.has(permission));
+}
+
+function effectivePermissions(user) {
+  const grants = declaredPermissions(user);
+  if (customerScoped(user)) {
+    // The company-wide customer register has no customer record boundary.
+    grants.delete('VIEW_CUSTOMERS');
+    grants.delete('EDIT_CUSTOMERS');
+    if (!customerEmail(user)) for (const permission of customerCommercialPermissions) grants.delete(permission);
+  }
+  return grants;
 }
 
 function hasPermission(user, permission) {
@@ -67,4 +85,4 @@ async function canEditTimesheetRecord(user, targetUserId, connection = null) {
   });
 }
 
-module.exports = { activePermissionProjection, canAccessUserRecord, canEditTimesheetRecord, canonicalPermission, effectivePermissions, hasAnyPermission, hasPermission, isManagerOf, parsePermissions };
+module.exports = { activePermissionProjection, canAccessUserRecord, canEditTimesheetRecord, canonicalPermission, effectivePermissions, hasAnyPermission, hasPermission, hasCustomerCommercialGrant, isManagerOf, parsePermissions };
