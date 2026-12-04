@@ -55,6 +55,63 @@ const sdkFixture = `(() => {
   }}};
 })();`;
 
+function observeRequests(page, origin) {
+  const observed = { pending: new Map(), requests: [], consoleErrors: [], sdkRequests: 0, externalRequests: [], lastAuthActivity: Date.now() };
+  const authentication = request => {
+    const url = new URL(request.url());
+    return url.origin === origin && url.pathname.startsWith('/api/auth/') || url.href === 'https://accounts.google.com/gsi/client';
+  };
+  page.on('request', request => {
+    const url = new URL(request.url());
+    // Request bodies, headers and URL queries can carry credentials. Keep only
+    // the route and timings in fixture diagnostics.
+    const entry = { method: request.method(), path: (url.origin === origin ? '' : url.origin) + url.pathname,
+      type: request.resourceType(), startedAt: Date.now(), authentication: authentication(request) };
+    observed.pending.set(request, entry); observed.requests.push(entry);
+    if (entry.authentication) observed.lastAuthActivity = Date.now();
+  });
+  page.on('response', response => {
+    const entry = observed.pending.get(response.request());
+    if (entry) entry.status = response.status();
+  });
+  const finish = (request, failure) => {
+    const entry = observed.pending.get(request);
+    if (!entry) return;
+    entry.durationMs = Date.now() - entry.startedAt;
+    if (failure) entry.failure = failure;
+    observed.pending.delete(request);
+    if (entry.authentication) observed.lastAuthActivity = Date.now();
+  };
+  page.on('requestfinished', request => finish(request));
+  page.on('requestfailed', request => finish(request, request.failure()?.errorText || 'Request failed'));
+  page.on('console', message => {
+    if (['error', 'warning'].includes(message.type())) observed.consoleErrors.push({ type: message.type(), text: message.text().slice(0, 1000) });
+  });
+  return observed;
+}
+
+function pendingRequests(observed) {
+  return [...observed.pending.values()].map(entry => ({ ...entry, pendingMs: Date.now() - entry.startedAt }));
+}
+
+async function waitForAuthenticationQuiet(observed, expectedChallenges) {
+  // Readiness is owned by the auth controls below. Separately require a stable,
+  // bounded auth transport so replacing networkidle cannot hide a nonce loop.
+  const deadline = Date.now() + 10000;
+  while (Date.now() < deadline) {
+    assert(state.challenges.length <= expectedChallenges, 'No repeated Google challenge while the layout is unchanged.');
+    assert(observed.sdkRequests <= (expectedChallenges ? 1 : 0), 'The Google SDK loads only once when this scenario permits it.');
+    const pendingAuth = [...observed.pending.values()].some(entry => entry.authentication);
+    if (!pendingAuth && Date.now() - observed.lastAuthActivity >= 500) {
+      assert.equal(state.challenges.length, expectedChallenges, 'Exactly one challenge is prepared for an enabled button; none for an unavailable provider.');
+      assert.equal(observed.sdkRequests, expectedChallenges ? 1 : 0, 'Only the controlled Google SDK is loaded.');
+      return;
+    }
+    await new Promise(resolve => setTimeout(resolve, 50));
+  }
+  throw new Error('Authentication requests did not settle within 10 seconds: ' + JSON.stringify(pendingRequests(observed).filter(entry => entry.authentication)));
+}
+
 async function checkLayout(page, width) {
   assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'No horizontal viewport overflow.');
   for (const control of await page.locator('input:not([type="checkbox"]):visible, [data-google-button] button:visible, [data-google-retry]:visible').all()) {
@@ -75,18 +132,43 @@ async function checkLayout(page, width) {
       for (const scenario of ['login', 'signup', 'google-only', 'email-only', 'disabled', 'closed', 'offline', 'connect', 'disconnect']) {
         const security = ['connect', 'disconnect'].includes(scenario);
         state = { security, linked: scenario === 'disconnect', enabled: scenario !== 'disabled', emailRegistration: !['closed', 'google-only'].includes(scenario), googleRegistration: !['closed', 'email-only'].includes(scenario), unavailable: scenario === 'offline', challenges: [], credentials: [], disconnects: [] };
-        const context = await browser.newContext({ viewport: { width, height: 1000 }, reducedMotion: 'reduce' });
+        // This fixture substitutes GIS and the API deliberately. A service
+        // worker must not take over requests outside Playwright interception.
+        const context = await browser.newContext({ viewport: { width, height: 1000 }, reducedMotion: 'reduce', serviceWorkers: 'block' });
         await context.addInitScript(({ theme, identity }) => { localStorage.setItem('voxelveda:color-mode', theme); localStorage.setItem('user', JSON.stringify(identity)); }, { theme, identity });
         const page = await context.newPage(), errors = [];
+        page.setDefaultTimeout(10000); page.setDefaultNavigationTimeout(10000);
         page.on('pageerror', error => errors.push(error.message));
-        let sdkRequests = 0;
-        await page.route('https://accounts.google.com/gsi/client', route => { sdkRequests += 1; return route.fulfill({ contentType: 'text/javascript', body: sdkFixture }); });
+        const observed = observeRequests(page, origin);
+        await context.route('**/*', requestRoute => {
+          const url = new URL(requestRoute.request().url());
+          if (url.href === 'https://accounts.google.com/gsi/client') {
+            observed.sdkRequests += 1;
+            return requestRoute.fulfill({ contentType: 'text/javascript', body: sdkFixture });
+          }
+          if (url.origin === origin) return requestRoute.continue();
+          observed.externalRequests.push(url.origin + url.pathname);
+          return requestRoute.abort('blockedbyclient');
+        });
         const route = security ? '/security' : ['signup', 'closed', 'google-only', 'email-only'].includes(scenario) ? '/register' : '/login';
-        await page.goto(origin + route, { waitUntil: 'networkidle' });
+        const name = `fixture-${scenario}-${width}-${theme}`;
+        console.log('Google auth browser starting ' + name);
+        try {
+        await page.goto(origin + route, { waitUntil: 'domcontentloaded', timeout: 10000 });
+        // Provider capabilities must be applied before checking consent or
+        // disabled email fields. An entire page's network silence is not the
+        // definition of a usable sign-in form.
+        await page.waitForFunction(() => {
+          const status = document.querySelector('[data-google-status]');
+          return status && !/^(Checking Google|Preparing Google)/.test(status.textContent);
+        }, null, { timeout: 10000 });
+        if (route === '/login') await page.waitForFunction(() => !document.getElementById('loginButton').disabled, null, { timeout: 10000 });
+        if (security) await page.waitForFunction(() => document.getElementById('sessions').getAttribute('aria-busy') === 'false'
+          && document.getElementById('mfaStatus').getAttribute('aria-busy') === 'false', null, { timeout: 10000 });
         assert.equal(await page.locator('html').getAttribute('data-color-mode'), theme);
         const status = page.locator('[data-google-status]');
         if (['signup', 'google-only'].includes(scenario)) {
-          assert.equal(sdkRequests, 0, 'Signup waits for explicit consent before loading Google.');
+          assert.equal(observed.sdkRequests, 0, 'Signup waits for explicit consent before loading Google.');
           if (scenario === 'google-only') {
             assert.equal(await page.locator('#registerButton').isEnabled(), false);
             assert.equal(await page.locator('#email').isEnabled(), false);
@@ -102,14 +184,19 @@ async function checkLayout(page, width) {
           assert.equal(await page.locator('#email').isEnabled(), true);
           await page.getByText('Google sign-up is unavailable. Create your account with email below.', { exact: true }).waitFor();
           await page.locator('#privacyAccepted').check();
-          assert.equal(sdkRequests, 0); assert.equal(state.challenges.length, 0);
+          assert.equal(observed.sdkRequests, 0); assert.equal(state.challenges.length, 0);
         }
-        if (scenario === 'disabled') { await status.getByText('Google sign-in is not available right now. Use your email and password.', { exact: true }).waitFor(); assert.equal(sdkRequests, 0); }
-        if (scenario === 'closed') { assert.equal(await page.locator('#registerButton').isEnabled(), false); assert.equal(sdkRequests, 0); }
+        if (scenario === 'disabled') { await status.getByText('Google sign-in is not available right now. Use your email and password.', { exact: true }).waitFor(); assert.equal(observed.sdkRequests, 0); }
+        if (scenario === 'closed') { assert.equal(await page.locator('#registerButton').isEnabled(), false); assert.equal(observed.sdkRequests, 0); }
         if (scenario === 'offline') { await page.locator('[data-google-retry]').waitFor(); assert.match(await status.textContent(), /temporarily unavailable/); }
-        if (scenario === 'disconnect') { await page.locator('[data-google-disconnect]').waitFor(); assert.equal(sdkRequests, 0); }
+        if (scenario === 'disconnect') { await page.locator('[data-google-disconnect]').waitFor(); assert.equal(observed.sdkRequests, 0); }
+        const expectedChallenges = ['login', 'signup', 'google-only', 'connect'].includes(scenario) ? 1 : 0;
+        await waitForAuthenticationQuiet(observed, expectedChallenges);
+        await page.waitForFunction(() => document.fonts.status === 'loaded'
+          && [...document.images].filter(image => !image.closest('[hidden]')).every(image => image.complete), null, { timeout: 10000 });
+        await page.locator('#vvGlobalBrandLoader[aria-hidden="true"]').waitFor({ state: 'attached', timeout: 10000 });
         await checkLayout(page, width);
-        await page.screenshot({ path: path.join(out, `fixture-${scenario}-${width}-${theme}.png`), fullPage: true, animations: 'disabled' });
+        await page.screenshot({ path: path.join(out, name + '.png'), fullPage: true, animations: 'disabled', timeout: 10000 });
         if (scenario === 'login') {
           await page.locator('#email').focus(); await page.keyboard.press('Tab');
           assert(await page.locator('#password').evaluate(node => node === document.activeElement), 'Existing email/password keyboard order remains intact.');
@@ -133,11 +220,33 @@ async function checkLayout(page, width) {
           await page.getByText('Google is disconnected. You can still sign in with your password.', { exact: true }).waitFor();
           assert.equal(state.disconnects.length, 1); assert.equal(state.linked, false);
         }
+        await waitForAuthenticationQuiet(observed, expectedChallenges);
         assert.deepEqual(errors, []);
+        assert.deepEqual(observed.externalRequests, [], 'The mock-provider test never contacts a real third-party service.');
+        assert.equal(state.challenges.length, expectedChallenges, 'An unchanged button does not request a replacement challenge.');
+        assert.equal(observed.sdkRequests, expectedChallenges ? 1 : 0);
+        assert.equal(state.credentials.length, expectedChallenges, 'An enabled button submits a single credential after the explicit click.');
+        assert.equal(pendingRequests(observed).filter(entry => entry.authentication).length, 0, 'No authentication request remains outstanding.');
         const storage = await page.evaluate(() => JSON.stringify({ local: { ...localStorage }, session: { ...sessionStorage } }));
         assert(!storage.includes('synthetic.google.credential'), 'No Google credential persists in browser storage.');
-        results.push({ scenario, width, theme, overflow: false, pageErrors: errors, mockedGoogleProvider: true });
-        await context.close();
+        const remaining = pendingRequests(observed);
+        results.push({ scenario, width, theme, overflow: false, pageErrors: errors, mockedGoogleProvider: true, sdkRequests: observed.sdkRequests,
+          challenges: state.challenges.length, credentials: state.credentials.length, pendingRequests: remaining });
+        // Keep the first complete request trace to diagnose navigation/readiness
+        // differences without logging synthetic credentials or private inputs.
+        if (scenario === 'login' && width === 320 && theme === 'light') fs.writeFileSync(path.join(out, name + '-requests.json'), JSON.stringify(observed.requests, null, 2));
+        console.log('Google auth browser passed ' + name + (remaining.length ? ' Pending non-auth resources: ' + JSON.stringify(remaining) : ''));
+        } catch (error) {
+          const diagnostics = { scenario, width, theme, path: new URL(page.url()).pathname, error: error.message, pageErrors: errors,
+            consoleErrors: observed.consoleErrors.slice(-30), sdkRequests: observed.sdkRequests, challenges: state.challenges.length,
+            credentials: state.credentials.length, pendingRequests: pendingRequests(observed), requests: observed.requests,
+            externalRequests: observed.externalRequests };
+          await page.screenshot({ path: path.join(out, name + '-failure.png'), fullPage: true, animations: 'disabled', timeout: 3000 }).catch(() => {});
+          diagnostics.visibleState = await page.locator('[data-google-auth]').innerText({ timeout: 2000 }).catch(() => 'Google section unavailable');
+          fs.writeFileSync(path.join(out, name + '-failure.json'), JSON.stringify(diagnostics, null, 2));
+          console.error('Google auth browser failure:', JSON.stringify(diagnostics, null, 2));
+          throw error;
+        } finally { await context.close(); }
       }
     }
     fs.writeFileSync(path.join(out, 'results.json'), JSON.stringify({ source: 'Real application assets and security headers; synthetic Google SDK/API responses. Not provider acceptance or production evidence.', results }, null, 2));
