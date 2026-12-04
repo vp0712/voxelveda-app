@@ -105,30 +105,68 @@ async function replaceRecoveryCodes(connection, userId) {
   return codes;
 }
 
-async function issueLoginChallenge(userId, challengeType, req) {
+function isMfaAccountEligible(user) {
+  return Boolean(user && Number(user.active) === 1 && !user.deleted_at
+    && ['ACTIVE', 'MFA_SETUP_REQUIRED'].includes(String(user.account_status || '').toUpperCase())
+    && Number(user.password_reset_required) !== 1
+    && !(user.locked_until && new Date(user.locked_until) > new Date())
+    && Number.isSafeInteger(Number(user.session_version)) && Number(user.session_version) > 0);
+}
+
+async function lockMfaAccount(connection, userId) {
+  const [[user]] = await connection.query(`SELECT id, email, active, deleted_at, account_status,
+    password_reset_required, locked_until, session_version, mfa_enabled
+    FROM users WHERE id = ? LIMIT 1 FOR UPDATE`, [userId]);
+  return isMfaAccountEligible(user) ? user : null;
+}
+
+async function issueLoginChallenge(userId, challengeType, req, expectedSessionVersion) {
   await ensureSecuritySchema();
-  const token = crypto.randomBytes(32).toString('base64url');
-  await pool.query('UPDATE mfa_login_challenges SET used_at = NOW() WHERE user_id = ? AND used_at IS NULL', [userId]);
-  await pool.query(`INSERT INTO mfa_login_challenges
-    (id, user_id, token_hash, challenge_type, expires_at, ip_address, user_agent)
-    VALUES (?, ?, ?, ?, DATE_ADD(NOW(), INTERVAL 5 MINUTE), ?, ?)`,
-  [crypto.randomUUID(), userId, keyedHash(token), challengeType, req.ip || null, String(req.get('user-agent') || '').slice(0, 255)]);
-  return token;
+  const connection = await pool.getConnection();
+  try {
+    await connection.beginTransaction();
+    const user = await lockMfaAccount(connection, userId);
+    const validType = challengeType === 'MFA_SETUP' ? Number(user?.mfa_enabled) !== 1
+      : challengeType === 'MFA_VERIFY' && Number(user?.mfa_enabled) === 1;
+    if (!user || !validType || Number(expectedSessionVersion) !== Number(user.session_version)) {
+      throw Object.assign(new Error('Authentication could not be completed'), { statusCode: 401, code: 'AUTH_SESSION_REVOKED' });
+    }
+    const token = crypto.randomBytes(32).toString('base64url');
+    await connection.query('UPDATE mfa_login_challenges SET used_at = NOW() WHERE user_id = ? AND used_at IS NULL', [userId]);
+    await connection.query(`INSERT INTO mfa_login_challenges
+      (id, user_id, token_hash, challenge_type, expires_at, ip_address, user_agent, session_version)
+      VALUES (?, ?, ?, ?, DATE_ADD(NOW(), INTERVAL 5 MINUTE), ?, ?, ?)`,
+    [crypto.randomUUID(), userId, keyedHash(token), challengeType, req.ip || null, String(req.get('user-agent') || '').slice(0, 255), user.session_version]);
+    await connection.commit();
+    return token;
+  } catch (error) { await connection.rollback().catch(() => {}); throw error; } finally { connection.release(); }
 }
 
 async function getChallenge(connection, token, expectedType) {
   if (!token || String(token).length > 200) return null;
-  const [[challenge]] = await connection.query(`SELECT id, user_id, challenge_type, attempts
+  const tokenHash = keyedHash(token);
+  const [[candidate]] = await connection.query(`SELECT user_id FROM mfa_login_challenges
+    WHERE token_hash = ? AND used_at IS NULL AND expires_at > NOW() LIMIT 1`, [tokenHash]);
+  if (!candidate) return null;
+  // Account transitions lock the user first. Use the same order, then re-read
+  // the challenge under lock so revocation cannot race its consumption.
+  const user = await lockMfaAccount(connection, candidate.user_id);
+  if (!user) return null;
+  const [[challenge]] = await connection.query(`SELECT id, user_id, challenge_type, attempts, session_version
     FROM mfa_login_challenges WHERE token_hash = ? AND used_at IS NULL AND expires_at > NOW()
-    LIMIT 1 FOR UPDATE`, [keyedHash(token)]);
-  if (!challenge || challenge.attempts >= 5 || (expectedType && challenge.challenge_type !== expectedType)) return null;
-  return challenge;
+    LIMIT 1 FOR UPDATE`, [tokenHash]);
+  if (!challenge || challenge.attempts >= 5 || challenge.challenge_type !== expectedType
+    || !challenge.session_version || Number(challenge.session_version) !== Number(user.session_version)
+    || Number(challenge.user_id) !== Number(user.id)
+    || (expectedType === 'MFA_SETUP' ? Number(user.mfa_enabled) === 1 : Number(user.mfa_enabled) !== 1)) return null;
+  return { ...challenge, user };
 }
 
-async function savePendingSecret(userId) {
+async function savePendingSecret(connection, user) {
   const secret = base32Encode(crypto.randomBytes(20));
-  await pool.query(`INSERT INTO user_mfa_totp (user_id, pending_secret_ciphertext)
-    VALUES (?, ?) ON DUPLICATE KEY UPDATE pending_secret_ciphertext = VALUES(pending_secret_ciphertext)`, [userId, encrypt(secret)]);
+  await connection.query(`INSERT INTO user_mfa_totp (user_id, pending_secret_ciphertext, pending_session_version)
+    VALUES (?, ?, ?) ON DUPLICATE KEY UPDATE pending_secret_ciphertext = VALUES(pending_secret_ciphertext),
+    pending_session_version = VALUES(pending_session_version)`, [user.id, encrypt(secret), user.session_version]);
   return secret;
 }
 
@@ -139,13 +177,10 @@ async function beginChallengeSetup(token) {
     await connection.beginTransaction();
     const challenge = await getChallenge(connection, token, 'MFA_SETUP');
     if (!challenge) { await connection.rollback(); return null; }
-    const secret = base32Encode(crypto.randomBytes(20));
-    await connection.query(`INSERT INTO user_mfa_totp (user_id, pending_secret_ciphertext)
-      VALUES (?, ?) ON DUPLICATE KEY UPDATE pending_secret_ciphertext = VALUES(pending_secret_ciphertext)`, [challenge.user_id, encrypt(secret)]);
-    const [[user]] = await connection.query('SELECT email FROM users WHERE id = ? LIMIT 1', [challenge.user_id]);
+    const secret = await savePendingSecret(connection, challenge.user);
     await connection.commit();
-    return { secret, email: user?.email || 'user' };
-  } finally { connection.release(); }
+    return { secret, email: challenge.user.email || 'user' };
+  } catch (error) { await connection.rollback().catch(() => {}); throw error; } finally { connection.release(); }
 }
 
 async function completeChallengeSetup(token, code) {
@@ -155,20 +190,22 @@ async function completeChallengeSetup(token, code) {
     await connection.beginTransaction();
     const challenge = await getChallenge(connection, token, 'MFA_SETUP');
     if (!challenge) { await connection.rollback(); return null; }
-    const [[record]] = await connection.query('SELECT pending_secret_ciphertext FROM user_mfa_totp WHERE user_id = ? FOR UPDATE', [challenge.user_id]);
-    const valid = record?.pending_secret_ciphertext && verifyTotp(decrypt(record.pending_secret_ciphertext), code);
+    const [[record]] = await connection.query('SELECT pending_secret_ciphertext, pending_session_version FROM user_mfa_totp WHERE user_id = ? FOR UPDATE', [challenge.user_id]);
+    const valid = record?.pending_secret_ciphertext && Number(record.pending_session_version) === Number(challenge.session_version)
+      && verifyTotp(decrypt(record.pending_secret_ciphertext), code);
     if (!valid) {
       await connection.query('UPDATE mfa_login_challenges SET attempts = attempts + 1 WHERE id = ?', [challenge.id]);
       await connection.commit();
       return { invalid: true };
     }
     await connection.query(`UPDATE user_mfa_totp SET secret_ciphertext = pending_secret_ciphertext,
-      pending_secret_ciphertext = NULL, verified_at = NOW() WHERE user_id = ?`, [challenge.user_id]);
-    await connection.query("UPDATE users SET mfa_enabled = 1, last_mfa_update_at = NOW(), account_status = 'ACTIVE' WHERE id = ?", [challenge.user_id]);
+      pending_secret_ciphertext = NULL, pending_session_version = NULL, verified_at = NOW() WHERE user_id = ?`, [challenge.user_id]);
+    await connection.query(`UPDATE users SET mfa_enabled = 1, last_mfa_update_at = NOW(),
+      account_status = CASE WHEN account_status = 'MFA_SETUP_REQUIRED' THEN 'ACTIVE' ELSE account_status END WHERE id = ?`, [challenge.user_id]);
     const recoveryCodes = await replaceRecoveryCodes(connection, challenge.user_id);
     await connection.query('UPDATE mfa_login_challenges SET used_at = NOW() WHERE id = ?', [challenge.id]);
     await connection.commit();
-    return { userId: challenge.user_id, recoveryCodes };
+    return { userId: challenge.user_id, sessionVersion: Number(challenge.session_version), recoveryCodes };
   } catch (error) { await connection.rollback().catch(() => {}); throw error; } finally { connection.release(); }
 }
 
@@ -197,13 +234,21 @@ async function verifyLoginChallenge(token, code) {
     if (!recoveryId) await connection.query('UPDATE user_mfa_totp SET last_used_step = ? WHERE user_id = ?', [matchedStep, challenge.user_id]);
     await connection.query('UPDATE mfa_login_challenges SET used_at = NOW() WHERE id = ?', [challenge.id]);
     await connection.commit();
-    return { userId: challenge.user_id, usedRecoveryCode: Boolean(recoveryId) };
+    return { userId: challenge.user_id, sessionVersion: Number(challenge.session_version), usedRecoveryCode: Boolean(recoveryId) };
   } catch (error) { await connection.rollback().catch(() => {}); throw error; } finally { connection.release(); }
 }
 
-async function beginAuthenticatedSetup(userId) {
+async function beginAuthenticatedSetup(userId, expectedSessionVersion) {
   await ensureSecuritySchema();
-  return savePendingSecret(userId);
+  const connection = await pool.getConnection();
+  try {
+    await connection.beginTransaction();
+    const user = await lockMfaAccount(connection, userId);
+    if (!user || Number(expectedSessionVersion) !== Number(user.session_version)) { await connection.rollback(); return null; }
+    const secret = await savePendingSecret(connection, user);
+    await connection.commit();
+    return secret;
+  } catch (error) { await connection.rollback().catch(() => {}); throw error; } finally { connection.release(); }
 }
 
 async function completeAuthenticatedSetup(userId, code) {
@@ -211,10 +256,14 @@ async function completeAuthenticatedSetup(userId, code) {
   const connection = await pool.getConnection();
   try {
     await connection.beginTransaction();
-    const [[record]] = await connection.query('SELECT pending_secret_ciphertext FROM user_mfa_totp WHERE user_id = ? FOR UPDATE', [userId]);
-    if (!record?.pending_secret_ciphertext || !verifyTotp(decrypt(record.pending_secret_ciphertext), code)) { await connection.rollback(); return null; }
-    await connection.query('UPDATE user_mfa_totp SET secret_ciphertext = pending_secret_ciphertext, pending_secret_ciphertext = NULL, verified_at = NOW() WHERE user_id = ?', [userId]);
-    await connection.query("UPDATE users SET mfa_enabled = 1, last_mfa_update_at = NOW(), account_status = 'ACTIVE' WHERE id = ?", [userId]);
+    const user = await lockMfaAccount(connection, userId);
+    if (!user) { await connection.rollback(); return null; }
+    const [[record]] = await connection.query('SELECT pending_secret_ciphertext, pending_session_version FROM user_mfa_totp WHERE user_id = ? FOR UPDATE', [userId]);
+    if (!record?.pending_secret_ciphertext || Number(record.pending_session_version) !== Number(user.session_version)
+      || !verifyTotp(decrypt(record.pending_secret_ciphertext), code)) { await connection.rollback(); return null; }
+    await connection.query('UPDATE user_mfa_totp SET secret_ciphertext = pending_secret_ciphertext, pending_secret_ciphertext = NULL, pending_session_version = NULL, verified_at = NOW() WHERE user_id = ?', [userId]);
+    await connection.query(`UPDATE users SET mfa_enabled = 1, last_mfa_update_at = NOW(),
+      account_status = CASE WHEN account_status = 'MFA_SETUP_REQUIRED' THEN 'ACTIVE' ELSE account_status END WHERE id = ?`, [userId]);
     const recoveryCodes = await replaceRecoveryCodes(connection, userId);
     await connection.commit();
     return recoveryCodes;
@@ -283,6 +332,7 @@ async function disableMfa(userId, code) {
 module.exports = {
   beginAuthenticatedSetup, beginChallengeSetup, completeAuthenticatedSetup, completeChallengeSetup,
   disableMfa, issueLoginChallenge, regenerateRecoveryCodes, requiresMfa, verifyLoginChallenge,
+  isMfaAccountEligible,
   verifyAuthenticatedTotp, verifyTotp, getMfaSecret,
   _test: { base32Decode, totp }
 };

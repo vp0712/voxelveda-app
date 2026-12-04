@@ -105,12 +105,12 @@ function securityHeaders(req, res, next) {
       "object-src 'none'",
       "frame-ancestors 'none'",
       "form-action 'self'",
-      "script-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net",
-      "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
+      "script-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net https://accounts.google.com/gsi/client",
+      "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://accounts.google.com/gsi/style",
       "font-src 'self' data: https://fonts.gstatic.com",
       "img-src 'self' data: blob: https:",
-      "connect-src 'self' https://app.voxelveda.com https://voxelveda.com https://cdn.jsdelivr.net",
-      "frame-src 'self' blob:",
+      "connect-src 'self' https://app.voxelveda.com https://voxelveda.com https://cdn.jsdelivr.net https://accounts.google.com/gsi/",
+      "frame-src 'self' blob: https://accounts.google.com/gsi/",
       "media-src 'self' blob:",
       "worker-src 'self' blob:"
     ].join('; ')
@@ -123,12 +123,13 @@ function securityHeaders(req, res, next) {
       "object-src 'none'",
       "frame-ancestors 'none'",
       "form-action 'self'",
-      "script-src 'self' https://cdn.jsdelivr.net",
-      "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
+      "script-src 'self' https://cdn.jsdelivr.net https://accounts.google.com/gsi/client",
+      "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://accounts.google.com/gsi/style",
       "font-src 'self' data: https://fonts.gstatic.com",
       "img-src 'self' data: blob:",
-      "connect-src 'self'",
+      "connect-src 'self' https://accounts.google.com/gsi/",
       "worker-src 'self' blob:",
+      "frame-src 'self' blob: https://accounts.google.com/gsi/",
       'report-uri /api/security/csp-report'
     ].join('; ')
   );

@@ -7,6 +7,7 @@
   <title>Account Security | Voxel Veda</title>
   <link rel="stylesheet" href="/public-pages.css">
   <link rel="stylesheet" href="/step-up.css?v=20260905">
+  <link rel="stylesheet" href="/google-auth.css?v=20261205">
   <link rel="icon" href="/favicon.ico">
 </head>
 <body>
@@ -55,6 +56,20 @@
         </form>
       </section>
     </div>
+    <section class="hub-security-card google-security-card" aria-labelledby="googleHeading" data-google-auth="link">
+      <h2 id="googleHeading">Google sign-in</h2>
+      <p>Connect your Google account to this Voxel Veda account. Your existing role and authenticator checks still apply.</p>
+      <p class="google-auth-status" data-google-status role="status" aria-live="polite">Checking Google sign-in availability…</p>
+      <p data-google-linked hidden></p>
+      <div data-google-password-wrap hidden>
+        <label for="googleCurrentPassword">Current Voxel Veda password</label>
+        <input id="googleCurrentPassword" data-google-password type="password" autocomplete="current-password" maxlength="256" aria-describedby="googlePasswordHelp">
+        <p class="auth-input-hint" id="googlePasswordHelp">Required to connect or disconnect Google. If you created your account with Google, <a href="/forgot-password">set a password first</a>.</p>
+      </div>
+      <div data-google-button></div>
+      <button class="button button-secondary" data-google-disconnect type="button" hidden>Disconnect Google</button>
+      <button class="google-auth-retry" data-google-retry type="button" hidden>Refresh Google status</button>
+    </section>
     <section class="hub-security-card" aria-labelledby="sessionsHeading">
       <h2 id="sessionsHeading">Active sessions</h2>
       <p>Review the devices using your account. Signing out another session does not change your current device.</p>
@@ -71,5 +86,6 @@
 </main>
 <script src="/step-up.js?v=20260905"></script>
 <script src="/security-page.js?v=20261029-account-actions"></script>
+<script src="/google-auth.js?v=20261205" defer></script>
 </body>
 </html>

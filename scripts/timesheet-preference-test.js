@@ -57,6 +57,7 @@ function database() {
       async commit() { state.commits += 1; transaction = false; releaseLock(); }, async rollback() { if (transaction) { Object.assign(state, snapshot); state.rollbacks += 1; transaction = false; releaseLock(); } }, release() { assert(!transaction, 'release must close any unsuccessful transaction'); } };
   } };
   const dependencies = {
+    '../services/identityRegistrationService': { async withIdentityEmailLock(_email, task) { const connection = await db.getConnection(); try { return await task(connection); } finally { connection.release(); } } },
     '../config/db': db, bcryptjs: { hash: async () => 'fixture-only-disabled-password' },
     '../services/auditService': { async logAudit(connection, entry) { assert.notEqual(connection, db, 'audit must share the record transaction'); if (state.auditFailure) throw new Error('Audit unavailable'); state.audits.push(plain(entry)); } },
     '../services/hrAdministrationSchema': { ensureHrAdministrationSchema: noop }, '../services/securityGovernanceSchema': { ensureSecurityGovernanceSchema: noop },

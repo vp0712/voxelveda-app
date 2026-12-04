@@ -119,7 +119,7 @@ function appLimiterFixture() {
     './services/applicationRetirement': require('../services/applicationRetirement'),
     './controllers/originalReportController':{download:pass}
   };
-  for (const name of ['auth', 'user', 'profile', 'settings', 'documentSecurity', 'securityDashboard', 'securityIncident', 'operationalTrust', 'continuousAssurance', 'securityGovernance', 'readiness', 'backgroundJob','rfq','invoice','customer','supplier','stock','material','meeting','roster','attendance','expense','compliance','competitor','dashboard','task','procurement','qms','notification','workflow','trash','upload','email','employeeIdentity','accessAttempt']) {
+  for (const name of ['auth', 'googleAuth', 'user', 'profile', 'settings', 'documentSecurity', 'securityDashboard', 'securityIncident', 'operationalTrust', 'continuousAssurance', 'securityGovernance', 'readiness', 'backgroundJob','rfq','invoice','customer','supplier','stock','material','meeting','roster','attendance','expense','compliance','competitor','dashboard','task','procurement','qms','notification','workflow','trash','upload','email','employeeIdentity','accessAttempt']) {
     dependencies[`./routes/${name}Routes`] = express.Router().use((req, res) => res.json({ fixture: 'retained-api' }));
   }
   const filename = path.join(root, 'app.js');

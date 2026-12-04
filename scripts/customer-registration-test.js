@@ -80,6 +80,10 @@ async function run() {
     '../services/passwordPolicy': { validatePassword },
     '../services/authSessionService': {},
     '../services/deviceNoticeService': {},
+    '../services/identityRegistrationService': {
+      withIdentityEmailLock: (_email, task) => task(db),
+      publicUsernameFromEmail: require('../services/identityRegistrationService').publicUsernameFromEmail
+    },
     '../services/mfaService': {}
   });
 

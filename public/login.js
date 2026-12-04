@@ -4,7 +4,7 @@ async function redirectSavedSession() {
   try {
     const res = await fetch('/api/auth/me', { credentials: 'same-origin', cache: 'no-store', signal: controller.signal });
     if (res.status === 401) {
-      ['token', 'user', 'role'].forEach((key) => localStorage.removeItem(key));
+      try { ['token', 'user', 'role'].forEach((key) => localStorage.removeItem(key)); } catch {}
       return 'anonymous';
     }
     const data = await readResponse(res);
@@ -12,9 +12,7 @@ async function redirectSavedSession() {
     if (!res.ok || !data.user?.id) return 'unavailable';
     const savedUser = data.user;
     const role = String(savedUser.role || '').toLowerCase();
-    localStorage.removeItem('token');
-    localStorage.setItem('user', JSON.stringify(savedUser));
-    localStorage.setItem('role', role);
+    cacheLoginUser(savedUser, role);
     window.location.replace(safeReturnTo(role, savedUser));
     return 'redirected';
   } catch {
@@ -38,9 +36,10 @@ function setLoginStatus(message, tone = 'error') {
 function setLoginBusy(busy) {
   const button = document.getElementById('loginButton');
   if (!button) return;
-  button.disabled = busy;
+  button.disabled = busy || googleLoginBusy;
   button.setAttribute('aria-busy', busy ? 'true' : 'false');
   button.textContent = busy ? 'Signing In...' : 'Sign In';
+  document.dispatchEvent(new CustomEvent('vv:auth-busy', { detail: { method: 'password', busy } }));
 }
 
 async function readResponse(response) {
@@ -94,9 +93,50 @@ function showLoginMessageFromUrl() {
   window.history.replaceState({}, document.title, cleanUrl);
 }
 
+function cacheLoginUser(user, role) {
+  // The server cookie authenticates the session. An optional display cache must
+  // not turn a valid sign-in into a failure when browser storage is restricted.
+  try {
+    localStorage.removeItem('token');
+    localStorage.setItem('user', JSON.stringify(user));
+    localStorage.setItem('role', role);
+  } catch {}
+}
+
+async function completeLogin(data) {
+  if (data.mfa_required) {
+    if (!data.challenge_token) {
+      throw Object.assign(new Error('Security verification could not start. Please try again.'), { userMessage: true });
+    }
+    try {
+      sessionStorage.setItem('vv_mfa_challenge', data.challenge_token);
+      sessionStorage.setItem('vv_mfa_setup', data.mfa_setup_required ? '1' : '0');
+      const returnTo = new URLSearchParams(window.location.search).get('returnTo') || '';
+      sessionStorage.setItem('vv_mfa_return_to', returnTo);
+    } catch {
+      throw Object.assign(new Error('Allow browser session storage to complete security verification, then sign in again.'), { userMessage: true });
+    }
+    window.location.href = `/mfa?setup=${data.mfa_setup_required ? '1' : '0'}`;
+    return;
+  }
+
+  const authenticatedUser = await resolveAuthenticatedUser(data);
+  if (!authenticatedUser) {
+    throw Object.assign(new Error('Your account was verified, but the session could not be opened. Please try again.'), { userMessage: true });
+  }
+
+  const role = String(authenticatedUser.role).trim().toLowerCase();
+  cacheLoginUser({ ...authenticatedUser, role }, role);
+  setLoginStatus('Login successful. Redirecting...', 'success');
+  window.location.href = data.requires_password_change
+    ? '/security?password_change=required'
+    : safeReturnTo(role, authenticatedUser);
+}
+
 let loginInFlight=false;
+let googleLoginBusy=false;
 async function login() {
-  if(loginInFlight)return;
+  if(loginInFlight || googleLoginBusy)return;
   const email = document.getElementById('email')?.value.trim();
   const password = document.getElementById('password')?.value;
 
@@ -128,39 +168,10 @@ async function login() {
       return;
     }
 
-    if (data.mfa_required) {
-      if (!data.challenge_token) {
-        setLoginStatus('Security verification could not start. Please try again.');
-        return;
-      }
-      sessionStorage.setItem('vv_mfa_challenge', data.challenge_token);
-      sessionStorage.setItem('vv_mfa_setup', data.mfa_setup_required ? '1' : '0');
-      const returnTo = new URLSearchParams(window.location.search).get('returnTo') || '';
-      sessionStorage.setItem('vv_mfa_return_to', returnTo);
-      window.location.href = `/mfa?setup=${data.mfa_setup_required ? '1' : '0'}`;
-      return;
-    }
-
-    const authenticatedUser = await resolveAuthenticatedUser(data);
-    if (!authenticatedUser) {
-      setLoginStatus('Your account was verified, but the session could not be opened. Please try again.');
-      return;
-    }
-
-    const role = String(authenticatedUser.role).trim().toLowerCase();
-
-    localStorage.removeItem('token');
-    localStorage.setItem('user', JSON.stringify({ ...authenticatedUser, role }));
-    localStorage.setItem('role', role);
-
-    setLoginStatus('Login successful. Redirecting...', 'success');
-
-    window.location.href = data.requires_password_change
-      ? '/security?password_change=required'
-      : safeReturnTo(role, authenticatedUser);
+    await completeLogin(data);
   } catch (err) {
     console.error('LOGIN ERROR:', err);
-    setLoginStatus('Unable to reach the secure sign-in service. Check your connection and try again.');
+    setLoginStatus(err.userMessage ? err.message : 'Unable to reach the secure sign-in service. Check your connection and try again.');
   } finally {
     clearTimeout(timeout);
     loginInFlight=false;
@@ -172,6 +183,12 @@ document.addEventListener('DOMContentLoaded', async () => {
   document.getElementById('loginForm')?.addEventListener('submit', (event) => {
     event.preventDefault();
     login();
+  });
+  document.addEventListener('vv:auth-busy', event => {
+    if (event.detail?.method !== 'google') return;
+    googleLoginBusy = Boolean(event.detail.busy);
+    const button = document.getElementById('loginButton');
+    if (button) button.disabled = googleLoginBusy || loginInFlight;
   });
   const params = new URLSearchParams(window.location.search);
   const explicitMessage = params.get('message');

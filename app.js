@@ -138,6 +138,7 @@ app.use((req,res,next)=>{
 const apiRateLimit=rateLimitPolicy('authenticated_api');
 app.use((req,res,next)=>req.path.startsWith('/api/')?apiRateLimit(req,res,next):next());
 app.use('/api/auth',authRoutes);
+app.use('/api/auth',require('./routes/googleAuthRoutes'));
 app.use('/api/device-notices', require('./routes/deviceNoticeRoutes'));
 const aiTeam = require('./routes/aiTeamRoutes');
 app.post('/api/ai-team/github', aiTeam.webhook);

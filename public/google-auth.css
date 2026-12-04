@@ -1,0 +1,29 @@
+/* Google keeps its official button treatment; surrounding controls use the
+   existing Voxel Veda semantic theme in both light and dark mode. */
+.google-auth-entry, .google-security-card { min-width:0; }
+.google-auth-entry { margin-top:18px; }
+.auth-method-divider { display:flex; align-items:center; gap:12px; margin:18px 0; color:var(--text-secondary); font-size:.8125rem; text-align:center; }
+.auth-method-divider::before, .auth-method-divider::after { content:""; flex:1; height:1px; background:var(--border); }
+.auth-method-divider span { flex:0 1 auto; }
+[data-google-button] { display:flex; justify-content:center; min-width:0; max-width:100%; }
+[data-google-button]:empty { display:none; }
+[data-google-button][aria-busy="true"] { pointer-events:none; opacity:.65; }
+.google-auth-status, .auth-input-hint { color:var(--text-secondary); font-size:.8125rem; line-height:1.5; overflow-wrap:anywhere; }
+.google-auth-status { margin:10px 0 0; text-align:center; }
+.google-auth-status:empty { display:none; }
+.google-auth-status[data-tone="error"] { color:var(--danger); }
+.google-auth-status[data-tone="success"] { color:var(--success); }
+.google-auth-status a { color:var(--primary); }
+.auth-input-hint { margin:6px 0 0; }
+.google-auth-retry { display:block; width:100%; min-height:44px; margin:8px 0 0; padding:8px 12px; border:1px solid var(--control-border); border-radius:8px; background:var(--surface); color:var(--primary); font-weight:600; }
+.google-auth-retry:hover:not(:disabled) { background:var(--surface-muted); }
+.google-security-card { margin-block:20px; }
+.google-security-card .google-auth-status { text-align:left; }
+.google-security-card [data-google-password-wrap] { margin-block:14px; }
+.google-security-card [data-google-password-wrap] label { display:block; margin-bottom:6px; font-weight:600; }
+.google-security-card [data-google-password] { width:100%; }
+.google-security-card [data-google-button] { justify-content:flex-start; margin-top:14px; }
+.google-security-card [data-google-linked] { overflow-wrap:anywhere; font-weight:600; }
+.signup-page .register-privacy { margin-bottom:14px !important; }
+.signup-page .login-shell { padding-top:max(20px,env(safe-area-inset-top)); padding-right:max(16px,env(safe-area-inset-right)); padding-left:max(16px,env(safe-area-inset-left)); }
+@media(min-width:1100px) { .signup-page .login-shell { padding-inline:clamp(36px,7vw,112px); } }

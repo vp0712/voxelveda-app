@@ -5,7 +5,8 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <title>Sign in | Voxel Veda</title>
   <link rel="stylesheet" href="/style.css?v=20260730-expense-access" />
-  <link rel="stylesheet" href="/auth-entry.css?v=20261009-navy-blue" />
+  <link rel="stylesheet" href="/auth-entry.css?v=20261205-google-auth" />
+  <link rel="stylesheet" href="/google-auth.css?v=20261205" />
   <link rel="stylesheet" href="/app-entry-design.css" />
   <link rel="icon" type="image/png" href="/favicon.png?v=20260703-brand" />
   <link rel="shortcut icon" href="/favicon.ico?v=20260703-brand" />
@@ -43,12 +44,19 @@
           <div class="login-field">
             <label for="password">Password</label>
             <input type="password" id="password" placeholder="Enter your password"
-              autocomplete="current-password" required />
+              autocomplete="current-password" maxlength="256" required />
           </div>
 
           <div class="vv-entry-recovery"><a href="/forgot-password">Forgot password?</a></div>
           <button type="submit" id="loginButton" disabled class="login-btn">Sign In</button>
         </form>
+
+        <section class="google-auth-entry" data-google-auth="login" aria-label="Google sign in">
+          <p class="auth-method-divider"><span>or</span></p>
+          <div data-google-button></div>
+          <p class="google-auth-status" data-google-status role="status" aria-live="polite">Checking Google sign-in availability…</p>
+          <button class="google-auth-retry" data-google-retry type="button" hidden>Retry Google sign-in</button>
+        </section>
 
         <p class="login-register-prompt">New to Voxel Veda? <a href="/register">Create an account</a></p>
         <div data-device-notices-entry></div>
@@ -59,6 +67,7 @@
     </section>
   </main>
 
-  <script src="/login.js?v=20260909-secure-session-v2"></script>
+  <script src="/login.js?v=20260909-secure-session-v2-20261205"></script>
+  <script src="/google-auth.js?v=20261205" defer></script>
 </body>
 </html>
