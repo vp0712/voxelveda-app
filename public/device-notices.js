@@ -260,6 +260,10 @@
     const parts = /^(?:New stock added|New raw material added|New packaging added|Low stock|Low raw material|Low packaging|Stock updated|Raw material updated|Packaging updated) · (.+) by (.+)$/u.exec(text);
     return parts && parts[1].trim() && parts[2].trim() ? text : 'New Voxel Veda alert';
   }
+  function attendancePreview(value) {
+    return ['Timesheet needs review','Timesheet review still pending','Timesheet week ends soon'].includes(value)
+      ? value : 'Attendance activity';
+  }
   function noticeTapped(kind, { direct = false, body } = {}) {
     if (!Object.hasOwn(landing, kind)) return;
     if (direct && document.querySelector('[data-native-request-state="pending"]')) direct = false;
@@ -283,7 +287,7 @@
     if (document.querySelector('[data-vv-notice-tap]')) return;
     const box = element('aside', '', 'vv-device-tap vv-device-release');
     box.dataset.vvNoticeTap = '';
-    const label = kind === 'release' ? 'An app update is available' : kind === 'attendance' ? 'Attendance activity' : kind === 'inventory' ? inventoryPreview(body) : 'Voxel Veda activity is ready';
+    const label = kind === 'release' ? 'An app update is available' : kind === 'attendance' ? attendancePreview(body) : kind === 'inventory' ? inventoryPreview(body) : 'Voxel Veda activity is ready';
     const output = element('p', '', 'vv-device-status');
     output.setAttribute('role', 'status');
     box.append(element('strong', label), button(kind === 'release' ? 'View update' : ['attendance','inventory'].includes(kind) ? 'Open notifications' : 'Open AI Team', () => {

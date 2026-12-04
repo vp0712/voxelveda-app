@@ -102,6 +102,7 @@ async function testStartup() {
     dependencies['./services/workflowEscalationService']={startWorkflowSlaScheduler:()=>{calls.push('workflow.start');return false},stopWorkflowSlaScheduler:()=>calls.push('workflow.stop')};
     dependencies['./services/procurementImportService']={startProcurementImportWorker:()=>{calls.push('import.start');return true},stopProcurementImportWorker:()=>calls.push('import.stop')};
     dependencies['./services/deviceNoticeService']={startDeviceNoticeWorker:()=>false,stopDeviceNoticeWorker:async()=>{}};
+    dependencies['./services/timesheetReviewNoticeService']={startTimesheetReviewNoticeWorker:reportHealth=>{calls.push('timesheet.notices.start');reportHealth(true);return true},stopTimesheetReviewNoticeWorker:async()=>calls.push('timesheet.notices.stop')};
     dependencies['./services/releasePdfVerificationService']={queueAuthorisedReleasePdf:async()=>({enabled:false})};
     dependencies['./services/releaseResendVerificationService']={queueAuthorisedResendVerification:async()=>({enabled:false})};
     const server = load(path.join(root, 'server.js'), dependencies, { NODE_ENV: 'production' });
@@ -116,17 +117,18 @@ async function testStartup() {
       await server.bootstrap();
       assert.deepEqual(calls, [
         'database', 'capacity', 'migrations', 'retained.migrations', 'original.preflight', ...Object.keys(schemas), ...Object.keys(originalSchemas),'profilePhotoSchema',...Object.keys(originalControllers),'documentDeliverySchema','weeklyTimesheetDeliverySchema','original.preflight',
-        'attestation', 'limiter', 'jobs', 'email.start', 'timesheet.start','workflow.start','import.start', 'listen'
+        'attestation', 'limiter', 'jobs', 'email.start', 'timesheet.start','workflow.start','import.start', 'timesheet.notices.start', 'listen'
       ]);
       assert.equal(runtime.publicReadiness().ready, true);
       assert.deepEqual(Object.keys(runtime.publicReadiness().critical_services).sort(), [
-        'background_workers', 'weekly_timesheet_worker', 'procurement_import_worker', 'database', 'migrations', 'rate_limiter',
+        'background_workers', 'weekly_timesheet_worker', 'timesheet_review_notice_worker', 'procurement_import_worker', 'database', 'migrations', 'rate_limiter',
         'schema_email_queue', 'schema_operational_trust', 'schema_security',
         'schema_security_governance', 'schema_security_operations'
       ].sort());
       assert.equal(runtime.publicReadiness().critical_services.weekly_timesheet_worker,'OPERATIONAL');
+      assert.equal(runtime.publicReadiness().critical_services.timesheet_review_notice_worker,'OPERATIONAL');
       await server.shutdown();
-      assert.deepEqual(calls.slice(-6), ['email.stop','timesheet.stop','workflow.stop','import.stop', 'limiter.close', 'pool.close']);
+      assert.deepEqual(calls.slice(-7), ['email.stop','timesheet.stop','timesheet.notices.stop','workflow.stop','import.stop', 'limiter.close', 'pool.close']);
     }
   }
 }

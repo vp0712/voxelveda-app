@@ -39,6 +39,9 @@ async function policyChecks() {
   assert(!updateApplies('android','52','52'));
   assert.deepEqual(noticePayload('team',7),{kind:'team',title:'Voxel Veda',body:'Voxel Veda activity is ready',tag:'vv-team-7'});
   assert.deepEqual(noticePayload('attendance',7),{kind:'attendance',title:'Voxel Veda',body:'Attendance activity',tag:'vv-attendance-7'});
+  for (const [type,label] of Object.entries({TIMESHEET_REVIEW_NEEDED:'Timesheet needs review',TIMESHEET_REVIEW_REMINDER:'Timesheet review still pending',TIMESHEET_WEEK_ENDING:'Timesheet week ends soon'})) {
+    assert.deepEqual(noticePayload('attendance',7,type),{kind:'attendance',title:'Voxel Veda',body:label,tag:'vv-attendance-7'});
+  }
   const preview = 'New stock added · PLA by Admin';
   assert.deepEqual(noticePayload('inventory',7,preview),{kind:'inventory',title:'Voxel Veda',body:preview,tag:'vv-inventory-7'});
   assert.equal(noticePayload('inventory',7,'Stock updated · PLA\nBlue by Warehouse Operator').body,'Stock updated · PLA Blue by Warehouse Operator');
@@ -90,6 +93,7 @@ async function workerChecks() {
 }
 
 async function nativeBridgeChecks() {
+  for (const nativePlatform of ['android','ios']) {
   const hooks = new Map();
   const plugin = {
     addListener: async (name, fn) => hooks.set(name,fn),
@@ -98,7 +102,7 @@ async function nativeBridgeChecks() {
     register: async () => hooks.get('registration')({value:'fixture-device-token'}),
     unregister: async () => {}
   };
-  const window = { Capacitor: { isNativePlatform:() => true, getPlatform:() => 'android', isPluginAvailable:() => true,
+  const window = { Capacitor: { isNativePlatform:() => true, getPlatform:() => nativePlatform, isPluginAvailable:() => true,
     Plugins:{ PushNotifications:plugin,VoxelVedaApp:{getAppInfo:async () => ({versionName:'2.1',versionCode:40,pushConfigured:true})} } } };
   runInNewContext(readFileSync(join(__dirname,'../public/native-device-push.js'),'utf8'),{
     window,location:{origin:'https://app.voxelveda.com'},setTimeout,clearTimeout });
@@ -120,6 +124,19 @@ async function nativeBridgeChecks() {
   const cold = [];
   bridge.onTap(notice => cold.push({kind:notice.kind,tapped:notice.tapped}));
   assert.deepEqual(cold,[{kind:'attendance',tapped:true}]);
+  const previews=[];
+  bridge.onTap(notice => previews.push(JSON.parse(JSON.stringify(notice))));
+  for (const body of ['Timesheet needs review','Timesheet review still pending','Timesheet week ends soon']) {
+    hooks.get('pushNotificationReceived')({body,data:{kind:'attendance',staff_id:42,hours:99,url:'https://private.invalid'}});
+    assert.deepEqual(previews.at(-1),{kind:'attendance',tapped:false,body},nativePlatform+' keeps only exact generic foreground timesheet phrases');
+  }
+  for (const body of ['Employee Alice worked 12 hours','Timesheet needs review · Alice','<b>Timesheet needs review</b>',null,{}]) {
+    hooks.get('pushNotificationReceived')({body,data:{kind:'attendance',body:'Timesheet needs review',staff_id:42}});
+    assert.deepEqual(previews.at(-1),{kind:'attendance',tapped:false,body:'Attendance activity'},nativePlatform+' never forwards arbitrary or nested private preview text');
+  }
+  hooks.get('pushNotificationActionPerformed')({actionId:'tap',notification:{body:'Timesheet needs review',data:{kind:'attendance',staff_id:42}}});
+  assert.deepEqual(previews.at(-1),{kind:'attendance',tapped:true},nativePlatform+' tap routing remains kind-only');
+  }
   console.log('Device-notice policy, browser worker, and native bridge fixtures passed: production gate, signature, private content, permission, registration, and cold/warm routing.');
 }
 

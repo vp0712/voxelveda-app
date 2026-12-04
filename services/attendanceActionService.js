@@ -121,6 +121,7 @@ async function performAction({user,input,req,now,requireSiteScan=false,phoneDevi
   if(!unchanged){
    if(point||action==='CHECK_OUT')await location.recordPunchLocation(db,{attendanceId:session.id,userId,action,punchedAt:sqlNow,point});
    await notifyAttendanceAction(db,account,session,action,requestId);
+   if(action==='CHECK_OUT')await require('./timesheetReviewNoticeService').queueCheckoutReview(db,{userId,session,requestId,serverNow});
   }
   response={request_id:requestId,action,attendance_id:Number(session.id),attendance:p.publicAttendance(session),unchanged,existing:false};
   await db.query('INSERT INTO attendance_action_receipts(user_id,request_id,action,attendance_id,payload_sha256,response_json) VALUES(?,?,?,?,?,?)',[userId,requestId,action,session.id,payloadHash,JSON.stringify(response)]);

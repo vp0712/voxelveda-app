@@ -135,6 +135,7 @@ function fixture(type) {
       '../config/db':db,'./attendanceMobileSchema':{ensureAttendanceMobileSchema:async()=>{}},'./attendanceLocationService':{locationRequired:()=>false,recordPunchLocation:require('../services/attendanceLocationService').recordPunchLocation},
       './attendanceTimeService':require('../services/attendanceTimeService'),'./attendanceQrService':{},'./checkoutSummaryService':require('../services/checkoutSummaryService'),
       './attendanceCorrectionService':{assertMutablePeriod:async()=>{}},
+      './timesheetReviewNoticeService':{queueCheckoutReview:async()=>{}},
       './notificationService':notifications,
       './attendanceMobilePolicy':require('../services/attendanceMobilePolicy'),'./authorizationService':auth,'../utils/dateOnly':dates,
       './auditService':dependencies['../services/auditService'],

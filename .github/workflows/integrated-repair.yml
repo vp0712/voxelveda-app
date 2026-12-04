@@ -61,6 +61,8 @@ jobs:
           node scripts/qr-staff-timesheet-mysql-test.js --remote
       - name: Verify durable release and private device alert isolation in MySQL
         run: node scripts/device-notices-mysql-test.js
+      - name: Verify timesheet review and reminder delivery through checkout and MySQL
+        run: node scripts/timesheet-review-notices-mysql-test.js
       - name: Complete QMS registers, full authorised PDFs and targeted alerts in real MySQL
         env:
           QMS_PROOF_DIR: ${{ runner.temp }}/qms-register-proof

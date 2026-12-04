@@ -11,6 +11,19 @@ const STATEMENTS = [
     response_json LONGTEXT NOT NULL, created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     UNIQUE KEY uniq_attendance_action_request(user_id,request_id), INDEX idx_attendance_receipt_session(attendance_id,created_at)
   ) ENGINE=InnoDB`,
+  `CREATE TABLE IF NOT EXISTS timesheet_review_notice_events (
+    id BIGINT AUTO_INCREMENT PRIMARY KEY, user_id INT NOT NULL, attendance_id INT NOT NULL,
+    request_id CHAR(36) NOT NULL, week_start DATE NOT NULL, week_end DATE NOT NULL,
+    occurred_at DATETIME NOT NULL, due_at DATETIME NOT NULL,
+    stage ENUM('REVIEW','REMINDER') NOT NULL DEFAULT 'REVIEW',
+    UNIQUE KEY uniq_timesheet_review_request(user_id,request_id),
+    INDEX idx_timesheet_review_due(due_at,id)
+  ) ENGINE=InnoDB`,
+  `CREATE TABLE IF NOT EXISTS timesheet_review_notice_sources (
+    notification_id BIGINT PRIMARY KEY, attendance_id INT NOT NULL,
+    created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    INDEX idx_timesheet_notice_source_created(created_at)
+  ) ENGINE=InnoDB`,
   `CREATE TABLE IF NOT EXISTS attendance_punch_gps (
     attendance_id INT NOT NULL, user_id INT NOT NULL, action ENUM('CHECK_IN','CHECK_OUT') NOT NULL,
     punched_at DATETIME NOT NULL, latitude DECIMAL(9,6) NOT NULL, longitude DECIMAL(9,6) NOT NULL,
