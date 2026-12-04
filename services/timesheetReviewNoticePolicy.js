@@ -78,7 +78,8 @@ function relevantRecord(context, record) {
 }
 
 function hasWeekAttendance(context) {
-  return Boolean(context?.staff && attendance.activeEmployee(context.staff) && context.period && Array.isArray(context.records) && context.records.some(record => relevantRecord(context, record)));
+  return Boolean(context?.staff && attendance.activeEmployee(context.staff) && context.period && context.assessment?.status !== 'NO_WORK' &&
+    Array.isArray(context.records) && context.records.some(record => relevantRecord(context, record)));
 }
 
 function ordinaryOpenShift(context, record, now) {

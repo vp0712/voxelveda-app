@@ -277,6 +277,9 @@ async function main() {
         plannedStart.setZone('Australia/Sydney').toISODate(), worked ? 240 : 0, worked ? 4 : 0, actor === actors.planned ? 'PLANNED' : 'WORKED']);
     }
     const endingDevice = await native(actors.ending);
+    const zeroWeek = sunday.startOf('week');
+    await pool.query(`INSERT INTO weekly_timesheets(user_id,week_start,week_end,total_hours,status)
+      VALUES(?,?,?,0,'IN_PROGRESS')`, [actors.zero.id, zeroWeek.toISODate(), zeroWeek.plus({ days: 6 }).toISODate()]);
     assert.equal(policy.weekEndingPeriod(sunday.minus({ seconds: 1 }).toJSDate()), null);
     await producer.processTimesheetReviewNotices({ now: sunday.minus({ seconds: 1 }).toJSDate() });
     assert.equal(Number((await pool.query('SELECT COUNT(*) n FROM notifications WHERE user_id=? AND type=?', [actors.ending.id, types.weekEnd]))[0][0].n), 0);
