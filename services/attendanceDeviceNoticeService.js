@@ -3,7 +3,7 @@
 const pool = require('../config/db');
 const { randomUUID } = require('node:crypto');
 const { hasPermission } = require('./authorizationService');
-const { canReviewAttendanceNotices } = require('./notificationService');
+const { canReviewAttendanceNotices, visibleNotificationWhere } = require('./notificationService');
 const { configured, sendDeviceNotice } = require('./devicePushTransport');
 const { normalizeDestination, noticePayload } = require('./deviceNoticePolicy');
 
@@ -12,16 +12,22 @@ const liveUser = "u.active=1 AND u.deleted_at IS NULL AND UPPER(COALESCE(u.accou
 const liveSession = `s.user_id=b.user_id AND s.session_version=b.session_version AND u.session_version=b.session_version
   AND s.revoked_at IS NULL AND s.expires_at>NOW()`;
 const sessionJoin = 'JOIN auth_sessions s ON CAST(s.id AS BINARY)=CAST(b.session_id AS BINARY)';
-const notificationSource = `UPPER(n.linked_module)='ATTENDANCE_ACTION' AND UPPER(n.category)='HR'
-  AND n.type IN ('ATTENDANCE_BREAK_START','ATTENDANCE_BREAK_END','ATTENDANCE_CHECK_OUT')
-  AND n.event_key IS NOT NULL AND n.deleted_at IS NULL AND n.dismissed_at IS NULL
+const timesheetNoticeTypes = new Set(['TIMESHEET_REVIEW_NEEDED','TIMESHEET_REVIEW_REMINDER','TIMESHEET_WEEK_ENDING']);
+const sourceLifecycle = `UPPER(n.category)='HR' AND n.event_key IS NOT NULL AND n.deleted_at IS NULL AND n.dismissed_at IS NULL
   AND (n.expires_at IS NULL OR n.expires_at>NOW())
   AND n.created_at>=NOW()-INTERVAL 10 MINUTE
   AND n.linked_record_id REGEXP '^[1-9][0-9]{0,15}$'
   AND n.id>b.notification_floor_id`;
+const notificationSource = `UPPER(n.linked_module)='ATTENDANCE_ACTION'
+  AND n.type IN ('ATTENDANCE_BREAK_START','ATTENDANCE_BREAK_END','ATTENDANCE_CHECK_OUT') AND ${sourceLifecycle}`;
+const timesheetSource = `UPPER(n.linked_module) IN ('TIMESHEET','TIMESHEETS')
+  AND n.type IN ('TIMESHEET_REVIEW_NEEDED','TIMESHEET_REVIEW_REMINDER','TIMESHEET_WEEK_ENDING') AND ${sourceLifecycle}`;
 const sourceJoins = `JOIN notifications n ON n.user_id=b.user_id
   JOIN staff_attendance a ON a.id=CASE WHEN n.linked_record_id REGEXP '^[1-9][0-9]{0,15}$'
     THEN CAST(n.linked_record_id AS UNSIGNED) ELSE NULL END AND IFNULL(a.deleted,0)=0`;
+const timesheetJoins = `JOIN notifications n ON n.user_id=b.user_id
+  JOIN weekly_timesheets t ON t.id=CASE WHEN n.linked_record_id REGEXP '^[1-9][0-9]{0,15}$'
+    THEN CAST(n.linked_record_id AS UNSIGNED) ELSE NULL END`;
 
 function validKey(key) {
   return Boolean(typeof key?.id === 'string' && /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(key.id) &&
@@ -220,6 +226,22 @@ async function clearDisabledBindings() {
   await pool.query(`DELETE b FROM notice_attendance_bindings b JOIN notice_installations d ON d.id=b.installation_id
     WHERE d.destination_hash IS NULL`);
 }
+async function timesheetSourceAllowed(candidate,now=new Date()) {
+  const recipient={id:candidate.user_id,role:candidate.role,permissions:candidate.permissions};
+  // New reminders respect the same current record visibility and category
+  // preference as their in-app source. This does not enrol another channel.
+  const visible=visibleNotificationWhere(recipient,{alias:'n'});
+  const [[notice]]=await pool.query(`SELECT n.id,review_source.attendance_id AS source_attendance_id FROM notifications n
+    LEFT JOIN timesheet_review_notice_sources review_source ON review_source.notification_id=n.id
+    WHERE n.id=? AND ${visible.sql} LIMIT 1`,
+    [candidate.notification_id,...visible.params]);
+  if (!notice) return false;
+  const attendanceId=notice.source_attendance_id==null?null:Number(notice.source_attendance_id);
+  if (candidate.notification_type!=='TIMESHEET_WEEK_ENDING' && (!Number.isSafeInteger(attendanceId) || attendanceId<=0)) return false;
+  return require('./timesheetReviewNoticePolicy').canDispatchTimesheetNotice(pool,{
+    type:candidate.notification_type,recipient,timesheetId:Number(candidate.timesheet_id),attendanceId
+  },now);
+}
 async function materialize(platforms) {
   // Read candidates without taking locks on the queue we are about to insert
   // into. Concurrent workers can select the same row; its PK is the insert
@@ -237,6 +259,33 @@ async function materialize(platforms) {
     await pool.query(`INSERT IGNORE INTO notice_attendance_deliveries (installation_id,notification_id,binding_id) VALUES ?`,
       [candidates.map(row=>[row.installation_id,row.notification_id,row.binding_id])]);
   }
+}
+async function materializeTimesheets(platforms,now) {
+  const [candidates]=await pool.query(`SELECT d.id AS installation_id,CAST(n.id AS CHAR) AS notification_id,b.binding_id,
+      UPPER(n.type) AS notification_type,t.id AS timesheet_id,u.id AS user_id,u.role,u.permissions
+    FROM notice_attendance_bindings b
+    JOIN notice_installations d ON d.id=b.installation_id JOIN users u ON u.id=b.user_id ${sessionJoin} ${timesheetJoins}
+    LEFT JOIN notice_attendance_deliveries q ON q.installation_id=d.id AND q.notification_id=n.id
+    WHERE d.platform IN (${platforms.map(()=>'?').join(',')}) AND d.destination_hash IS NOT NULL
+      AND d.last_seen_at>=UTC_TIMESTAMP()-INTERVAL 120 DAY AND ${liveUser} AND ${liveSession}
+      AND ${timesheetSource} AND q.installation_id IS NULL
+    ORDER BY n.id,d.id LIMIT 100`,platforms);
+  const evaluated=[];
+  let deferred=0;
+  for (const candidate of candidates) {
+    let allowed=false,checkFailed=false;
+    try { allowed=await timesheetSourceAllowed(candidate,now); }
+    catch { checkFailed=true;deferred++; }
+    // Persist rejected sources too: an early group of resolved or disabled
+    // reminders must not repeatedly occupy this bounded candidate window.
+    evaluated.push([candidate.installation_id,candidate.notification_id,candidate.binding_id,
+      allowed || checkFailed?'queued':'skipped',checkFailed?'SOURCE_CHECK_PENDING':allowed?null:'NO_LONGER_ELIGIBLE',checkFailed?60:0]);
+  }
+  evaluated.sort((a,b)=>a[0].localeCompare(b[0]));
+  for (const row of evaluated) await pool.query(`INSERT IGNORE INTO notice_attendance_deliveries
+    (installation_id,notification_id,binding_id,status,provider_code,next_attempt_at)
+    VALUES(?,?,?,?,?,DATE_ADD(UTC_TIMESTAMP(3),INTERVAL ? SECOND))`,row);
+  if (deferred) console.warn('Timesheet push source checks deferred',deferred);
 }
 function safeProviderCode(code) {
   return /^(?:APNS_[A-Z0-9_]{1,48}|HTTP_[0-9]{3}|DESTINATION_INVALID)$/.test(code || '') ? code : 'UNKNOWN';
@@ -261,6 +310,17 @@ async function verifyCandidate(row) {
   if (Number(candidate.attendance_user_id)!==Number(user.id) && !canReviewAttendanceNotices(user)) return null;
   return candidate;
 }
+async function verifyTimesheetCandidate(row,now) {
+  const [[candidate]]=await pool.query(`SELECT d.id,d.platform,d.destination,d.destination_hash,u.id AS user_id,u.role,u.permissions,
+      UPPER(n.type) AS notification_type,CAST(n.id AS CHAR) AS notification_id,t.id AS timesheet_id
+    FROM notice_attendance_bindings b
+    JOIN notice_installations d ON d.id=b.installation_id JOIN users u ON u.id=b.user_id ${sessionJoin} ${timesheetJoins}
+    WHERE d.id=? AND n.id=? AND b.binding_id=? AND d.platform IN ('android','ios')
+      AND d.destination_hash IS NOT NULL AND d.last_seen_at>=UTC_TIMESTAMP()-INTERVAL 120 DAY
+      AND ${liveUser} AND ${liveSession} AND ${timesheetSource}`,[row.installation_id,row.notification_id,row.binding_id]);
+  if (!candidate || !hasPermission({id:candidate.user_id,role:candidate.role,permissions:candidate.permissions},'VIEW_ATTENDANCE')) return null;
+  return await timesheetSourceAllowed(candidate,now) ? candidate : null;
+}
 async function disableDeadDestination(device) {
   const [result]=await pool.query(`UPDATE notice_installations SET destination_hash=NULL,destination=NULL,release_opt_in=0,opted_in_at=NULL,
     owner_id=NULL,owner_session_version=NULL,owner_session_id=NULL,retain_after_logout=0,bound_at=NULL
@@ -270,20 +330,37 @@ async function disableDeadDestination(device) {
     await require('./inventoryDeviceNoticeService').clearDeadBinding(device.id);
   }
 }
-async function dispatchAttendanceNotices(env=process.env,send=sendDeviceNotice) {
+async function dispatchAttendanceNotices(env=process.env,send=sendDeviceNotice,now) {
   const enabled=nativePlatforms.filter(platform=>configured(platform,env));
   if (!enabled.length) return;
+  await pool.query(`UPDATE notice_attendance_deliveries SET status=IF(attempts<4,'queued','failed'),
+      provider_code='SOURCE_CHECK_RETRY',next_attempt_at=DATE_ADD(UTC_TIMESTAMP(3),INTERVAL 60 SECOND)
+    WHERE status='sending' AND provider_code='SOURCE_CHECK_PENDING' AND claim_at<UTC_TIMESTAMP()-INTERVAL 5 MINUTE LIMIT 100`);
   await pool.query(`UPDATE notice_attendance_deliveries SET status='uncertain',provider_code='CLAIM_EXPIRED'
-    WHERE status='sending' AND claim_at<UTC_TIMESTAMP()-INTERVAL 5 MINUTE LIMIT 100`);
+    WHERE status='sending' AND (provider_code IS NULL OR provider_code<>'SOURCE_CHECK_PENDING')
+      AND claim_at<UTC_TIMESTAMP()-INTERVAL 5 MINUTE LIMIT 100`);
   await materialize(enabled);
-  const [rows]=await pool.query(`SELECT installation_id,CAST(notification_id AS CHAR) AS notification_id,binding_id,attempts FROM notice_attendance_deliveries
-    WHERE status='queued' AND next_attempt_at<=UTC_TIMESTAMP(3) ORDER BY next_attempt_at,notification_id LIMIT 12`);
+  try { await materializeTimesheets(enabled,now); }
+  catch(error) { console.warn('Timesheet push source check unavailable',error?.code || 'SOURCE_CHECK_FAILED'); }
+  const [rows]=await pool.query(`SELECT q.installation_id,CAST(q.notification_id AS CHAR) AS notification_id,q.binding_id,q.attempts,
+      UPPER(n.type) AS notification_type FROM notice_attendance_deliveries q LEFT JOIN notifications n ON n.id=q.notification_id
+    WHERE q.status='queued' AND q.next_attempt_at<=UTC_TIMESTAMP(3) ORDER BY q.next_attempt_at,q.notification_id LIMIT 12`);
   for (const row of rows) {
     const key=[row.installation_id,row.notification_id],claim=randomUUID();
-    const [claimed]=await pool.query(`UPDATE notice_attendance_deliveries SET status='sending',claim_id=?,claim_at=UTC_TIMESTAMP(3),attempts=attempts+1
+    const timesheet=timesheetNoticeTypes.has(row.notification_type);
+    const [claimed]=await pool.query(`UPDATE notice_attendance_deliveries SET status='sending',claim_id=?,claim_at=UTC_TIMESTAMP(3),attempts=attempts+1${timesheet?",provider_code='SOURCE_CHECK_PENDING'":''}
       WHERE installation_id=? AND notification_id=? AND status='queued' AND next_attempt_at<=UTC_TIMESTAMP(3)`,[claim,...key]);
     if (!claimed.affectedRows) continue;
-    const device=await verifyCandidate(row);
+    let device;
+    try { device=timesheet?await verifyTimesheetCandidate(row,now):await verifyCandidate(row); }
+    catch(error) {
+      if (!timesheet) throw error;
+      await pool.query(`UPDATE notice_attendance_deliveries SET status=?,provider_code='SOURCE_CHECK_RETRY',
+        next_attempt_at=DATE_ADD(UTC_TIMESTAMP(3),INTERVAL ? SECOND)
+        WHERE installation_id=? AND notification_id=? AND claim_id=? AND status='sending'`,
+      [Number(row.attempts)<3?'queued':'failed',60*(2**Number(row.attempts)),...key,claim]);
+      continue;
+    }
     if (device && !enabled.includes(device.platform)) {
       await pool.query(`UPDATE notice_attendance_deliveries SET status='queued',attempts=attempts-1,next_attempt_at=DATE_ADD(UTC_TIMESTAMP(3),INTERVAL 10 MINUTE)
         WHERE installation_id=? AND notification_id=? AND claim_id=? AND status='sending'`,[...key,claim]);
@@ -291,8 +368,13 @@ async function dispatchAttendanceNotices(env=process.env,send=sendDeviceNotice) 
     }
     let destination;
     try { destination=device&&normalizeDestination(device.platform,typeof device.destination==='string'?JSON.parse(device.destination):device.destination); } catch {}
+    if (timesheet && device && destination) {
+      const [marked]=await pool.query(`UPDATE notice_attendance_deliveries SET provider_code='TRANSPORT_PENDING'
+        WHERE installation_id=? AND notification_id=? AND claim_id=? AND status='sending' AND provider_code='SOURCE_CHECK_PENDING'`,[...key,claim]);
+      if (marked.affectedRows!==1) continue;
+    }
     const result=!device?{status:'skipped',code:'NO_LONGER_ELIGIBLE'}:!destination?{status:'failed',code:'DESTINATION_INVALID',dead:true}:
-      await send(device.platform,destination,noticePayload('attendance',row.notification_id),env);
+      await send(device.platform,destination,noticePayload('attendance',row.notification_id,device.notification_type),env);
     const status=result.status==='retry'?(Number(row.attempts)<3?'queued':'failed'):result.status;
     await pool.query(`UPDATE notice_attendance_deliveries SET status=?,provider_code=?,next_attempt_at=DATE_ADD(UTC_TIMESTAMP(3),INTERVAL ? SECOND)
       WHERE installation_id=? AND notification_id=? AND claim_id=? AND status='sending'`,

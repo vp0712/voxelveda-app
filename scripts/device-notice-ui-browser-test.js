@@ -104,6 +104,67 @@ async function foregroundNativeNotices(browser,fixture) {
   }
 }
 
+async function attendanceForegroundPreviews(browser,fixture) {
+  // Keep the real remote-origin bridge and page scripts. Only the operating
+  // system plugin callbacks and loopback HTTP transport are fixtures.
+  const canonical='https://app.voxelveda.com';
+  for (const platform of ['ios','android']) {
+    await view(browser,fixture,{width:390,height:844},platform==='ios'?'light':'dark',owner.id,async page=>{
+      await page.context().addCookies([{name:'vv_session',value:session(owner.id),url:canonical,httpOnly:true}]);
+      await page.route(canonical+'/**',async route=>{
+        const url=new URL(route.request().url());
+        const headers=await route.request().allHeaders();delete headers.host;
+        const response=await route.fetch({url:fixture.origin+url.pathname+url.search,headers,maxRedirects:0});
+        await route.fulfill({response});
+      });
+      await page.addInitScript(platform=>{
+        const hooks={},proof=window.__timesheetNative={permissionRequests:0};
+        const info={packageId:'com.voxelveda.app',versionName:'1.1.2',versionCode:5,pushConfigured:true,notificationsEnabled:true};
+        window.Capacitor={isNativePlatform:()=>true,getPlatform:()=>platform,isPluginAvailable:()=>true,
+          Plugins:{VoxelVedaApp:{getAppInfo:async()=>info,setAppearance:async()=>{}},PushNotifications:{
+            addListener:async(name,handler)=>{hooks[name]=handler;},checkPermissions:async()=>({receive:'denied'}),
+            requestPermissions:async()=>{proof.permissionRequests++;return{receive:'denied'};},
+            register:async()=>{throw new Error('The foreground fixture must never register a device.');}
+          }}};
+        proof.receive=notice=>hooks.pushNotificationReceived(notice);
+        proof.tap=notice=>hooks.pushNotificationActionPerformed({actionId:'tap',notification:notice});
+      },platform);
+      await page.goto(canonical+'/admin');
+      await page.waitForFunction(()=>window.VVNativeDevicePush?.available&&window.VoxelNotificationCenter?.ready);
+      const original=page.url(),card=page.locator('[data-vv-notice-tap]');
+      for (const body of ['Timesheet needs review','Timesheet review still pending','Timesheet week ends soon']) {
+        await page.evaluate(body=>window.__timesheetNative.receive({body,data:{kind:'attendance',staff_id:42,hours:99,url:'https://private.invalid'}}),body);
+        await card.getByText(body,{exact:true}).waitFor();
+        assert.equal(await card.count(),1);
+        assert.equal((await card.textContent()).includes('private.invalid'),false);
+        await page.evaluate(body=>window.__timesheetNative.receive({body,data:{kind:'attendance'}}),body);
+        assert.equal(await card.count(),1,'Repeated receipt does not stack foreground cards.');
+        assert.equal(page.url(),original,'A foreground timesheet receipt leaves the current work in place.');
+        await page.screenshot({path:path.join(output,'timesheet-preview-'+platform+'-'+body.split(' ').at(-1)+'.png'),animations:'disabled'});
+        await card.getByRole('button',{name:'Dismiss',exact:true}).click();
+      }
+      for (const body of ['Alice worked 99 hours','Timesheet needs review · Alice','<b>Timesheet needs review</b>']) {
+        await page.evaluate(body=>window.__timesheetNative.receive({body,data:{kind:'attendance',body:'Timesheet needs review'}}),body);
+        await card.getByText('Attendance activity',{exact:true}).waitFor();
+        assert.equal((await card.textContent()).includes('Alice'),false);
+        assert.equal(await card.locator('b,img,script').count(),0);
+        await card.getByRole('button',{name:'Dismiss',exact:true}).click();
+      }
+      // Bypass the bridge deliberately: the renderer independently rejects
+      // private content even if another event adapter supplied it directly.
+      await page.evaluate(()=>VVDeviceNotices.tapped('attendance',{body:'Alice worked 99 hours'}));
+      await card.getByText('Attendance activity',{exact:true}).waitFor();
+      await card.getByRole('button',{name:'Dismiss',exact:true}).click();
+      await page.evaluate(()=>window.__timesheetNative.tap({body:'Never render provider tap content',data:{kind:'attendance',timesheet_id:42}}));
+      const bell=page.getByRole('dialog',{name:'Notifications',exact:true});await bell.waitFor();
+      assert.equal((await bell.textContent()).includes('Never render provider tap content'),false);
+      assert.equal(await page.evaluate(()=>window.__timesheetNative.permissionRequests),0,'Existing push receipt never requests new OS permission.');
+      assert.equal(new URL(page.url()).origin,canonical);
+      await page.keyboard.press('Escape');
+    });
+  }
+}
+
 async function main() {
   fs.mkdirSync(output, { recursive:true });
   let latest = null;
@@ -392,6 +453,7 @@ async function main() {
       });
     }
     await foregroundNativeNotices(browser,fixture);
+    await attendanceForegroundPreviews(browser,fixture);
     console.log(`Device notices browser passed signed-out release fallback, staff scope, separate attendance/inventory consent and token rotation, scoped delivery states, generic taps, owner inventory views, and new-iOS-only foreground inventory card suppression with old-iOS/Android/other-kind/SW compatibility. Native OS presentation and delivery are not verified. Screenshots: ${output}`);
   } finally {
     await browser?.close();

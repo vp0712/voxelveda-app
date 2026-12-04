@@ -82,7 +82,16 @@ function inventoryPreview(title) {
 function noticePayload(kind, id, previewTitle) {
   if (kind === 'team') return { kind, title: 'Voxel Veda', body: 'Voxel Veda activity is ready', tag: 'vv-team-' + id };
   if (kind === 'inventory') return { kind, title: 'Voxel Veda', body: inventoryPreview(previewTitle), tag: 'vv-inventory-' + id };
-  if (kind === 'attendance') return { kind, title: 'Voxel Veda', body: 'Attendance activity', tag: 'vv-attendance-' + id };
+  if (kind === 'attendance') {
+    // Only explicit source types select a generic preview. Never include a
+    // notification title/message, employee identity, attendance or hours.
+    const bodies = {
+      TIMESHEET_REVIEW_NEEDED: 'Timesheet needs review',
+      TIMESHEET_REVIEW_REMINDER: 'Timesheet review still pending',
+      TIMESHEET_WEEK_ENDING: 'Timesheet week ends soon'
+    };
+    return { kind, title: 'Voxel Veda', body: Object.hasOwn(bodies,previewTitle) ? bodies[previewTitle] : 'Attendance activity', tag: 'vv-attendance-' + id };
+  }
   return { kind: 'release', title: 'Voxel Veda', body: 'An app update is available', tag: 'vv-release-' + id };
 }
 

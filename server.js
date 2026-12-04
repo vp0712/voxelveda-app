@@ -26,6 +26,7 @@ const { selfTestWebhookVerifier } = require('./services/webhookSecurityService')
 const { verifyBackupRestoreProvider } = require('./config/backupRestoreAssurance');
 const { backgroundJobService } = require('./services/backgroundJobService');
 const {startWeeklyTimesheetScheduler,stopWeeklyTimesheetScheduler,getWeeklyTimesheetSchedule}=require('./services/weeklyTimesheetScheduler');
+const {startTimesheetReviewNoticeWorker,stopTimesheetReviewNoticeWorker}=require('./services/timesheetReviewNoticeService');
 const {startWorkflowSlaScheduler,stopWorkflowSlaScheduler}=require('./services/workflowEscalationService');
 const {startProcurementImportWorker,stopProcurementImportWorker}=require('./services/procurementImportService');
 const {startDeviceNoticeWorker,stopDeviceNoticeWorker}=require('./services/deviceNoticeService');
@@ -234,9 +235,14 @@ async function initializeWorkers() {
   const emailStarted=startEmailQueueWorker(),weeklyStarted=startWeeklyTimesheetScheduler(),workflowStarted=startWorkflowSlaScheduler();
   const importStarted=startProcurementImportWorker();
   const noticesStarted=startDeviceNoticeWorker();
+  setCriticalService('timesheet_review_notice_worker',CONTROL_STATES.DEGRADED,'Waiting for the first database run');
+  const timesheetNoticesStarted=startTimesheetReviewNoticeWorker(healthy => {
+    setCriticalService('timesheet_review_notice_worker',healthy?CONTROL_STATES.OPERATIONAL:CONTROL_STATES.DEGRADED,
+      healthy?'Timesheet review and reminder database run completed':'Timesheet review or reminder database work will retry');
+  });
   setCriticalService('procurement_import_worker',importStarted?CONTROL_STATES.OPERATIONAL:CONTROL_STATES.DEGRADED,
     'Durable source extraction registered with bounded parsers and fenced per-file leases; no automatic business-record confirmation');
-  const started = [emailStarted,weeklyStarted,workflowStarted,importStarted,noticesStarted].filter(Boolean).length;
+  const started = [emailStarted,weeklyStarted,workflowStarted,importStarted,noticesStarted,timesheetNoticesStarted].filter(Boolean).length;
   setCriticalService('weekly_timesheet_worker',weeklyStarted?CONTROL_STATES.OPERATIONAL:CONTROL_STATES.DEGRADED,
     `Worked-only weekly timesheet email job ${weeklyStarted?'registered and scheduled':'disabled'}; registered recipient; ${weeklySchedule.timezone}; next due ${weeklySchedule.next_due_utc || 'none'}`);
   console.log('Weekly timesheet runtime configuration',JSON.stringify(weeklySchedule));
@@ -336,6 +342,7 @@ async function bootstrap() {
     markFailed(error, failedPhase);
     stopEmailQueueWorker();
     stopWeeklyTimesheetScheduler();
+    await stopTimesheetReviewNoticeWorker();
     stopWorkflowSlaScheduler();
     await stopProcurementImportWorker();
     await stopDeviceNoticeWorker();
@@ -355,6 +362,7 @@ async function shutdown(signal = 'shutdown', exitCode = 0) {
   console.log(`${signal} received. Closing server.`);
   stopEmailQueueWorker();
   stopWeeklyTimesheetScheduler();
+  await stopTimesheetReviewNoticeWorker();
   stopWorkflowSlaScheduler();
   await stopProcurementImportWorker();
   await stopDeviceNoticeWorker();

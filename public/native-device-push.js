@@ -28,12 +28,18 @@
     const parts = /^(?:New stock added|New raw material added|New packaging added|Low stock|Low raw material|Low packaging|Stock updated|Raw material updated|Packaging updated) · (.+) by (.+)$/u.exec(text);
     return parts && parts[1].trim() && parts[2].trim() ? text : 'New Voxel Veda alert';
   }
+  function attendancePreview(value) {
+    return ['Timesheet needs review','Timesheet review still pending','Timesheet week ends soon'].includes(value)
+      ? value : 'Attendance activity';
+  }
   function publishTap(notice, tapped) {
     const kind = noticeType(notice);
     if (!kind) return;
     // Preview text is only for foreground display. Actual tap callbacks retain
     // the kind-only navigation contract, irrespective of provider payload.
-    const event = kind === 'inventory' && !tapped ? { kind, tapped, body: inventoryPreview(notice?.body) } : { kind, tapped };
+    const event = { kind, tapped };
+    if (!tapped && kind === 'inventory') event.body = inventoryPreview(notice?.body);
+    if (!tapped && kind === 'attendance') event.body = attendancePreview(notice?.body);
     if (!listeners.size) {
       if (tapped || !pendingTap?.tapped) pendingTap = event;
     }
