@@ -1,9 +1,9 @@
-application-release: 20261203-signup-printer-autoplay
-candidate-commit: 839f51e7e0c70e65c3a29b0774f5ce98e9c806ca
-merged-commit: ea6af1212f556bcd052fd0ef7b7081fd5047f952
+application-release: 20261204-timesheet-review-reminders
+candidate-commit: 13ce4902f7f9d7e0ff1fad5eb977b0c821a30a92
+merged-commit: 6f42b4954b16fc5388787dc6be0a165ec68919d2
 production-branch: main
-previous-live-commit: eb7c372d92e5b5eef769fae3d8c50e2884700d25
-scope: Keep the signup printer animation looping automatically without playback controls.
+previous-live-commit: a3642bf349018dc82d93e7e5ac1ded8612284022
+scope: Send hosted timesheet review notices after checkout, one reminder after 48 hours while the same shift remains unresolved, and a Sunday 18:00 company-time prompt for staff with recorded attendance.
 authentication: New standard and MFA-verified admin sessions last up to 30 days with fixed existing expiry and short access and step-up credentials. Revocation and same-session push authorization remain enforced.
 preserved: unchanged-original-logo-ea69c23f603a79ae6e077798e7ceea6186f139ad2433e364591b1f4054b68312; navy-light-dark-theme; existing-records-IDs-attachments-audit-encryption-keys-security-domain-and-startup-guards
 notifications: single-focused-responsive-centre; authorised-unread-count-and-specific-record-links; durable-per-recipient-read-state-and-event-version-deduplication; retained-original-invoice-expense-events; retired-links-blocked; mixed-schema-collations-compatible; profile-preferences-only
@@ -11,6 +11,8 @@ inventory-alerts: Owner-only Stock, Raw Material and Packaging alerts on creatio
 inventory-device-push: Separate explicit opt-in through the existing Web Push and native transports. Lock Screen text is generic. Full MySQL and simulated device journeys passed. Physical iPhone inventory delivery is pending.
 inventory-ios-foreground: New iOS shells request a system banner for live inventory push. The existing card remains available to earlier shells. Actual presentation on a locked and active iPhone is an independent device check.
 attendance-device-push: Explicit per-installation consent restored by full same-account sign-in, current session required for new delivery, logout and revocation enforced, fresh generation and no expired-session backfill, tested iPhone Lock Screen receipt with confirmed APNs credentials
+timesheet-review-push: Existing attendance consent and APNs/FCM channel; exact checkout-source revalidation; currently authorized employee and editors; separate own-only Sunday reminders; generic preview; no new native build or store upload.
+timesheet-review-proof: Authenticated checkout, rollback and retries, current permissions, exact-source corrections, 48-hour and Sunday boundaries passed in disposable MySQL. Browser foreground and device transport fixtures passed. Physical notification delivery was not exercised.
 avatars: one-authenticated-byte-and-Blob-renderer; genuine-image-decode-EXIF-orientation-square-crop-size-pixel-scan-validation; private-S3-first-or-retained-database-storage; audited-references; immediate-refresh-and-account-isolation; settled-failure-cache-and-controlled-retry
 attendance: authoritative-original-staff-attendance-and-weekly-timesheet-records; signed-expiring-site-purpose-user-session-QR-proof; explicit-clock-actions-with-server-time; durable-UUID-receipts-user-locks-and-reconciliation; actual-breaks; foreground-GPS-punch-pilot-disabled
 staff-workflows: readonly-own-work-timeline-roster-tasks-attendance-timesheet-profile-and-notifications; scoped-team-all-source-edits-with-reason-source-and-row-versions-UUID-receipts; current-IN_PROGRESS-completed-FINAL-unresolved-REVIEW_REQUIRED; separate-evidence-correction-request-review; no-self-edit-or-payroll-history-overwrite
@@ -20,15 +22,15 @@ weekly-delivery: worked-shifts-only; explicit-REGISTERED_EMAIL-policy-v2-using-u
 weekly-schedule: retained-Monday-0700-Australia-Sydney-default-and-configured-Australian-IANA-timezone; bounded-latest-completed-week; no-zero-hour-email-or-historical-backfill
 pdf-delivery: retained-immutable-source-and-parser-validated-PDF-bytes-hash-version; at-least-one-valid-page-and-identity; application-pdf-safe-pdf-filename-and-disposition; non-PDF-and-error-downloads-rejected; uncertain-provider-outcomes-held-for-review
 ci: Candidate and merged application, MySQL, security, browser, and installed Android checks passed before this marker.
-ci-candidate-release-run: 47046379313 Application Release Candidate CI, 47046379335 MySQL, 47046379310 installed Android, 47046379308 current sidebar and charts, 47046379445 Security CI, 47046379343 Final System Consolidation
-ci-merged-release-run: 47051898132 Android installed application verification, 47051898052 Application Release Candidate CI, 47051898089 Current sidebar, charts and internal content, 47051898098 Enterprise Audit Evidence, 47051898119 Final System Consolidation, 47051898122 Original Application MySQL Regression, 47051898275 Security CI
+ci-candidate-release-run: 47262710618 Android installed application verification, 47262710595 Application Release Candidate CI, 47262711197 Current sidebar, charts and internal content, 47262710644 Final System Consolidation, 47262710661 Original Application MySQL Regression, 47262711259 Security CI
+ci-merged-release-run: 47265361710 Android installed application verification, 47265361651 Application Release Candidate CI, 47265361595 Current sidebar, charts and internal content, 47265361677 Enterprise Audit Evidence, 47265361708 Final System Consolidation, 47265361719 Original Application MySQL Regression, 47265361632 Security CI
 failed-release-attempt: a886e793e9247fa5406a2d71e83d38a8376a682b-Railway-4f7e2ee5-2378-430f-bc41-665b38b152eb; build-fixture-mocked-unconfigured-scanner; repaired-clean-scanner-fixture-and-required-production-CI; production-upload-security-unchanged
 failed-private-storage-attempt: 618f0cd79796a2458d7065347a7bedcb6acc1da3-Railway-65dbe8f2-76e2-42b3-a06e-51da11bdbc1c; legacy-database-fixture-inherited-selected-private-provider; scoped-environment-restoration-and-explicit-unavailable-storage-rejection-verified; production-private-storage-guard-unchanged
 browser-evidence: populated-75-invoice-backend-paging-null-vs-zero-full-filtered-totals-errors-retry-edit-revision-and-payment-receipt-reconciliation; 16-invoice-and-16-staff-width-theme-cases-plus-14-procurement-cases; 80-public-account-layout-cases; real-local-PDFjs-renderer-and-exact-parser-validated-PDF-download; retained-RFQ-edit-history-archive-restore-import-private-source-report-workflows; actual-branded-QR-decoder-rotations-outage-reconnect-and-240-mandatory-samples
 verification-limits: Verify the production scanner assets and public attendance destination. Installed Android CI uses an emulator. The private workplace hostname cutover requires its separate physical-phone pilot.
 configuration: same-Railway-service-domain-database-and-private-storage; explicit-Resend-HTTPS-company-and-document-transport; authorised-info-at-voxelveda-dot-com-sender; no-subscription-billing-DNS-or-signing-change; unchanged-three-predeploy-guards
 relay-status: Resend-HTML-queue158-and-PDF-queue159-provider-accepted-once; earlier-WordPress-implementation-not-changed-or-attributed-as-TMP-root-cause; historical-and-uncertain-queue-outcomes-preserved; recipient-receipt-and-received-MIME-remain-unverified
-rollback: Previous healthy source b0fe4166bdc029c3cd46ee86b8a43bab71aab77b and Railway deployment 959526ef-6951-4db5-8859-15af2b4f1e11. This upgrade requires no schema change.
+rollback: Previous healthy revision a3642bf349018dc82d93e7e5ac1ded8612284022 and Railway deployment 7b6a5da6-9ecb-4e5b-9b15-8ee1b1315fb6. The two additive timesheet notice tables can remain in place if the hosted application is rolled back.
 qr-gate: 104-byte-canonical-HTTPS-url; VVATT2-full-SHA256-HMAC-site-binding-and-existing-bounded-expiration; original-logo-embedded-in-every-integer-module-H-QR; four-module-quiet-zone; load-complete-before-swap; server-clock-expiry-and-stale-code-hide; 12-hour-site-bound-display-only-HttpOnly-kiosk-cookie; authenticated-EDIT_ATTENDANCE-issuance
 camera-entry: protected-GET-safe-login-return; authenticated-POST-token-and-current-clock-state-revalidation; explicit-confirmation-and-durable-request-id-required; never-public-GET-attendance
 public-entry: Log-in-and-Sign-up-only-plus-Privacy-Terms; unchanged-viewer-customer-signup-and-administrator-employee-invitation; no-public-role-grant
