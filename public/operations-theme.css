@@ -323,9 +323,61 @@ tr { background:var(--surface) !important; }
 .procurement-busy:disabled,
 .procurement-busy :disabled,
 .procurement-panel [aria-busy="true"]:disabled { cursor:progress; }
+
+.procurement-more-filters {
+  padding:0;
+  border:1px solid var(--border);
+  border-radius:8px;
+}
+.procurement-more-filters summary {
+  display:list-item;
+  align-content:center;
+  min-height:44px;
+  padding:8px 12px;
+  font-weight:650;
+  cursor:pointer;
+}
+.procurement-more-filter-grid {
+  display:grid;
+  grid-template-columns:repeat(auto-fit,minmax(min(100%,145px),1fr));
+  gap:8px 12px;
+  padding:4px 12px 12px;
+}
+[data-procurement-root] :is(.procurement-more-filters summary,.procurement-table-wrap):focus-visible {
+  outline:2px solid var(--focus,var(--primary));
+  outline-offset:2px;
+}
+.procurement-entry-toolbar.procurement-saved-toolbar { gap:8px; }
+.procurement-saved-toolbar > label { flex:1 1 130px; }
+.procurement-saved-toolbar > label:has(input[type="search"]) { flex:2 1 200px; }
+
+#taskCreatePanel[hidden] { display:none !important; }
+#taskSection .register-list-actions > button { width:auto !important; }
+#taskCreatePanel .task-create-actions {
+  display:flex;
+  flex-wrap:wrap;
+  justify-content:flex-end;
+  gap:8px;
+  margin-block-start:12px;
+}
+#taskCreatePanel .task-create-actions > button { width:auto !important; min-block-size:44px; }
+#taskSection .metric-grid { grid-template-columns:repeat(3,minmax(0,1fr)) !important; gap:8px !important; }
+#taskSection .metric-grid > .card { min-height:0 !important; padding:10px !important; }
+#taskSection .metric-grid > .card h3 { margin-block-end:4px !important; overflow-wrap:anywhere; }
+.meeting-dialog .form-field {
+  display:grid;
+  gap:5px;
+  min-inline-size:0;
+}
+.meeting-dialog .form-field > :is(input,select,textarea) {
+  inline-size:100%;
+  min-inline-size:0;
+  min-block-size:44px;
+}
 @media(max-width:767px) {
-  .procurement-head-actions { width:100%; justify-content:flex-start; }
-  .procurement-head-actions .section-actions { flex:1 1 180px; }
+  .procurement-head-actions { width:100%; justify-content:flex-start; gap:8px; }
+  .procurement-head-actions .section-actions { flex:0 1 auto; width:auto !important; }
+  .procurement-head-actions .section-actions > button { width:auto !important; }
   .procurement-panel { padding:14px; }
   .procurement-upload-item { grid-template-columns:minmax(0,1fr); padding:14px; }
   .procurement-upload-item .procurement-actions { justify-content:flex-start; }
@@ -335,7 +387,48 @@ tr { background:var(--surface) !important; }
   .procurement-entry-toolbar { align-items:stretch; }
   .procurement-entry-toolbar > :is(label,button,.procurement-actions,.section-actions) { flex:1 1 100%; }
   .procurement-entry-toolbar :is(.procurement-actions,.section-actions) > * { flex:1 1 auto; }
+  .procurement-saved-toolbar > label:not(:first-child) { flex:1 1 120px; }
+  .procurement-saved-toolbar > label:has(input[type="search"]) { flex-basis:100%; }
+  .procurement-saved-toolbar > button { flex:0 0 auto; align-self:flex-end; }
   .procurement-mapping-grid { grid-template-columns:minmax(0,1fr); }
   .procurement-pagination { align-items:flex-start; }
   .procurement-pagination > div { width:100%; }
+}
+
+@media(max-width:760px) {
+  #staffSection .admin-workhub-grid {
+    grid-template-columns:repeat(2,minmax(0,1fr)) !important;
+    gap:8px !important;
+  }
+  #staffSection .admin-workhub-card {
+    min-height:44px !important;
+    padding:8px !important;
+  }
+  [data-workflow-root] .workflow-summary {
+    grid-template-columns:repeat(3,minmax(0,1fr));
+    gap:6px;
+  }
+  [data-workflow-root] .workflow-summary > article { min-inline-size:0; padding:8px; }
+  [data-workflow-root] .workflow-toolbar {
+    display:flex;
+    flex-wrap:wrap;
+    align-items:flex-end;
+    gap:8px;
+  }
+  [data-workflow-root] .workflow-toolbar > label { flex:1 1 140px; }
+  [data-workflow-root] .workflow-toolbar > [data-workflow-refresh] {
+    inline-size:auto;
+    min-block-size:44px;
+  }
+  [data-workflow-root] .workflow-item-actions {
+    display:flex;
+    flex-wrap:wrap;
+    justify-content:flex-start;
+    gap:6px;
+  }
+  [data-workflow-root] .workflow-item-actions > button {
+    inline-size:auto;
+    min-block-size:44px;
+  }
+  [data-workflow-root] .workflow-item-actions:not(:has(> button)) { display:none; }
 }

@@ -26,18 +26,28 @@ function session(actor) {
 }
 
 const stock = { id: 801, product_name: 'Synthetic gear blank', batch_code: 'BATCH-FIXTURE', current_unit_qty: 4, input_unit_qty: 8, current_value: 50 };
+const movement = { id: 809, stock_id: 801, product_name: stock.product_name, quantity: 4, unit_price: 12.5, total_price: 50, issued_to: 'Fixture assembly' };
 const rfqs = [{ id: 802, customer_name: 'Synthetic customer', email: 'fixture.customer@example.invalid', material: 'PLA', quantity: 8, status: 'pending' }];
 const invoice = { id: 803, invoice_no: 'INV-FIXTURE', customer_name: 'Synthetic customer', status: 'draft', total: 30, paid_amount: 0, balance_due: 30 };
 const material = { id: 804, item_name: 'Synthetic material', current_qty: 1, input_qty: 3, reorder_level: 2, current_value: 20 };
 const staff = { ...reader, id: 805, name: 'Synthetic staff member', role: 'staff', employee_number: 'VV-FIXTURE' };
+const customer = { id: 810, company_name: 'Synthetic customer with an extended company name', email: 'accounts.long.fixture@example.invalid', total_spend: 3456789.99, order_count: 102 };
+const supplier = { id: 811, supplier_name: 'Synthetic supplier with extended business name', category: 'Materials', payment_terms: '30 days' };
+const expense = { id: 812, supplier_name: supplier.supplier_name, expense_date: '2026-11-15', status: 'overdue', total_amount: 14327, total_paid: 1000, balance_due: 13327, invoice_no: 'SYNTHETIC-BILL-812', category: 'Materials' };
+const delayedExpenseSearch = 'Older expense filter';
+const latestExpenseSearch = 'Current expense filter';
 const pages = [
   ['', 'dashboardSection', '#rfqChart', ['.admin-home-heading', '.operations-priority-grid', '.operations-register-links']],
   ['rfqs', 'rfqSection', '#rfqTableBody .register-action-cell', ['.section-head', '.register-control-panel', '#rfqTableBody .vv-action-toolbar', '#rfqCustomerName', '.register-list-heading']],
   ['invoices', 'invoiceSection', '[data-invoice-id="803"]', ['.invoice-register-header', '.invoice-register-actions', '.vv-invoice-folder-actions', '.register-control-panel', '.invoice-actions']],
   ['staff', 'staffSection', '#staffTableBody .staff-account-actions', ['.section-head', '.admin-workhub-grid', '.admin-workhub-control', '.register-control-panel', '.staff-account-actions']],
+  ['customers', 'customerSection', '#customerTableBody button', ['.section-head', '.register-control-panel', '#customerTableBody .vv-action-toolbar']],
+  ['suppliers', 'supplierSection', '#supplierTableBody button', ['.section-head', '.register-control-panel', '#supplierSearch', '#supplierTableBody .vv-action-toolbar']],
+  ['expenses', 'expenseSection', '#expenseTableBody button', ['.section-head', '.metric-grid', '.expense-register-controls', '#expenseSearch', '.expense-table-wrap', '#expenseTableBody .vv-action-toolbar']],
+  ['stock-out', 'stockUsageSection', '#stockUsageTableBody button', ['.section-head', '.register-control-panel', '#stockUsageTableBody .vv-action-toolbar']],
   ['stock', 'stockSection', '#stockTableBody button', ['.section-head', '.stock-toolbar', '.register-control-panel', '#stockTableBody .vv-action-toolbar']],
-  ['raw-material', 'rawMaterialSection', '#rawMaterialTableBody button', ['.section-head', '.register-control-panel', '#rawMaterialTableBody .vv-action-toolbar']],
-  ['packaging', 'packagingSection', '#packagingTableBody button', ['.section-head', '.register-control-panel', '#packagingTableBody .vv-action-toolbar']]
+  ['raw-material', 'rawMaterialSection', '#rawMaterialTableBody button', ['.section-head', '.metric-grid', '.register-control-panel', '#rawMaterialTableBody .vv-action-toolbar']],
+  ['packaging', 'packagingSection', '#packagingTableBody button', ['.section-head', '.metric-grid', '.register-control-panel', '#packagingTableBody .vv-action-toolbar']]
 ];
 
 async function recordLayout(page, selector, views) {
@@ -58,12 +68,16 @@ async function recordLayout(page, selector, views) {
     const navigation = performance.getEntriesByType('navigation')[0];
     const timing = { domContentLoadedMs: navigation.domContentLoadedEventEnd, recordsReadyMs: performance.now(),
       transferBytes: navigation.transferSize + performance.getEntriesByType('resource').reduce((total, item) => total + item.transferSize, 0) };
-    return { viewport: innerWidth, scrollWidth: document.documentElement.scrollWidth, sidebarCount: document.querySelectorAll('.sidebar').length, areas, timing };
+    return { viewport: innerWidth, scrollWidth: document.documentElement.scrollWidth, sidebarCount: document.querySelectorAll('.sidebar').length,
+      searchInputs: Array.from(section.querySelectorAll('input[type="search"],input[id$="Search"]')).filter(el => el.getClientRects().length).length,
+      areas, timing };
   }, views);
 }
 
 async function main() {
   let writes = 0;
+  let releaseDelayedExpense;
+  const delayedExpense = new Promise(resolve => { releaseDelayedExpense = resolve; });
   const instance = await fixtures.makeServer(assets, fs.readFileSync(path.join(assets, 'logo.png')), (app, { auth }) => {
     app.get('/api/rfq', auth, (_req, res) => res.json({ rfqs, total: rfqs.length }));
     app.post('/api/rfq', auth, async (req, res) => {
@@ -77,8 +91,27 @@ async function main() {
     app.get('/api/invoice/folders', auth, (_req, res) => res.json({ folders: [{ key: 'a'.repeat(64), name: invoice.customer_name,
       email: 'fixture.customer@example.invalid', invoice_count: 1 }], total: 1, invoice_total: 1 }));
     app.get('/api/users', auth, (_req, res) => res.json({ users: [staff] }));
+    app.get('/api/customers', auth, (_req, res) => res.json({ customers: [customer], total: 1 }));
+    app.get('/api/suppliers', auth, (_req, res) => res.json({ suppliers: [supplier], total: 1 }));
+    app.get('/api/stock/movements', auth, (_req, res) => res.json({ movements: [movement], total: 1 }));
     app.get('/api/stock', auth, (_req, res) => res.json({ stock: [stock], total: 1 }));
     app.get('/api/materials', auth, (_req, res) => res.json({ materials: [material], total: 1 }));
+    app.get('/api/expenses', auth, async (req, res) => {
+      const search = String(req.query.search || '');
+      if (search === delayedExpenseSearch) {
+        await delayedExpense;
+        return res.json({ expenses: [{ ...expense, supplier_name: search }], total: 1, page: 1, limit: 25 });
+      }
+      if (search === latestExpenseSearch) {
+        const expenses = Array.from({ length: 25 }, (_, index) => ({
+          ...expense, id: 900 + index, supplier_name: index ? search + ' ' + index : search
+        }));
+        return res.json({ expenses, total: 26, page: 1, limit: 25 });
+      }
+      const matches = !search || expense.supplier_name.toLowerCase().includes(search.toLowerCase());
+      res.json({ expenses: matches ? [expense] : [], total: matches ? 1 : 0, page: 1, limit: 25,
+        summary: { total_expense: expense.total_amount, outstanding_debt: expense.balance_due } });
+    });
     app.get('/api/dashboard/stats', auth, (_req, res) => res.json({ rfqs: { total_rfqs: 1, pending_rfqs: 1 },
       invoices: { total_invoices: 1, paid_revenue: 0 }, finance: { revenue: 30, expenses: 10, net_result: 20 } }));
   });
@@ -119,7 +152,55 @@ async function main() {
           await page.screenshot({ path: path.join(reportDirectory, `${before ? 'before' : 'after'}-${view || 'dashboard'}-${width}.png`), animations: 'disabled' });
         }
       }
+      if (width === 390) {
+        for (const [view, action, dialogTitle, field] of [
+          ['customers', 'Add Customer', 'Add Customer', '#customerCompanyName'],
+          ['suppliers', 'Add Supplier', 'Add Supplier Profile', '#supplierName'],
+          ['expenses', 'Add Expense', 'Add Expense', '#expenseSupplier']
+        ]) {
+          await page.goto(instance.origin + '/admin?view=' + view);
+          await page.getByRole('button', { name: action, exact: true }).click();
+          const dialog = page.getByRole('dialog', { name: dialogTitle, exact: true });
+          await dialog.waitFor();
+          const labels = await dialog.locator(field).evaluate(el => Array.from(el.labels || [], label => label.textContent.trim()));
+          evidence[view + '-dialog-' + width] = { labels, layout: await recordLayout(page, '#dialogBackdrop', ['.dialog-panel', '.dialog-actions']) };
+          if (!before) assert(labels.length, view + ' dialog field has a persistent label');
+          await page.screenshot({ path: path.join(reportDirectory, (before ? 'before' : 'after') + '-' + view + '-dialog-' + width + '.png'), animations: 'disabled' });
+          await dialog.getByRole('button', { name: 'Cancel', exact: true }).click();
+          await dialog.waitFor({ state: 'hidden' });
+        }
+      }
       if (!before && width === 390) {
+        await page.goto(instance.origin + '/admin?view=expenses');
+        const expenseRows = page.locator('#expenseTableBody');
+        await expenseRows.getByText(expense.supplier_name, { exact: true }).waitFor();
+        await page.evaluate(() => {
+          const load = window.loadExpenses;
+          window.fixtureExpenseLoads = new Map();
+          window.loadExpenses = (...args) => {
+            const search = document.getElementById('expenseSearch').value;
+            const pending = load(...args);
+            window.fixtureExpenseLoads.set(search, pending);
+            return pending;
+          };
+        });
+        const expenseSearch = page.getByRole('searchbox', { name: 'Search expenses' });
+        const requestStarted = page.waitForRequest(request => {
+          const url = new URL(request.url());
+          return url.pathname === '/api/expenses' && url.searchParams.get('search') === delayedExpenseSearch;
+        });
+        await expenseSearch.fill(delayedExpenseSearch);
+        await requestStarted;
+        await expenseSearch.fill(latestExpenseSearch);
+        await expenseRows.getByText(latestExpenseSearch, { exact: true }).waitFor();
+        releaseDelayedExpense();
+        await page.evaluate(search => window.fixtureExpenseLoads.get(search), delayedExpenseSearch);
+        assert.equal(await expenseRows.getByText(latestExpenseSearch, { exact: true }).count(), 1);
+        assert.equal(await expenseRows.getByText(delayedExpenseSearch, { exact: true }).count(), 0);
+        assert.match(await page.locator('#expensePageInfo').innerText(), /Showing 1-25 of 26 entries/);
+        assert(await page.getByRole('button', { name: 'Previous page' }).isDisabled());
+        assert(!(await page.getByRole('button', { name: 'Next page' }).isDisabled()));
+
         await page.goto(instance.origin + '/admin?view=rfqs');
         const create = page.getByRole('button', { name: 'New RFQ', exact: true });
         await create.focus();
@@ -162,6 +243,7 @@ async function main() {
     }
     console.log(`Register actions ${before ? 'baseline' : 'candidate'} passed at 320px, 390px and 1440px.`);
   } finally {
+    releaseDelayedExpense();
     fs.writeFileSync(path.join(reportDirectory, (before ? 'before' : 'after') + '-layout.json'), JSON.stringify(evidence, null, 2));
     await browser?.close();
     await new Promise(resolve => { instance.server.close(resolve); instance.server.closeAllConnections?.(); });

@@ -5,9 +5,11 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover"/>
   <title>Voxel Veda Operations</title>
   <link rel="stylesheet" href="/app-entry-design.css">
+  <link rel="stylesheet" href="/invoice-register.css">
 <link rel="stylesheet" href="/original-layout.css?v=20261011-restored">
 <link rel="stylesheet" href="/expense-payments.css?v=20260904"/>
 <link rel="stylesheet" href="/step-up.css?v=20260905"/>
+<link rel="stylesheet" href="/register-responsive.css" />
 
   <script src="/vendor/chart.umd.js?v=4.5.1"></script>
   <script src="/workspace-charts.js?v=20261007-readable-integrated"></script>
@@ -423,19 +425,20 @@
         </div>
 
         </details>
-        <div class="card table-wrap">
-          <table class="invoice-table">
+        <div class="card table-wrap" aria-label="Invoice register">
+          <table class="invoice-table responsive-table">
             <thead>
               <tr>
-                <th>#</th>
-                <th>Invoice No</th>
-                <th>Customer</th>
-                <th>RFQ ID</th>
-                <th>Date</th><th>Total</th>
-                <th>Paid</th>
-                <th>Outstanding</th>
-                <th>Status</th>
-                <th>Action</th>
+                <th scope="col" class="invoice-number">#</th>
+                <th scope="col">Invoice No</th>
+                <th scope="col">Customer</th>
+                <th scope="col" class="invoice-rfq">RFQ ID</th>
+                <th scope="col" class="invoice-date">Date</th>
+                <th scope="col">Total</th>
+                <th scope="col" class="invoice-paid">Paid</th>
+                <th scope="col" class="invoice-outstanding">Outstanding</th>
+                <th scope="col">Status</th>
+                <th scope="col" class="invoice-action-column">Actions</th>
               </tr>
             </thead>
             <tbody id="invoiceTableBody"></tbody>
@@ -445,12 +448,12 @@
 
       <!-- CUSTOMERS -->
       <section id="customerSection" class="page-section hidden-section">
-        <div class="section-head">
+        <div class="section-head register-heading">
           <div>
             <h2>Customer Details</h2>
             <p>Contacts, files, notes, and order history signals</p>
           </div>
-          <button onclick="return openCustomerDialog()" class="primary-btn">Add Customer</button>
+          <button type="button" onclick="return openCustomerDialog()" class="primary-btn" data-vv-action-text>Add Customer</button>
         </div>
 
         <div class="card table-wrap">
@@ -475,18 +478,12 @@
 
       <!-- SUPPLIERS -->
       <section id="supplierSection" class="page-section hidden-section">
-        <div class="section-head">
+        <div class="section-head register-heading">
           <div>
             <h2>Supplier Directory</h2>
             <p>Supplier profiles, contacts, bills, delivery invoices, photos and internal notes.</p>
           </div>
-          <button onclick="return openSupplierDialog()" class="primary-btn">Add Supplier</button>
-        </div>
-
-        <div class="card">
-          <div class="form-grid">
-            <label class="form-field" for="supplierSearch"><span>Search suppliers</span><input id="supplierSearch" placeholder="Search supplier, contact, phone, email, category or notes" oninput="renderSuppliers()" /></label>
-          </div>
+          <button type="button" onclick="return openSupplierDialog()" class="primary-btn" data-vv-action-text>Add Supplier</button>
         </div>
 
         <div class="card table-wrap">
@@ -646,18 +643,18 @@
 
       <!-- TASKS -->
       <section id="taskSection" class="page-section hidden-section">
-        <div class="section-head">
+        <div class="section-head register-heading">
           <div>
             <h2>Task & Announcement Control</h2>
             <p>Assign work and broadcast important updates to selected staff</p>
           </div>
-          <div style="display:flex; gap:10px; flex-wrap:wrap;">
-            <button onclick="return openAnnouncementDialog()" class="secondary-btn">New Announcement</button>
-            <button onclick="return submitTask()" class="primary-btn">Assign Task</button>
+          <div class="register-list-actions">
+            <button type="button" onclick="return openAnnouncementDialog()" data-permission="tasks_input" data-vv-action-text class="secondary-btn">New Announcement</button>
+            <button type="button" id="taskCreateToggle" onclick="return setTaskCreateOpen(true)" aria-controls="taskCreatePanel" aria-expanded="false" data-permission="tasks_input" data-vv-action-text class="primary-btn">New Task</button>
           </div>
         </div>
 
-        <div class="card">
+        <div id="taskCreatePanel" class="card" hidden>
           <div class="form-grid" data-native-dirty-scope="task-create">
             <label class="form-field" for="taskTitle"><span>Task title</span><input id="taskTitle" placeholder="Task Title"></label>
             <label class="form-field" for="taskDueDate"><span>Due date</span><input id="taskDueDate" type="date"></label>
@@ -671,6 +668,10 @@
               <option value="urgent">Urgent</option>
             </select></label>
             <label class="form-field full-width" for="taskDescription"><span>Task instructions</span><textarea id="taskDescription" placeholder="Task Instructions"></textarea></label>
+          </div>
+          <div class="task-create-actions">
+            <button type="button" onclick="return setTaskCreateOpen(false)" data-vv-action-text class="secondary-btn">Cancel</button>
+            <button type="button" onclick="return submitTask()" data-permission="tasks_input" data-vv-action-text class="primary-btn">Assign Task</button>
           </div>
         </div>
 
@@ -1015,12 +1016,12 @@
 
       <!-- MEETINGS -->
       <section id="meetingSection" class="page-section hidden-section">
-        <div class="section-head">
+        <div class="section-head register-heading">
           <div>
             <h2>Meetings & Inspections</h2>
             <p>Council, government body, customer, supplier, conference and internal engineering appointments.</p>
           </div>
-          <button onclick="return openMeetingDialog()" class="primary-btn">Schedule Meeting</button>
+          <button type="button" onclick="return openMeetingDialog()" data-vv-action-text class="primary-btn">Schedule Meeting</button>
         </div>
 
         <div class="card table-wrap">
@@ -1100,14 +1101,14 @@
 
       <!-- EXPENSES -->
       <section id="expenseSection" class="page-section hidden-section">
-        <div class="section-head">
+        <div class="section-head register-heading">
           <div>
             <h2>Company Expenses</h2>
             <p>Bill history, GST position, financial-year expense analysis and payable control.</p>
           </div>
-          <div class="card-actions">
-            <button onclick="return openRecordExpensePaymentDialog()" class="secondary-btn">Record Payment</button>
-            <button onclick="return openExpenseDialog()" class="primary-btn">Add Expense</button>
+          <div class="register-list-actions">
+            <button type="button" onclick="return openRecordExpensePaymentDialog()" class="secondary-btn" data-vv-action-text>Record Payment</button>
+            <button type="button" onclick="return openExpenseDialog()" class="primary-btn" data-vv-action-text>Add Expense</button>
           </div>
         </div>
 
@@ -1142,22 +1143,6 @@
           </div>
         </div>
 
-        <div class="card">
-          <div class="form-grid">
-            <label class="form-field" for="expenseFinancialYear"><span>Financial year</span><select id="expenseFinancialYear" onchange="loadExpenses(1)">
-              <option value="">All years</option>
-            </select></label>
-            <label class="form-field" for="expensePageSize"><span>Rows per page</span><select id="expensePageSize" onchange="setExpensePageSize()">
-              <option value="10">Show 10 entries</option>
-              <option value="25" selected>Show 25 entries</option>
-              <option value="50">Show 50 entries</option>
-              <option value="100">Show 100 entries</option>
-              <option value="200">Show 200 entries</option>
-            </select></label>
-            <label class="form-field" for="expenseSearch"><span>Search expenses</span><input id="expenseSearch" placeholder="Search supplier, invoice, category, description..." oninput="loadExpenses(1)" /></label>
-          </div>
-        </div>
-
         <div class="chart-grid expense-chart-grid">
           <div class="card">
             <h3>Expense By Category</h3>
@@ -1170,14 +1155,25 @@
         </div>
 
         <div class="card table-wrap expense-table-wrap">
-          <div class="section-head compact-head">
-            <div>
-              <h3>Expense Register</h3>
-              <p id="expensePageInfo">Loading expenses...</p>
+          <h3>Expense Register</h3>
+          <div class="register-control-panel compact-register-controls expense-register-controls">
+            <div class="register-search-controls">
+              <label for="expenseSearch"><span>Search expenses</span><input id="expenseSearch" type="search" placeholder="Search supplier, invoice, category, description…" oninput="loadExpenses(1)" /></label>
+              <label for="expenseFinancialYear"><span>Financial year</span><select id="expenseFinancialYear" onchange="loadExpenses(1)">
+                <option value="">All years</option>
+              </select></label>
             </div>
-            <div class="card-actions">
-              <button class="secondary-btn" onclick="return changeExpensePage(-1)">Previous</button>
-              <button class="secondary-btn" onclick="return changeExpensePage(1)">Next</button>
+            <div class="register-result-count"><span id="expensePageInfo" aria-live="polite">Loading expenses…</span></div>
+            <div class="register-control-actions">
+              <label for="expensePageSize"><span>Rows</span><select id="expensePageSize" onchange="setExpensePageSize()">
+                <option value="10">10</option>
+                <option value="25" selected>25</option>
+                <option value="50">50</option>
+                <option value="100">100</option>
+                <option value="200">200</option>
+              </select></label>
+              <button type="button" class="secondary-btn" data-vv-action-icon="previous" id="expensePreviousPage" onclick="return changeExpensePage(-1)" disabled>Previous page</button>
+              <button type="button" class="secondary-btn" data-vv-action-icon="next" id="expenseNextPage" onclick="return changeExpensePage(1)" disabled>Next page</button>
             </div>
           </div>
           <table>
@@ -1547,6 +1543,7 @@
 <script src="/attendance-display-admin.js"></script>
 <script src="/work-categories-admin.js"></script>
 <script src="/admin-dashboard.js?v=attendance-punch-gps"></script>
+<script src="/invoice-register.js" defer></script>
   <script src="/profile-avatar.js?v=20261013-staff-mobile"></script>
   <script src="/dashboard-profile-avatar.js?v=20261013-staff-mobile"></script>
   <script src="/notification-center.js?v=20261013-staff-mobile"></script>

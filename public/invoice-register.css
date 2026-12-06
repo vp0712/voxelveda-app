@@ -1,0 +1,215 @@
+/* Adapt to the register's available space when navigation or browser zoom changes it. */
+#invoiceSection {
+  container: invoice-register / inline-size;
+}
+
+#invoiceSection .invoice-table :is(th, td) {
+  padding: 8px !important;
+  vertical-align: middle;
+}
+
+#invoiceSection .invoice-table td {
+  background: transparent !important;
+}
+
+#invoiceSection .invoice-table .invoice-number {
+  width: 1% !important;
+  min-inline-size: 6ch;
+  white-space: nowrap !important;
+  overflow-wrap: normal !important;
+  word-break: normal !important;
+  font-variant-numeric: tabular-nums;
+}
+
+#invoiceSection .invoice-table .invoice-action-column,
+#invoiceSection .invoice-table .invoice-action-cell {
+  width: 1% !important;
+  min-width: 0 !important;
+  text-align: left;
+}
+
+body[data-vv-theme] #invoiceSection .invoice-actions.vv-action-toolbar {
+  display: flex !important;
+  flex-wrap: nowrap !important;
+  gap: 6px !important;
+  max-inline-size: none;
+}
+
+.invoice-secondary-actions {
+  display: contents;
+}
+
+body[data-vv-theme] #invoiceSection .invoice-actions .vv-icon-action {
+  margin: 0 !important;
+}
+
+body[data-vv-theme] #invoiceSection .invoice-actions > .invoice-more-action {
+  display: none !important;
+  width: max-content !important;
+  min-width: 44px !important;
+  min-height: 44px !important;
+  margin: 0 !important;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: center;
+  white-space: nowrap !important;
+}
+
+#invoiceSection .invoice-amount {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+#invoiceSection .invoice-table :is(.invoice-amount, .invoice-status) {
+  overflow-wrap: normal !important;
+  word-break: normal !important;
+}
+
+#invoiceSection .invoice-table .invoice-date {
+  white-space: nowrap;
+}
+
+#invoiceSection .invoice-table .invoice-status .badge {
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: normal !important;
+  word-break: normal;
+}
+
+#invoiceSection .invoice-reference strong {
+  font-weight: 700;
+}
+
+.dialog-panel .invoice-dialog-field {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+}
+
+@media (max-width: 700px) {
+  #dialogBackdrop .dialog-panel:has(.invoice-dialog-field) > .dialog-actions {
+    margin-inline: 0 !important;
+    padding-inline-start: max(8px, env(safe-area-inset-left)) !important;
+    padding-inline-end: max(8px, env(safe-area-inset-right)) !important;
+  }
+}
+
+#invoice-action-menu {
+  position: fixed;
+  z-index: 25000;
+  box-sizing: border-box;
+  overflow: auto;
+  overscroll-behavior: contain;
+  width: 240px;
+  display: grid;
+  gap: 2px;
+  padding: 6px;
+  border: 1px solid var(--control-border, #8c9ab1);
+  border-radius: 10px;
+  background: var(--surface, #fff);
+  color: var(--text-primary, #152544);
+  box-shadow: 0 10px 32px #0f234533;
+}
+
+#invoice-action-menu[hidden] {
+  display: none;
+}
+
+#invoice-action-menu button {
+  box-sizing: border-box;
+  min-height: 44px !important;
+  width: 100% !important;
+  justify-content: flex-start;
+  text-align: left;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+#invoice-action-menu button svg {
+  flex: 0 0 auto;
+}
+
+@container invoice-register (width < 64rem) {
+  #invoiceSection .invoice-secondary-actions {
+    display: none;
+  }
+
+  body[data-vv-theme] #invoiceSection .invoice-actions > .invoice-more-action {
+    display: inline-flex !important;
+  }
+}
+
+@container invoice-register (width < 70rem) {
+  #invoiceSection .invoice-table :is(.invoice-rfq, .invoice-paid, .invoice-outstanding) {
+    display: none !important;
+  }
+}
+
+@container invoice-register (width < 52rem) {
+  #invoiceSection .invoice-table .invoice-date {
+    display: none !important;
+  }
+}
+
+@container invoice-register (width < 43rem) {
+  #invoiceSection .invoice-table, #invoiceSection .invoice-table tbody {
+    display: block !important;
+    width: 100% !important;
+  }
+
+  #invoiceSection .invoice-table thead {
+    display: none !important;
+  }
+
+  #invoiceSection .invoice-table tbody tr[data-invoice-id] {
+    display: grid !important;
+    grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+    grid-template-areas: 'reference status' 'customer customer' 'number total' 'actions actions';
+    align-items: center;
+    gap: 9px 12px !important;
+    width: 100% !important;
+    box-sizing: border-box;
+    margin: 0 0 10px !important;
+    padding: 12px !important;
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    background: var(--surface) !important;
+  }
+
+  #invoiceSection .invoice-table tbody tr[data-invoice-id] > td {
+    display: block !important;
+    width: auto !important;
+    min-width: 0 !important;
+    padding: 0 !important;
+    border: 0 !important;
+  }
+
+  #invoiceSection .invoice-table tbody tr[data-invoice-id] > td:is(.invoice-rfq, .invoice-date, .invoice-paid, .invoice-outstanding) {
+    display: none !important;
+  }
+
+  #invoiceSection .invoice-table tbody tr[data-invoice-id] > td::before {
+    content: none !important;
+  }
+
+  #invoiceSection .invoice-table .invoice-reference { grid-area: reference; }
+  #invoiceSection .invoice-table .invoice-customer { grid-area: customer; }
+  #invoiceSection .invoice-table .invoice-status { grid-area: status; justify-self: end; }
+  #invoiceSection .invoice-table .invoice-number { grid-area: number; font-size: .85rem; color: var(--text-secondary); }
+  #invoiceSection .invoice-table .invoice-total { grid-area: total; font-weight: 650; overflow-wrap: anywhere !important; }
+  #invoiceSection .invoice-table .invoice-action-cell { grid-area: actions; }
+
+  #invoiceSection .invoice-table tbody tr[data-invoice-id] > .invoice-number::before {
+    content: '# ' !important;
+    display: inline !important;
+    margin-inline-end: .2em;
+  }
+
+  #invoiceSection .invoice-table tbody tr[data-invoice-id] > .invoice-total::before {
+    content: 'Total ' !important;
+    display: inline !important;
+    margin-inline-end: .35em;
+    font-weight: 500;
+    color: var(--text-secondary);
+  }
+}

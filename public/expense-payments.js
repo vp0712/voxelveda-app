@@ -16,9 +16,11 @@
     return originalStatusBadge(status);
   };
 
+  let expenseLoadSequence = 0;
   loadExpenses = async function loadExpensesWithPayments(page = expensePage) {
     const tbody = document.getElementById('expenseTableBody');
     if (!tbody) return;
+    const sequence = ++expenseLoadSequence;
     setExpenseFinancialYearOptions();
     expensePage = page;
     const params = new URLSearchParams({
@@ -27,8 +29,15 @@
       fy: document.getElementById('expenseFinancialYear')?.value || '',
       search: document.getElementById('expenseSearch')?.value.trim() || ''
     });
-    const res = await fetch(`/api/expenses?${params.toString()}`, { headers: { Authorization: `Bearer ${token}` } });
-    const data = await safeJson(res);
+    let res, data;
+    try {
+      res = await fetch(`/api/expenses?${params.toString()}`, { headers: { Authorization: `Bearer ${token}` } });
+      data = await safeJson(res);
+    } catch (error) {
+      if (sequence !== expenseLoadSequence) return;
+      throw error;
+    }
+    if (sequence !== expenseLoadSequence) return;
     if (!res.ok) {
       tbody.innerHTML = `<tr><td colspan="13">${escapeHtml(data.message || 'Failed to load expenses')}</td></tr>`;
       return;
@@ -74,6 +83,11 @@
     setText('expenseTotalPaid', formatMoney(summary.total_paid));
     setText('expenseOutstandingDebt', formatMoney(summary.outstanding_debt));
     setText('expenseOverdueDebt', formatMoney(summary.overdue_debt));
+    expensePage = page;
+    const previous = document.getElementById('expensePreviousPage');
+    const next = document.getElementById('expenseNextPage');
+    if (previous) previous.disabled = page <= 1;
+    if (next) next.disabled = page * limit >= totalRows;
     const info = document.getElementById('expensePageInfo');
     if (info) {
       const start = totalRows ? ((page - 1) * limit) + 1 : 0;
@@ -93,27 +107,27 @@
       <div class="expense-dialog-shell">
         <div class="dialog-card">
           <h4>Expense Details</h4>
-          <label class="field-label">Expense date</label><input id="expenseDate" type="date" value="${escapeHtml(String(expense.expense_date || todayISO()).slice(0, 10))}" />
-          <label class="field-label">Due date</label><input id="expenseDueDate" type="date" value="${escapeHtml(String(expense.due_date || '').slice(0, 10))}" />
-          <label class="field-label">Supplier / Company</label><input id="expenseSupplier" placeholder="Supplier or company name" value="${escapeHtml(expense.supplier_name || '')}" />
-          <label class="field-label">Category</label><select id="expenseCategory">${categories.map((category) => `<option value="${escapeHtml(category)}" ${currentCategory === category ? 'selected' : ''}>${escapeHtml(category)}</option>`).join('')}</select>
-          <label class="field-label">Description</label><textarea id="expenseDescription" rows="3" placeholder="What was purchased or paid for">${escapeHtml(expense.description || '')}</textarea>
+          <label class="field-label" for="expenseDate">Expense date</label><input id="expenseDate" type="date" value="${escapeHtml(String(expense.expense_date || todayISO()).slice(0, 10))}" />
+          <label class="field-label" for="expenseDueDate">Due date</label><input id="expenseDueDate" type="date" value="${escapeHtml(String(expense.due_date || '').slice(0, 10))}" />
+          <label class="field-label" for="expenseSupplier">Supplier / Company</label><input id="expenseSupplier" placeholder="Supplier or company name" value="${escapeHtml(expense.supplier_name || '')}" />
+          <label class="field-label" for="expenseCategory">Category</label><select id="expenseCategory">${categories.map((category) => `<option value="${escapeHtml(category)}" ${currentCategory === category ? 'selected' : ''}>${escapeHtml(category)}</option>`).join('')}</select>
+          <label class="field-label" for="expenseDescription">Description</label><textarea id="expenseDescription" rows="3" placeholder="What was purchased or paid for">${escapeHtml(expense.description || '')}</textarea>
         </div>
         <div class="dialog-card expense-money-card">
           <div class="expense-card-head"><div><h4>Bill Amount & GST</h4><p>The bill total stays fixed. Payments are recorded separately.</p></div><span class="expense-status-chip">${escapeHtml(String(expense.status || 'unpaid').toUpperCase().replaceAll('_', ' '))}</span></div>
-          <label class="field-label">Invoice / bill number</label><input id="expenseInvoiceNo" placeholder="Invoice or bill reference" value="${escapeHtml(expense.invoice_no || '')}" />
+          <label class="field-label" for="expenseInvoiceNo">Invoice / bill number</label><input id="expenseInvoiceNo" placeholder="Invoice or bill reference" value="${escapeHtml(expense.invoice_no || '')}" />
           <div class="split-grid">
-            <div class="form-field"><span>Amount ex GST</span><input id="expenseAmountExGst" type="number" min="0" step="0.01" value="${escapeHtml(amountExGst)}" oninput="calculateExpenseGst()" /></div>
-            <div class="form-field"><span>GST rate %</span><input id="expenseGstRate" type="number" min="0" step="0.01" value="${escapeHtml(gstRate)}" oninput="calculateExpenseGst()" /></div>
+            <label class="form-field"><span>Amount ex GST</span><input id="expenseAmountExGst" type="number" min="0" step="0.01" value="${escapeHtml(amountExGst)}" oninput="calculateExpenseGst()" /></label>
+            <label class="form-field"><span>GST rate %</span><input id="expenseGstRate" type="number" min="0" step="0.01" value="${escapeHtml(gstRate)}" oninput="calculateExpenseGst()" /></label>
           </div>
           <div class="split-grid">
-            <div class="form-field"><span>GST amount</span><input id="expenseGstAmount" type="number" min="0" step="0.01" value="${escapeHtml(expense.gst_amount || (amountExGst * gstRate / 100).toFixed(2))}" oninput="updateExpenseSummaryTiles()" /></div>
-            <div class="form-field"><span>Bill total</span><input id="expenseTotalAmount" type="number" min="0" step="0.01" value="${escapeHtml(expense.total_amount || (amountExGst + (amountExGst * gstRate / 100)).toFixed(2))}" oninput="updateExpenseSummaryTiles()" /></div>
+            <label class="form-field"><span>GST amount</span><input id="expenseGstAmount" type="number" min="0" step="0.01" value="${escapeHtml(expense.gst_amount || (amountExGst * gstRate / 100).toFixed(2))}" oninput="updateExpenseSummaryTiles()" /></label>
+            <label class="form-field"><span>Bill total</span><input id="expenseTotalAmount" type="number" min="0" step="0.01" value="${escapeHtml(expense.total_amount || (amountExGst + (amountExGst * gstRate / 100)).toFixed(2))}" oninput="updateExpenseSummaryTiles()" /></label>
           </div>
           <input id="expenseStatus" type="hidden" value="${escapeHtml(String(expense.status || 'unpaid'))}" />
           <p class="status-note">Status is calculated from payment history. Save the bill, then use Record Payment.</p>
           <div class="expense-summary-strip"><div><span>EX GST</span><strong id="expenseSummaryExGst">$0.00</strong></div><div><span>GST</span><strong id="expenseSummaryGst">$0.00</strong></div><div><span>BILL TOTAL</span><strong id="expenseSummaryTotal">$0.00</strong></div></div>
-          <textarea id="expenseNotes" rows="3" placeholder="Notes, approval, GST reminder">${escapeHtml(expense.notes || '')}</textarea>
+          <label class="form-field"><span>Notes</span><textarea id="expenseNotes" rows="3" placeholder="Notes, approval, GST reminder">${escapeHtml(expense.notes || '')}</textarea></label>
         </div>
       </div>`, async () => {
         const body = {
@@ -167,14 +181,14 @@
     const idempotencyKey = window.crypto?.randomUUID?.() || `expense-payment-${Date.now()}-${Math.random().toString(36).slice(2)}`;
     showDialog('Record Expense Payment', `
       <div class="expense-dialog-shell">
-        <div class="dialog-card"><h4>Select Bill</h4><label class="field-label">Expense / supplier bill</label><select id="expensePaymentExpense" onchange="updateExpensePaymentBalance()">${options}</select><div class="expense-summary-strip"><div><span>ORIGINAL</span><strong id="expensePaymentOriginal">$0.00</strong></div><div><span>PAID</span><strong id="expensePaymentAlreadyPaid">$0.00</strong></div><div><span>REMAINING</span><strong id="expensePaymentRemaining">$0.00</strong></div></div></div>
+        <div class="dialog-card"><h4>Select Bill</h4><label class="field-label" for="expensePaymentExpense">Expense / supplier bill</label><select id="expensePaymentExpense" onchange="updateExpensePaymentBalance()">${options}</select><div class="expense-summary-strip"><div><span>ORIGINAL</span><strong id="expensePaymentOriginal">$0.00</strong></div><div><span>PAID</span><strong id="expensePaymentAlreadyPaid">$0.00</strong></div><div><span>REMAINING</span><strong id="expensePaymentRemaining">$0.00</strong></div></div></div>
         <div class="dialog-card"><h4>Payment Details</h4>
-          <label class="field-label">Payment amount</label><div class="split-grid"><input id="expensePaymentAmount" type="number" min="0.01" step="0.01" placeholder="0.00" /><button type="button" class="secondary-btn" onclick="fillFullExpenseBalance()">Pay Full Balance</button></div>
-          <label class="field-label">Payment date</label><input id="expensePaymentDate" type="date" value="${todayISO()}" />
-          <label class="field-label">Payment method</label><select id="expensePaymentMethod"><option value="">Select method</option><option>Bank Transfer</option><option>Business Card</option><option>Cash</option><option>Direct Debit</option><option>BPAY</option><option>Other</option></select>
-          <label class="field-label">Paid from account</label><input id="expensePaymentAccount" placeholder="Business bank, card or cash account" />
-          <label class="field-label">Reference</label><input id="expensePaymentReference" placeholder="Bank transaction or receipt reference" />
-          <label class="field-label">Notes</label><textarea id="expensePaymentNotes" rows="3" placeholder="Optional payment note"></textarea>
+          <label class="field-label" for="expensePaymentAmount">Payment amount</label><div class="split-grid"><input id="expensePaymentAmount" type="number" min="0.01" step="0.01" placeholder="0.00" /><button type="button" class="secondary-btn" onclick="fillFullExpenseBalance()">Pay Full Balance</button></div>
+          <label class="field-label" for="expensePaymentDate">Payment date</label><input id="expensePaymentDate" type="date" value="${todayISO()}" />
+          <label class="field-label" for="expensePaymentMethod">Payment method</label><select id="expensePaymentMethod"><option value="">Select method</option><option>Bank Transfer</option><option>Business Card</option><option>Cash</option><option>Direct Debit</option><option>BPAY</option><option>Other</option></select>
+          <label class="field-label" for="expensePaymentAccount">Paid from account</label><input id="expensePaymentAccount" placeholder="Business bank, card or cash account" />
+          <label class="field-label" for="expensePaymentReference">Reference</label><input id="expensePaymentReference" placeholder="Bank transaction or receipt reference" />
+          <label class="field-label" for="expensePaymentNotes">Notes</label><textarea id="expensePaymentNotes" rows="3" placeholder="Optional payment note"></textarea>
         </div>
       </div>`, async () => {
         const expenseId = Number(document.getElementById('expensePaymentExpense')?.value || 0);

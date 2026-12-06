@@ -696,14 +696,14 @@ function ensureRegisterControls(key, tbody, onChange) {
   if (!tableCard || tableCard.querySelector(`[data-register-controls="${key}"]`)) return;
 
   const report = { staff: 'users', stock: 'stock', invoices: 'invoices' }[key];
-  const compact = ['rfqs', 'invoices', 'staff', 'stock', 'stockUsage', 'raw_material', 'packaging'].includes(key);
+  const compact = ['rfqs', 'invoices', 'staff', 'customers', 'suppliers', 'stock', 'stockUsage', 'raw_material', 'packaging'].includes(key);
   const controls = document.createElement('div');
   controls.className = 'register-control-panel';
   if (compact) controls.classList.add('compact-register-controls');
   controls.dataset.registerControls = key;
   controls.innerHTML = `
     <div class="register-search-controls">
-      <label><span>${key === 'stock' ? 'Search loaded results' : 'Search records'}</span><input type="search" data-register-search="${key}" placeholder="Search this register"></label>
+      <label><span>${({ stock: 'Search loaded results', customers: 'Search customers', suppliers: 'Search suppliers' })[key] || 'Search records'}</span><input type="search" data-register-search="${key}" placeholder="Search this register"></label>
       <label><span>Status</span><select data-register-status="${key}"><option value="">All statuses</option></select></label>
       <label><span>Sort</span><select data-register-sort="${key}"><option value="oldest">Oldest first</option><option value="newest">Newest first</option><option value="name">Name A–Z</option><option value="status">Status A–Z</option></select></label>
     </div>
@@ -847,6 +847,9 @@ function renderRegisterPage({ key, tbody, rows, colspan, emptyMessage, rowRender
     const statuses = remoteMeta?['draft','approved','sent','paid','rejected']: [...new Set((rows || []).map(row => String(row.status || 'unknown').toLowerCase()))].sort();
     statusControl.innerHTML = '<option value="">All statuses</option>' + statuses.map(status => `<option value="${escapeHtml(status)}">${escapeHtml(status.replaceAll('_',' '))}</option>`).join('');
     statusControl.value = state.status || '';
+    if (['customers', 'suppliers', 'stock', 'stockUsage', 'raw_material', 'packaging'].includes(key)) {
+      statusControl.closest('label').hidden = !state.status && !statuses.some(status => status !== 'unknown');
+    }
   }
   const sortControl = document.querySelector(`[data-register-sort="${key}"]`);
   if (sortControl) sortControl.value = state.sort || 'oldest';
@@ -2641,10 +2644,14 @@ function openManualInvoiceDialog() {
       <div class="stock-dialog-grid">
         <div class="dialog-card">
           <h4>Customer</h4>
-          <input id="manualInvoiceCustomer" required placeholder="Type first letter, company, contact, phone or email" oninput="renderManualCustomerSuggestions()" autocomplete="off" />
+          <label class="invoice-dialog-field">Customer name
+            <input id="manualInvoiceCustomer" required placeholder="Search by company or contact" oninput="renderManualCustomerSuggestions()" autocomplete="off" />
+          </label>
           <div id="manualInvoiceSelectedCustomer" class="selected-customer-card hidden-section"></div>
           <div id="manualCustomerSuggestions" class="customer-suggestion-list"></div>
-          <input id="manualInvoiceEmail" type="email" placeholder="Customer email" />
+          <label class="invoice-dialog-field">Customer email
+            <input id="manualInvoiceEmail" type="email" />
+          </label>
           <div class="gst-control-panel">
             <div class="gst-control-head">
               <div>
@@ -2806,10 +2813,16 @@ async function loadInvoices() {
   if(!res.ok||!Array.isArray(data.invoices)||!Number.isFinite(Number(data.total)))throw new Error(data.message||'Invoices could not be loaded.');
   const maxPage=Math.max(1,Math.ceil(Number(data.total)/Number(state.pageSize||25)));if(Number(state.page||1)>maxPage){registerPagerState.invoices={...state,page:maxPage};return loadInvoices();}
   invoiceCache=data.invoices;renderNotificationDropdown();
-  renderRegisterPage({key:'invoices',tbody,rows:invoiceCache,colspan:10,emptyMessage:'No invoices match these filters.',onChange:loadInvoices,remoteMeta:{total:Number(data.total)},rowRenderer:invoice=>`<tr data-invoice-id="${Number(invoice.id)}">
-   <td class="invoice-number">${Number(invoice.id)}</td><td class="invoice-reference"><strong>${escapeHtml(invoice.invoice_no||'Reference not available')}</strong></td><td class="invoice-customer">${escapeHtml(invoice.customer_name||'Customer not available')}</td><td class="invoice-rfq">${invoice.rfq_id?`<button class="icon-btn" onclick="openRecordRegister('rfqs',{search:String(${Number(invoice.rfq_id)})})">RFQ #${Number(invoice.rfq_id)}</button>`:'Manual'}</td><td class="invoice-date">${escapeHtml(String(invoice.created_at||'Date not available').slice(0,10))}</td>
-   <td class="invoice-amount">${escapeHtml(invoiceMoney(invoice.total))}</td><td class="invoice-amount">${escapeHtml(invoiceMoney(invoice.paid_amount))}</td><td class="invoice-amount">${escapeHtml(invoiceMoney(invoice.balance_due))}</td><td class="invoice-status">${statusBadge(Number(invoice.deleted)===1?'archived':invoice.status||'unknown')}${invoice.payment_review_required?'<span class="invoice-review-label">Payment details require review</span>':''}</td>
-   <td class="register-action-cell invoice-action-cell"><div class="invoice-actions vv-action-toolbar"><button data-vv-action-icon="view" class="primary-btn" onclick="openInvoiceDetail(${Number(invoice.id)})">View invoice</button>${Number(invoice.deleted)!==1?`<button data-vv-action-icon="pdf" class="secondary-btn" onclick="openInvoicePdf(${Number(invoice.id)})">PDF</button>`:''}${invoiceActions(invoice)}</div></td></tr>`});
+  renderRegisterPage({key:'invoices',tbody,rows:invoiceCache,colspan:10,emptyMessage:'No invoices match these filters.',onChange:loadInvoices,remoteMeta:{total:Number(data.total)},rowRenderer:invoice=>{
+   const id=Number(invoice.id),archived=Number(invoice.deleted)===1;
+   const secondaryActions=archived?invoiceActions(invoice):`<button type="button" data-vv-action-icon="pdf" class="secondary-btn" onclick="openInvoicePdf(${id})">PDF</button>${invoiceActions(invoice)}`;
+   return `<tr data-invoice-id="${id}">
+   <td class="invoice-number">${id}</td><td class="invoice-reference"><strong>${escapeHtml(invoice.invoice_no||'Reference not available')}</strong></td><td class="invoice-customer">${escapeHtml(invoice.customer_name||'Customer not available')}</td><td class="invoice-rfq">${invoice.rfq_id?`<button class="icon-btn" onclick="openRecordRegister('rfqs',{search:String(${Number(invoice.rfq_id)})})">RFQ #${Number(invoice.rfq_id)}</button>`:'Manual'}</td><td class="invoice-date">${escapeHtml(String(invoice.created_at||'Date not available').slice(0,10))}</td>
+   <td class="invoice-amount invoice-total">${escapeHtml(invoiceMoney(invoice.total))}</td><td class="invoice-amount invoice-paid">${escapeHtml(invoiceMoney(invoice.paid_amount))}</td><td class="invoice-amount invoice-outstanding">${escapeHtml(invoiceMoney(invoice.balance_due))}</td><td class="invoice-status">${statusBadge(archived?'archived':invoice.status||'unknown')}${invoice.payment_review_required?'<span class="invoice-review-label">Payment details require review</span>':''}</td>
+   <td class="register-action-cell invoice-action-cell"><div class="invoice-actions vv-action-toolbar">
+     <button type="button" data-vv-action-icon="view" aria-label="View invoice" class="primary-btn invoice-view-action" onclick="openInvoiceDetail(${id})">View</button>
+     ${secondaryActions?`<div class="invoice-secondary-actions">${secondaryActions}</div><button type="button" data-invoice-more data-vv-action-text class="secondary-btn invoice-more-action" aria-haspopup="menu" aria-expanded="false" aria-controls="invoice-action-menu">More actions</button>`:''}
+   </div></td></tr>`;}});
   const sum=data.summary;
   updateInvoiceMetrics(invoiceCache,sum);
   const controls=document.querySelector('[data-register-controls="invoices"]');let note=controls.querySelector('.register-filter-note');if(!note){note=document.createElement('p');note.className='register-filter-note';controls.append(note);}note.textContent=`Totals cover all ${Number(data.total)} matching records. ${query.get('search')||query.get('status')||query.get('folder')||query.get('from')||query.get('to')||query.get('payment_state')||state.archived?'Filters active.':'No active filters.'}`;
@@ -3217,16 +3230,26 @@ async function openEditInvoiceDialog(invoiceId) {
       <div class="stock-dialog-grid">
         <div class="dialog-card">
           <h4>Invoice Details</h4>
-          <input id="editInvoiceNo" placeholder="Invoice number" value="${escapeHtml(invoice.invoice_no || '')}" />
-          <input id="editInvoiceCustomer" placeholder="Customer name" value="${escapeHtml(invoice.customer_name || '')}" />
-          <input id="editInvoiceEmail" type="email" placeholder="Customer email" value="${escapeHtml(invoice.customer_email || '')}" />
+          <label class="invoice-dialog-field">Invoice number
+            <input id="editInvoiceNo" value="${escapeHtml(invoice.invoice_no || '')}" />
+          </label>
+          <label class="invoice-dialog-field">Customer name
+            <input id="editInvoiceCustomer" value="${escapeHtml(invoice.customer_name || '')}" />
+          </label>
+          <label class="invoice-dialog-field">Customer email
+            <input id="editInvoiceEmail" type="email" value="${escapeHtml(invoice.customer_email || '')}" />
+          </label>
           <div class="split-grid">
-            <input id="editInvoiceGst" type="number" min="0" step="0.01" placeholder="GST rate" value="${escapeHtml(invoice.gst_rate ?? 10)}" />
-            <select id="editInvoiceStatus">
-              ${['draft', 'approved', 'sent', 'paid', 'rejected'].map((status) => `
-                <option value="${status}" ${String(invoice.status || '').toLowerCase() === status ? 'selected' : ''}>${status}</option>
-              `).join('')}
-            </select>
+            <label class="invoice-dialog-field">GST rate %
+              <input id="editInvoiceGst" type="number" min="0" step="0.01" value="${escapeHtml(invoice.gst_rate ?? 10)}" />
+            </label>
+            <label class="invoice-dialog-field">Status
+              <select id="editInvoiceStatus">
+                ${['draft', 'approved', 'sent', 'paid', 'rejected'].map((status) => `
+                  <option value="${status}" ${String(invoice.status || '').toLowerCase() === status ? 'selected' : ''}>${status}</option>
+                `).join('')}
+              </select>
+            </label>
           </div>
         </div>
         <div class="dialog-card">
@@ -3318,21 +3341,21 @@ function openCustomerDialog(id = null) {
   showDialog(
     id ? 'Edit Customer' : 'Add Customer',
     `
-      <div class="stock-dialog-grid">
+      <div class="stock-dialog-grid labelled-register-dialog">
         <div class="dialog-card">
           <h4>Customer Identity</h4>
-          <input id="customerCompanyName" placeholder="Company / Customer Name" value="${escapeHtml(customer.company_name || '')}" />
-          <input id="customerContactName" placeholder="Contact Person" value="${escapeHtml(customer.contact_name || '')}" />
+          <label class="form-field"><span>Company / Customer name</span><input id="customerCompanyName" value="${escapeHtml(customer.company_name || '')}" /></label>
+          <label class="form-field"><span>Contact person</span><input id="customerContactName" value="${escapeHtml(customer.contact_name || '')}" /></label>
           <div class="split-grid">
-            <input id="customerEmail" type="email" placeholder="Email" value="${escapeHtml(customer.email || '')}" />
-            <input id="customerPhone" placeholder="Phone / Mobile" value="${escapeHtml(customer.phone || '')}" />
+            <label class="form-field"><span>Email</span><input id="customerEmail" type="email" value="${escapeHtml(customer.email || '')}" /></label>
+            <label class="form-field"><span>Phone / Mobile</span><input id="customerPhone" value="${escapeHtml(customer.phone || '')}" /></label>
           </div>
         </div>
         <div class="dialog-card">
           <h4>Files & Notes</h4>
-          <input id="customerFileLink" placeholder="File / Drive / Drawing Link" value="${escapeHtml(customer.file_link || '')}" />
-          <textarea id="customerAddress" rows="2" placeholder="Address">${escapeHtml(customer.address || '')}</textarea>
-          <textarea id="customerNotes" rows="3" placeholder="Notes, order preferences, payment terms">${escapeHtml(customer.notes || '')}</textarea>
+          <label class="form-field"><span>File / Drive / Drawing link</span><input id="customerFileLink" value="${escapeHtml(customer.file_link || '')}" /></label>
+          <label class="form-field"><span>Address</span><textarea id="customerAddress" rows="2">${escapeHtml(customer.address || '')}</textarea></label>
+          <label class="form-field"><span>Notes</span><textarea id="customerNotes" rows="3">${escapeHtml(customer.notes || '')}</textarea></label>
         </div>
       </div>
     `,
@@ -3418,25 +3441,10 @@ function renderSuppliers() {
   const tbody = document.getElementById('supplierTableBody');
   if (!tbody) return;
 
-  const query = String(document.getElementById('supplierSearch')?.value || '').trim().toLowerCase();
-  const rows = supplierCache.filter((supplier) => {
-    if (!query) return true;
-    return [
-      supplier.supplier_name,
-      supplier.contact_name,
-      supplier.email,
-      supplier.phone,
-      supplier.category,
-      supplier.payment_terms,
-      supplier.abn_acn,
-      supplier.notes
-    ].some((value) => String(value || '').toLowerCase().includes(query));
-  });
-
   renderRegisterPage({
     key: 'suppliers',
     tbody,
-    rows,
+    rows: supplierCache,
     colspan: 7,
     emptyMessage: 'No suppliers found.',
     onChange: renderSuppliers,
@@ -3497,23 +3505,23 @@ function openSupplierDialog(id = null) {
   showDialog(
     id ? 'Edit Supplier Profile' : 'Add Supplier Profile',
     `
-      <div class="stock-dialog-grid">
+      <div class="stock-dialog-grid labelled-register-dialog">
         <div class="dialog-card">
           <h4>Supplier Identity</h4>
-          <input id="supplierName" placeholder="Supplier / Company Name" value="${escapeHtml(supplier.supplier_name || '')}" />
-          <input id="supplierContact" placeholder="Contact Person" value="${escapeHtml(supplier.contact_name || '')}" />
+          <label class="form-field"><span>Supplier / Company name</span><input id="supplierName" value="${escapeHtml(supplier.supplier_name || '')}" /></label>
+          <label class="form-field"><span>Contact person</span><input id="supplierContact" value="${escapeHtml(supplier.contact_name || '')}" /></label>
           <div class="split-grid">
-            <input id="supplierEmail" type="email" placeholder="Email" value="${escapeHtml(supplier.email || '')}" />
-            <input id="supplierPhone" placeholder="Phone / Mobile" value="${escapeHtml(supplier.phone || '')}" />
+            <label class="form-field"><span>Email</span><input id="supplierEmail" type="email" value="${escapeHtml(supplier.email || '')}" /></label>
+            <label class="form-field"><span>Phone / Mobile</span><input id="supplierPhone" value="${escapeHtml(supplier.phone || '')}" /></label>
           </div>
-          <textarea id="supplierAddress" rows="3" placeholder="Address">${escapeHtml(supplier.address || '')}</textarea>
+          <label class="form-field"><span>Address</span><textarea id="supplierAddress" rows="3">${escapeHtml(supplier.address || '')}</textarea></label>
         </div>
         <div class="dialog-card">
           <h4>Commercial Details</h4>
-          <input id="supplierCategory" placeholder="Category: raw material, packaging, machine parts..." value="${escapeHtml(supplier.category || '')}" />
-          <input id="supplierPaymentTerms" placeholder="Payment terms / account terms" value="${escapeHtml(supplier.payment_terms || '')}" />
-          <input id="supplierAbnAcn" placeholder="ABN / ACN / Supplier ID" value="${escapeHtml(supplier.abn_acn || '')}" />
-          <textarea id="supplierNotes" rows="4" placeholder="Notes, preferred delivery process, quality notes, payment notes">${escapeHtml(supplier.notes || '')}</textarea>
+          <label class="form-field"><span>Category</span><input id="supplierCategory" value="${escapeHtml(supplier.category || '')}" /></label>
+          <label class="form-field"><span>Payment terms</span><input id="supplierPaymentTerms" value="${escapeHtml(supplier.payment_terms || '')}" /></label>
+          <label class="form-field"><span>ABN / ACN / Supplier ID</span><input id="supplierAbnAcn" value="${escapeHtml(supplier.abn_acn || '')}" /></label>
+          <label class="form-field"><span>Notes</span><textarea id="supplierNotes" rows="4">${escapeHtml(supplier.notes || '')}</textarea></label>
         </div>
       </div>
     `,
@@ -4636,6 +4644,16 @@ async function deleteComplianceFile(id) {
 
   showToast(data.message || 'Compliance file deleted', {kind:'success',httpStatus:res.status});
   await loadComplianceEntries();
+}
+
+function setTaskCreateOpen(open) {
+  if (open && !hasCurrentPermission('tasks_input')) return;
+  const panel = document.getElementById('taskCreatePanel');
+  const button = document.getElementById('taskCreateToggle');
+  panel.hidden = !open;
+  button.setAttribute('aria-expanded', String(open));
+  if (open) document.getElementById('taskTitle').focus();
+  else button.focus();
 }
 
 async function submitTask() {
@@ -7346,41 +7364,41 @@ async function openMeetingDialog(id = null) {
   showDialog(
     id ? `Edit Meeting: ${meeting.title}` : 'Schedule Meeting / Inspection',
     `
-      <div class="stock-dialog-grid">
+      <div class="stock-dialog-grid meeting-dialog">
         <div class="dialog-card">
           <h4>Meeting Details</h4>
-          <input id="meetingTitle" placeholder="Meeting / inspection title" value="${escapeHtml(meeting.title || '')}" />
-          <select id="meetingType">
+          <label class="form-field"><span>Meeting or inspection title</span><input id="meetingTitle" value="${escapeHtml(meeting.title || '')}" /></label>
+          <label class="form-field"><span>Meeting type</span><select id="meetingType">
             ${['internal', 'client', 'council', 'government', 'inspection', 'supplier', 'conference'].map((type) => `
               <option value="${type}" ${meeting.meeting_type === type ? 'selected' : ''}>${meetingTypeLabel(type)}</option>
             `).join('')}
-          </select>
-          <input id="meetingOrganisation" placeholder="Organisation / body / company" value="${escapeHtml(meeting.organisation || '')}" />
-          <input id="meetingContactPerson" placeholder="Contact person / officer / inspector" value="${escapeHtml(meeting.contact_person || '')}" />
-          <input id="meetingContactDetails" placeholder="Contact phone / email / reference" value="${escapeHtml(meeting.contact_details || '')}" />
+          </select></label>
+          <label class="form-field"><span>Organisation</span><input id="meetingOrganisation" value="${escapeHtml(meeting.organisation || '')}" /></label>
+          <label class="form-field"><span>Contact person</span><input id="meetingContactPerson" value="${escapeHtml(meeting.contact_person || '')}" /></label>
+          <label class="form-field"><span>Contact details</span><input id="meetingContactDetails" placeholder="Phone, email or reference" value="${escapeHtml(meeting.contact_details || '')}" /></label>
         </div>
         <div class="dialog-card">
           <h4>When & Where</h4>
           <div class="split-grid">
-            <input id="meetingDate" type="date" value="${escapeHtml(formatDate(meeting.meeting_date) === '-' ? todayISO() : formatDate(meeting.meeting_date))}" />
-            <input id="meetingTime" type="time" value="${escapeHtml(String(meeting.meeting_time || '09:00').slice(0, 5))}" />
+            <label class="form-field"><span>Date</span><input id="meetingDate" type="date" value="${escapeHtml(formatDate(meeting.meeting_date) === '-' ? todayISO() : formatDate(meeting.meeting_date))}" /></label>
+            <label class="form-field"><span>Time</span><input id="meetingTime" type="time" value="${escapeHtml(String(meeting.meeting_time || '09:00').slice(0, 5))}" /></label>
           </div>
-          <select id="meetingLocationType">
+          <label class="form-field"><span>Location type</span><select id="meetingLocationType">
             ${['site', 'office', 'client_site', 'council_office', 'government_office', 'online', 'conference'].map((type) => `
               <option value="${type}" ${meeting.location_type === type ? 'selected' : ''}>${type.replace(/_/g, ' ')}</option>
             `).join('')}
-          </select>
-          <textarea id="meetingLocationDetails" rows="3" placeholder="Address, room, online link, booth, conference hall">${escapeHtml(meeting.location_details || '')}</textarea>
-          <select id="meetingStatus">
+          </select></label>
+          <label class="form-field"><span>Location details</span><textarea id="meetingLocationDetails" rows="3" placeholder="Address, room or online link">${escapeHtml(meeting.location_details || '')}</textarea></label>
+          <label class="form-field"><span>Status</span><select id="meetingStatus">
             ${['scheduled', 'confirmed', 'completed', 'cancelled'].map((status) => `
               <option value="${status}" ${meeting.status === status ? 'selected' : ''}>${status}</option>
             `).join('')}
-          </select>
+          </select></label>
         </div>
         <div class="dialog-card">
           <h4>Agenda & Preparation</h4>
-          <textarea id="meetingAgenda" rows="4" placeholder="Purpose, agenda, inspection scope, topics to discuss">${escapeHtml(meeting.agenda || '')}</textarea>
-          <textarea id="meetingPreparation" rows="4" placeholder="Documents, samples, drawings, reports, compliance records to prepare">${escapeHtml(meeting.required_preparation || '')}</textarea>
+          <label class="form-field"><span>Agenda or inspection scope</span><textarea id="meetingAgenda" rows="4">${escapeHtml(meeting.agenda || '')}</textarea></label>
+          <label class="form-field"><span>Required preparation</span><textarea id="meetingPreparation" rows="4" placeholder="Documents, samples or compliance records">${escapeHtml(meeting.required_preparation || '')}</textarea></label>
         </div>
         <div class="dialog-card">
           <h4>Who Must Attend</h4>

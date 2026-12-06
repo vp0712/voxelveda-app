@@ -59,7 +59,7 @@ require(path.join(source, 'scripts/responsive-workspace-scenario.js')).run = asy
       await page.waitForFunction(() => typeof window.VoxelActionIcons?.enhance === 'function');
       await page.evaluate(() => VoxelActionIcons.enhance(document.getElementById('invoiceSection')));
       assert.equal(await page.locator('#invoiceTableBody .record-action-menu').count(), 0,
-        'All permitted row actions are direct controls, with no record More disclosure.');
+        'The old inline disclosure cannot expand the table row.');
     }
     await settle(page);
     const rows = page.locator('#invoiceTableBody [data-invoice-id]');
@@ -95,11 +95,15 @@ require(path.join(source, 'scripts/responsive-workspace-scenario.js')).run = asy
     const layout = {width, scrollWidth:await page.evaluate(() => document.documentElement.scrollWidth), rows:measuredRows};
     assert(layout.scrollWidth <= width + 1, theme + '/' + width + ': no horizontal page overflow');
     if (phase === 'after') for (const row of layout.rows) for (const button of row.actions) {
-      assert(button.icon, 'Every invoice action declares its own semantic icon: ' + button.text);
-      assert(button.label && button.title, 'Icon-only controls retain an accessible name and tooltip.');
-      assert(button.mask && button.mask !== 'none', 'A recognisable SVG mask is rendered for ' + button.text);
       assert(button.width >= 43 && button.height >= 43, 'Suitable touch target for ' + button.text);
-      assert(button.width <= 48 && button.height <= 48, 'An action stays compact: ' + JSON.stringify(button));
+      if (button.label === 'More actions') {
+        assert.equal(button.text, 'More actions', 'The overflow trigger is explicitly labelled.');
+      } else {
+        assert(button.icon, 'Every direct invoice action declares its own semantic icon: ' + button.text);
+        assert(button.label && button.title, 'Icon-only controls retain an accessible name and tooltip.');
+        assert(button.mask && button.mask !== 'none', 'A recognisable SVG mask is rendered for ' + button.text);
+        assert(button.width <= 48 && button.height <= 48, 'An icon action stays compact: ' + JSON.stringify(button));
+      }
       if (width >= 701 && !(button.left >= -1 && button.right <= width + 1)) {
         // The existing tablet/desktop register has a local table scroller.
         // Nonzero layout bounds do not mean the clipped column is visible.
@@ -139,7 +143,7 @@ require(path.join(source, 'scripts/responsive-workspace-scenario.js')).run = asy
         assert(row.height < old.height, 'The phone invoice card is shorter while preserving its fields.');
       }
     }
-    proof.scenarios.push('Same saved API fixture and filters; expanded More replaced by direct compact actions; shorter phone cards and action areas');
+    proof.scenarios.push('Same saved API fixture and filters; a direct View and separate More menu keep phone cards and action areas shorter');
 
     await page.setViewportSize({ width: 390, height: 844 });
     await page.evaluate(() => VoxelTheme.set('light'));
@@ -156,7 +160,8 @@ require(path.join(source, 'scripts/responsive-workspace-scenario.js')).run = asy
       window.__compactEmailSources = [];
       window.VoxelDocumentEmail.open = source => { window.__compactEmailSources.push(source); return true; };
     });
-    await page.locator('[data-invoice-id="92"] [data-vv-action-icon="email"]').click();
+    await page.locator('[data-invoice-id="92"]').getByRole('button', { name: 'More actions', exact: true }).click();
+    await page.getByRole('menuitem', { name: 'Email this invoice', exact: true }).click();
     const emailSources = await page.evaluate(() => window.__compactEmailSources);
     assert.equal(emailSources.length, 1);
     assert.equal(emailSources[0].type, 'invoice'); assert.equal(Number(emailSources[0].record_id), 92);
