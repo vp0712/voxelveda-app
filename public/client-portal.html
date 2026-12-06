@@ -20,9 +20,17 @@
     .client-hero .eyebrow{color:var(--nav-text);}.client-hero h2{font-size:clamp(28px,4vw,44px);margin:8px 0;}.client-hero p{max-width:760px;color:var(--nav-text);}
     .client-actions{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;margin-top:18px;}.client-action{padding:16px;border:1px solid var(--border);border-radius:16px;background:var(--surface);text-decoration:none;color:var(--text-primary);}
     .client-action strong{display:block;margin-bottom:5px;}.client-action span{font-size:14px;color:var(--text-primary);}
-    .client-form{display:grid;grid-template-columns:1fr 1fr;gap:12px;}.client-form textarea{grid-column:1/-1;min-height:120px;}
-    .client-form input{width:100%;}.client-form textarea{width:100%;}.client-status{min-height:22px;color:var(--text-primary);}.client-profile-row{display:flex;justify-content:space-between;gap:14px;padding:11px 0;border-bottom:1px solid var(--border);}
-    @media(max-width:850px){.client-grid{grid-template-columns:1fr;}.client-actions{grid-template-columns:1fr;}.client-form{grid-template-columns:1fr;}.client-form textarea{grid-column:auto;}.client-top{align-items:flex-start;}}
+    .client-form{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;}
+    .client-form label{display:grid;gap:5px;min-width:0;font-weight:650;}
+    .client-form .client-rfq-application{grid-column:1/-1;}
+    .client-form :is(input,textarea){width:100%;min-width:0;font-weight:400;}
+    .client-form input{min-height:44px;}
+    .client-form textarea{min-height:100px;}
+    .client-status{min-height:22px;color:var(--text-primary);}
+    .client-profile-row{display:flex;justify-content:space-between;gap:14px;padding:11px 0;border-bottom:1px solid var(--border);}
+    .client-profile-row strong{min-width:0;overflow-wrap:anywhere;text-align:end;}
+    @media(max-width:850px){.client-grid{grid-template-columns:1fr;}.client-actions{grid-template-columns:1fr;}.client-top{align-items:flex-start;}}
+    @media(max-width:560px){.client-form{grid-template-columns:1fr;}}
   </style>
 <link rel="stylesheet" href="/workspace-theme.css?v=20261011-restored"><link rel="stylesheet" href="/operations-theme.css?v=20261011-restored"><script src="/workspace-theme.js?v=20261011-restored"></script><script src="/operations-ui.js?v=20261011-restored"></script><link rel="stylesheet" href="/compact-header.css"><link rel="stylesheet" href="/notification-center.css"><script src="/workspace-overlays.js"></script><link rel="stylesheet" href="/weekly-delivery.css"><link rel="stylesheet" href="/invoice-folders.css"><script src="/invoice-folders.js"></script></head>
 <body data-vv-role="viewer" data-vv-entry-surface="client">
@@ -57,13 +65,13 @@
         <h2>Submit a request for quote</h2>
         <p class="client-status" id="clientRfqStatus">Provide enough detail for feasibility and pricing review.</p>
         <div class="client-form">
-          <input id="clientName" placeholder="Customer / company name" />
-          <input id="clientEmail" type="email" placeholder="Email" />
-          <input id="clientPhone" placeholder="Phone" />
-          <input id="clientMaterial" placeholder="Material / process" />
-          <input id="clientQuantity" type="number" min="1" value="1" placeholder="Quantity" />
-          <input id="clientDeadline" placeholder="Target date / urgency" />
-          <textarea id="clientApplication" placeholder="Part description, use case, tolerances, finish, file types, NDA needs or other requirements"></textarea>
+          <label>Customer or company name<input id="clientName" autocomplete="organization" /></label>
+          <label>Email<input id="clientEmail" type="email" autocomplete="email" /></label>
+          <label>Phone<input id="clientPhone" type="tel" autocomplete="tel" /></label>
+          <label>Material or process<input id="clientMaterial" /></label>
+          <label>Quantity<input id="clientQuantity" type="number" min="1" value="1" /></label>
+          <label>Target date or urgency<input id="clientDeadline" /></label>
+          <label class="client-rfq-application">Part and application details<textarea id="clientApplication" placeholder="Use case, tolerances, finish, file types or NDA needs"></textarea></label>
         </div>
         <label class="privacy-check" style="margin-top:12px;"><input id="clientPrivacy" type="checkbox" /> <span>I accept the <a href="/privacy" target="_blank" rel="noopener">Privacy Policy</a>.</span></label>
         <button type="button" class="primary-btn" style="margin-top:12px;" id="clientSubmitRfq" onclick="return submitClientRfq()">Submit RFQ</button>

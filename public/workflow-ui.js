@@ -369,11 +369,40 @@
     } catch (error) { toast(error.message, {kind:'error'}); }
   }
 
-  root.querySelectorAll('[data-workflow-tab]').forEach((button) => button.addEventListener('click', () => {
+  const tabList = root.querySelector('.workflow-tabs');
+  const tabs = [...tabList.querySelectorAll('[data-workflow-tab]')];
+  const tabPanel = root.querySelector('[data-workflow-list]');
+  tabPanel.id = `${portal}WorkflowTabPanel`;
+  tabPanel.setAttribute('role', 'tabpanel');
+  tabPanel.tabIndex = 0;
+  function selectWorkflowTab(button) {
     state.tab = button.dataset.workflowTab;
-    root.querySelectorAll('[data-workflow-tab]').forEach((item) => item.classList.toggle('active', item === button));
+    tabs.forEach((tab) => {
+      const active = tab === button;
+      tab.classList.toggle('active', active);
+      tab.setAttribute('aria-selected', String(active));
+      tab.tabIndex = active ? 0 : -1;
+    });
+    tabPanel.setAttribute('aria-labelledby', button.id);
     render();
-  }));
+  }
+  tabs.forEach((tab) => {
+    tab.id ||= `${portal}WorkflowTab-${tab.dataset.workflowTab}`;
+    tab.setAttribute('role', 'tab');
+    tab.setAttribute('aria-controls', tabPanel.id);
+    tab.addEventListener('click', () => selectWorkflowTab(tab));
+  });
+  tabList.addEventListener('keydown', (event) => {
+    if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
+    const current = tabs.indexOf(event.target);
+    if (current < 0) return;
+    event.preventDefault();
+    const target = event.key === 'Home' ? 0 : event.key === 'End' ? tabs.length - 1
+      : (current + (event.key === 'ArrowLeft' ? -1 : 1) + tabs.length) % tabs.length;
+    tabs[target].focus();
+    selectWorkflowTab(tabs[target]);
+  });
+  selectWorkflowTab(tabs.find((tab) => tab.dataset.workflowTab === state.tab));
   root.querySelector('[data-workflow-module]').addEventListener('change', (event) => { state.module = event.target.value; render(); });
   root.querySelector('[data-workflow-refresh]').addEventListener('click', load);
   root.querySelector('[data-workflow-create]').addEventListener('click', openComposer);

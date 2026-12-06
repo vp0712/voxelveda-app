@@ -1,0 +1,74 @@
+/* Register-specific controls and summaries reuse the workspace tokens. */
+:is(#customerSection,#supplierSection,#stockSection,#stockUsageSection,#rawMaterialSection,#packagingSection)
+  .register-search-controls > label[hidden] {
+  display: none !important;
+}
+
+#expenseSection .expense-register-controls .register-search-controls,
+:is(#customerSection,#supplierSection,#stockSection,#stockUsageSection,#rawMaterialSection,#packagingSection)
+  .register-search-controls:has(> label[hidden]) {
+  grid-template-columns: minmax(0, 2fr) minmax(0, 1fr) !important;
+}
+
+#expenseSection .expense-register-controls .register-search-controls > label:first-child {
+  grid-column: auto;
+}
+
+#expenseSection .expense-register-controls .register-control-actions > label {
+  display: grid;
+  gap: 3px;
+}
+
+#expenseSection .register-heading > .register-list-actions {
+  flex: 0 1 auto;
+}
+
+#expenseSection .register-heading > .register-list-actions > button {
+  width: auto !important;
+}
+
+#dialogBackdrop .labelled-register-dialog .dialog-card {
+  display: grid;
+  align-content: start;
+  gap: 10px;
+}
+
+#dialogBackdrop .labelled-register-dialog .dialog-card h4 {
+  margin: 0;
+}
+
+#dialogBackdrop .labelled-register-dialog .form-field > :is(input, textarea) {
+  min-inline-size: 0;
+  margin-block: 0;
+}
+
+@media (max-width: 600px) {
+  #expenseSection .expense-register-controls .register-search-controls {
+    grid-template-columns: minmax(0, 1fr) !important;
+  }
+
+  :is(#rawMaterialSection,#packagingSection,#expenseSection) > .metric-grid {
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 106px), 1fr)) !important;
+    gap: 8px !important;
+  }
+
+  :is(#rawMaterialSection,#packagingSection,#expenseSection) > .metric-grid .card {
+    min-block-size: 0 !important;
+    padding: 8px !important;
+    overflow-wrap: anywhere;
+  }
+
+  :is(#rawMaterialSection,#packagingSection,#expenseSection) > .metric-grid .card h3 {
+    margin-block: 0 6px !important;
+    font-size: .75rem !important;
+  }
+
+  :is(#rawMaterialSection,#packagingSection,#expenseSection) > .metric-grid .card p {
+    margin: 0 !important;
+  }
+
+  :is(#rawMaterialSection,#packagingSection,#expenseSection) > .metric-grid .card strong {
+    font-size: 1rem !important;
+    line-height: 1.35;
+  }
+}

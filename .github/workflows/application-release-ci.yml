@@ -113,7 +113,7 @@ jobs:
           name: app-entry-design-${{ github.sha }}
           path: ${{ runner.temp }}/entry-design-proof
           retention-days: 30
-      - name: Verify compact direct actions against the current invoice baseline
+      - name: Verify invoice actions across wide and constrained registers
         if: ${{ !cancelled() && steps.browser-tools.outcome == 'success' }}
         env:
           VV_BROWSER_MODULE_PATH: ${{ runner.temp }}/vv-browser/node_modules/playwright
@@ -123,6 +123,7 @@ jobs:
           ln -s "$GITHUB_WORKSPACE/node_modules" "$RUNNER_TEMP/compact-baseline/node_modules"
           VV_COMPACT_PHASE=before VV_COMPACT_SOURCE_ROOT="$RUNNER_TEMP/compact-baseline" VV_COMPACT_SOURCE_COMMIT=7d76c00b5b40f4e935b589e1d679567df47fdc3e UI_PROOF_DIR="$RUNNER_TEMP/compact-action-proof/before" timeout --signal=TERM --kill-after=10s 180s node scripts/compact-action-browser-test.js
           VV_COMPACT_PHASE=after VV_COMPACT_SOURCE_COMMIT="$GITHUB_SHA" VV_COMPACT_BEFORE_PROOF="$RUNNER_TEMP/compact-action-proof/before/compact-actions.json" UI_PROOF_DIR="$RUNNER_TEMP/compact-action-proof/after" timeout --signal=TERM --kill-after=10s 180s node scripts/compact-action-browser-test.js
+          UI_PROOF_DIR="$RUNNER_TEMP/compact-action-proof/responsive" timeout --signal=TERM --kill-after=10s 180s node scripts/responsive-invoice-actions-browser-test.js
       - name: Preserve compact-action before and after evidence
         if: ${{ always() && steps.browser-tools.outcome == 'success' }}
         uses: actions/upload-artifact@v4
