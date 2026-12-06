@@ -284,12 +284,12 @@ async function run() {
     await page.evaluate(()=>window.goSection('invoiceSection'));
     const invoiceRow=page.locator('#invoiceTableBody tr').filter({hasText:'INV-TEST-0091'});
     await invoiceRow.waitFor();
-    assert.equal(await invoiceRow.locator('.record-action-menu, summary').count(),0,'invoice actions are directly available without a More disclosure');
-    await invoiceRow.getByRole('button',{name:'Approve',exact:true}).waitFor({state:'visible'});
-    assert.equal(await invoiceRow.getByRole('button',{name:'Approve',exact:true}).getAttribute('data-vv-action-icon'),'approve','the direct approval control retains its semantic icon and accessible name');
+    await invoiceRow.getByRole('button',{name:'More actions',exact:true}).click();
+    const approve=page.getByRole('menu',{name:'Actions for INV-TEST-0091'}).getByRole('menuitem',{name:'Approve',exact:true});
+    assert.equal(await approve.getAttribute('data-vv-action-icon'),'approve','approval retains its semantic icon and accessible name inside the menu');
     const [approvalResponse]=await Promise.all([
       page.waitForResponse(response=>new URL(response.url()).pathname==='/api/invoice/approve' && response.request().method()==='POST'),
-      invoiceRow.getByRole('button',{name:'Approve',exact:true}).click()
+      approve.click()
     ]);
     assert.equal(approvalResponse.status(),403,'invoice approval retains the real recent-verification guard');
     assert.equal((await approvalResponse.json()).code,'STEP_UP_REQUIRED');

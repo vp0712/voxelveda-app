@@ -9,7 +9,12 @@ exports.run=async({page,context,origin,out,phase,records,payments=[]})=>{
   const state=await page.evaluate(()=>{const table=document.getElementById('invoiceTableBody').closest('table'),styles=n=>{const s=getComputedStyle(n),r=n.getBoundingClientRect();return {tag:n.tagName,display:s.display,width:r.width,height:r.height,font:s.fontSize,minWidth:s.minWidth,overflowX:s.overflowX};};return {width:innerWidth,height:innerHeight,scrollWidth:document.documentElement.scrollWidth,bodyOverflow:getComputedStyle(document.body).overflowX,table:styles(table),thead:styles(table.tHead),headers:[...table.querySelectorAll('th')].map(styles),cells:[...table.tBodies[0].querySelectorAll('td')].map(n=>({text:n.innerText,...styles(n)})),offscreen:[...document.querySelectorAll('#invoiceSection *')].filter(n=>n.getClientRects().length&&n.getBoundingClientRect().right>innerWidth+1).map(n=>({tag:n.tagName,id:n.id,class:n.className,right:n.getBoundingClientRect().right})).slice(0,20),bottomNav:styles(document.querySelector('.mobile-bottom-nav'))};});
   if(phase==='after'){
    assert(state.scrollWidth<=viewport.width+1,JSON.stringify(state));assert.notEqual(state.bodyOverflow,'hidden');
-   if(viewport.width<=700){assert.equal(state.thead.display,'none');assert.equal(state.offscreen.length,0,'Phone record fields and controls must fit without hidden overflow');}
+   const useCards=await page.locator('#invoiceSection').evaluate(section=>{
+    const style=getComputedStyle(section);
+    const contentWidth=section.clientWidth-parseFloat(style.paddingLeft)-parseFloat(style.paddingRight);
+    return contentWidth<43*parseFloat(getComputedStyle(document.documentElement).fontSize);
+   });
+   if(useCards){assert.equal(state.thead.display,'none');assert.equal(state.offscreen.length,0,'Card fields and controls must fit without hidden overflow');}
    else assert.equal(state.thead.display,'table-header-group');
    for(const row of await page.locator('#invoiceTableBody [data-invoice-id]').all()){const id=Number(await row.getAttribute('data-invoice-id')),source=records.find(r=>r.id===id);assert.ok(source);assert.equal(await row.locator('.invoice-reference').innerText(),source.invoice_no);assert.equal(await row.locator('.invoice-customer').innerText(),source.customer_name);const amounts=await row.locator('.invoice-amount').allTextContents();for(const [i,field]of ['total','paid_amount','balance_due'].entries())assert.equal(amounts[i],source[field]==null?'Not available':Number(source[field]).toLocaleString('en-AU',{style:'currency',currency:'AUD'})+' AUD');}
   }
