@@ -1,9 +1,9 @@
-application-release: 20261204-security-recovery-workspace
-candidate-commit: d3daa09d6b72ab9ede0d9382968bf629d0d33b92
-merged-commit: a24a4d9b8f891406e6179eceebd92ce64258c2e7
+application-release: 20261206-responsive-workspace
+candidate-commit: 5cb18164b21c6d99241709832d1556ec02879dd3
+merged-commit: e373623762f37fe79ee6085bea03b420fbed23cc
 production-branch: main
-previous-live-commit: 0c73a2efc3d492c20efa2cffb982233902edee07
-scope: Harden account recovery and MFA, RFQ attachment authority, verified commercial customer links, scanner and recovery evidence, hosted action placement, auth loading, inventory delivery visibility, and feature-gated Web/PWA Google OAuth.
+previous-live-commit: 45f661ff4abe0ed1e2a4768e79f791675e9e4060
+scope: Fit invoice actions to available register width, retain complete row IDs and responsive invoice forms, compact procurement, supplier, expense, inventory, task and approvals controls, and preserve existing hosted workflows.
 authentication: New standard and MFA-verified admin sessions last up to 30 days with fixed existing expiry and short access and step-up credentials. Revocation and same-session push authorization remain enforced.
 preserved: unchanged-original-logo-ea69c23f603a79ae6e077798e7ceea6186f139ad2433e364591b1f4054b68312; navy-light-dark-theme; existing-records-IDs-attachments-audit-encryption-keys-security-domain-and-startup-guards
 notifications: single-focused-responsive-centre; authorised-unread-count-and-specific-record-links; durable-per-recipient-read-state-and-event-version-deduplication; retained-original-invoice-expense-events; retired-links-blocked; mixed-schema-collations-compatible; profile-preferences-only
@@ -22,15 +22,15 @@ weekly-delivery: worked-shifts-only; explicit-REGISTERED_EMAIL-policy-v2-using-u
 weekly-schedule: retained-Monday-0700-Australia-Sydney-default-and-configured-Australian-IANA-timezone; bounded-latest-completed-week; no-zero-hour-email-or-historical-backfill
 pdf-delivery: retained-immutable-source-and-parser-validated-PDF-bytes-hash-version; at-least-one-valid-page-and-identity; application-pdf-safe-pdf-filename-and-disposition; non-PDF-and-error-downloads-rejected; uncertain-provider-outcomes-held-for-review
 ci: Candidate and merged application, MySQL, security, browser, and installed Android checks passed before this marker.
-ci-candidate-release-run: 47388032017 Android installed application verification, 47388031907 Application Release Candidate CI, 47388032328 Current sidebar, charts and internal content, 47388031925 Final System Consolidation, 47388031929 Original Application MySQL Regression, 47388032085 Security CI
-ci-merged-release-run: 47392386171 Android installed application verification, 47392385922 Application Release Candidate CI, 47392386333 Current sidebar, charts and internal content, 47392386038 Enterprise Audit Evidence, 47392385889 Final System Consolidation, 47392386456 Original Application MySQL Regression, 47392385791 Security CI
+ci-candidate-release-run: 47598923019 Android installed application verification, 47598922927 Application Release Candidate CI, 47598923060 Current sidebar, charts and internal content, 47598922994 Final System Consolidation, 47598922980 Original Application MySQL Regression, 47598922936 Security CI
+ci-merged-release-run: 47600480136 Android installed application verification, 47600480099 Application Release Candidate CI, 47600480140 Current sidebar, charts and internal content, 47600480168 Enterprise Audit Evidence, 47600480102 Final System Consolidation, 47600480112 Original Application MySQL Regression, 47600480139 Security CI
 failed-release-attempt: a886e793e9247fa5406a2d71e83d38a8376a682b-Railway-4f7e2ee5-2378-430f-bc41-665b38b152eb; build-fixture-mocked-unconfigured-scanner; repaired-clean-scanner-fixture-and-required-production-CI; production-upload-security-unchanged
 failed-private-storage-attempt: 618f0cd79796a2458d7065347a7bedcb6acc1da3-Railway-65dbe8f2-76e2-42b3-a06e-51da11bdbc1c; legacy-database-fixture-inherited-selected-private-provider; scoped-environment-restoration-and-explicit-unavailable-storage-rejection-verified; production-private-storage-guard-unchanged
 browser-evidence: populated-75-invoice-backend-paging-null-vs-zero-full-filtered-totals-errors-retry-edit-revision-and-payment-receipt-reconciliation; 16-invoice-and-16-staff-width-theme-cases-plus-14-procurement-cases; 80-public-account-layout-cases; real-local-PDFjs-renderer-and-exact-parser-validated-PDF-download; retained-RFQ-edit-history-archive-restore-import-private-source-report-workflows; actual-branded-QR-decoder-rotations-outage-reconnect-and-240-mandatory-samples
 verification-limits: Verify the production scanner assets and public attendance destination. Installed Android CI uses an emulator. The private workplace hostname cutover requires its separate physical-phone pilot.
 configuration: same-Railway-service-domain-database-and-private-storage; explicit-Resend-HTTPS-company-and-document-transport; authorised-info-at-voxelveda-dot-com-sender; no-subscription-billing-DNS-or-signing-change; unchanged-three-predeploy-guards
 relay-status: Resend-HTML-queue158-and-PDF-queue159-provider-accepted-once; earlier-WordPress-implementation-not-changed-or-attributed-as-TMP-root-cause; historical-and-uncertain-queue-outcomes-preserved; recipient-receipt-and-received-MIME-remain-unverified
-rollback: Previous healthy revision 0c73a2efc3d492c20efa2cffb982233902edee07 and Railway deployment ffb318ec-8658-4ac4-a317-7e0a016dae30. Keep additive customer identity, Google OAuth and security proof schema when rolling back code. Recheck live readiness and customer access after rollback.
+rollback: Previous healthy revision 45f661ff4abe0ed1e2a4768e79f791675e9e4060 and Railway deployment 7f777004-a167-439c-926e-bcf20bcb52c5. Restore the verified hosted code and preserve the existing schema, records, queues and storage.
 qr-gate: 104-byte-canonical-HTTPS-url; VVATT2-full-SHA256-HMAC-site-binding-and-existing-bounded-expiration; original-logo-embedded-in-every-integer-module-H-QR; four-module-quiet-zone; load-complete-before-swap; server-clock-expiry-and-stale-code-hide; 12-hour-site-bound-display-only-HttpOnly-kiosk-cookie; authenticated-EDIT_ATTENDANCE-issuance
 camera-entry: protected-GET-safe-login-return; authenticated-POST-token-and-current-clock-state-revalidation; explicit-confirmation-and-durable-request-id-required; never-public-GET-attendance
 public-entry: Log-in-and-Sign-up-only-plus-Privacy-Terms; unchanged-viewer-customer-signup-and-administrator-employee-invitation; no-public-role-grant
@@ -233,3 +233,7 @@ security-recovery-workspace: PR372; generation-bound, transactional one-use proo
 security-recovery-migrations: 20261204_customer_identity and 20261204_google_oauth; additive retained tables and startup security columns; no verification or account-link backfill. Existing commercial accounts need verified mailbox control and a reviewed customer identity link.
 security-recovery-verification: Actual local MySQL and HTTP, 21 comparison register layouts, 16 auth layouts, fixture Google and device flows, benign TCP scanner cases, synthetic restore and shared limiter and worker locking. Google production consent, archive provider restore, trusted production MySQL TLS, external owner alert channels and end-user inbox or handset receipt require external verification.
 security-recovery-distribution: Hosted Railway release only. Google defaults off. No new store build, new provider subscription, billing or production secret change.
+
+responsive-workspace: PR373; single-line wide invoice actions and narrow keyboard menu; original invoice numbers, row workflows, scope and branding; narrow toolbar and form changes across business registers.
+responsive-verification: 15 comparison layouts in Chromium, 15 candidate layouts in WebKit, actual Chromium 200% zoom, role fixtures, responsive form and fixture expense overlap checks, authenticated synthetic invoice creation and read, and procurement import/browser coverage. Physical device verification is separate.
+responsive-distribution: Existing Railway hosted service. Release candidate ships browser assets and regression scripts. The synthetic preview and store builds are outside this release.
