@@ -61,11 +61,14 @@ function sendPage(filename,status=200){return(req,res)=>{
    html = html.replace('<form id="registerForm">', '<form id="registerForm" hidden>')
      .replace('<!-- registration availability -->', '<p role="status">Customer registration is currently closed. If you already have an account, sign in below.</p>');
  }
- if (filename === 'admin-dashboard.html' || filename === 'staff-dashboard.html') {
+ if ((filename === 'admin-dashboard.html' || filename === 'staff-dashboard.html') && crmLaunchStatus(req.user) === 200) {
    // Add after reading pageCache: the permission belongs to this specific request.
-   const link = crmLaunchStatus(req.user) === 200
-     ? '<a class="nav-btn" href="/whatsapp-crm" data-title="WhatsApp inbox">WhatsApp inbox</a>' : '';
-   html = html.replace('<!-- whatsapp-crm-navigation -->', link);
+   const staffPage = filename === 'staff-dashboard.html';
+   const customersSection = staffPage ? 'staffCustomerSection' : 'customerSection';
+   const customersButton = new RegExp(`<button\\b[^>]*\\bdata-section="${customersSection}"[^>]*>[^<]*</button>`);
+   const linkClass = staffPage ? 'nav-btn nav-sub-btn' : 'nav-btn';
+   const link = `<a class="${linkClass}" href="/whatsapp-crm" data-title="WhatsApp inbox">WhatsApp inbox</a>`;
+   html = html.replace(customersButton, button => button + link);
  }
  if (filename === 'security.html') {
    const enabled = qrStaffOrigin() && hasPermission(req.user, 'VIEW_ATTENDANCE');

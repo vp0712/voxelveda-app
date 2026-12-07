@@ -142,6 +142,7 @@ function applicationFixture({ role = 'viewer', permissions = '[]', crmEnv = {} }
 async function whatsappCrmBoundaries() {
   const launcher = '/whatsapp-crm';
   const enabled = { VV_WHATSAPP_CRM_ENABLED: 'true' };
+  const admin = applicationFixture({ role: 'admin', crmEnv: enabled });
   const sales = applicationFixture({ role: 'sales', crmEnv: enabled });
   const customer = applicationFixture({ role: 'customer', permissions: '["EDIT_CUSTOMERS"]', crmEnv: enabled });
   const regular = applicationFixture({ role: 'staff', crmEnv: enabled });
@@ -151,7 +152,8 @@ async function whatsappCrmBoundaries() {
   const signedOut = await request(sales.app, launcher);
   assert.equal(signedOut.status, 302);
   assert.equal(new URL(signedOut.headers.location, 'https://app.voxelveda.com').searchParams.get('returnTo'), launcher);
-  assert.match((await signedIn(sales, '/portal/sales')).body, /href="\/whatsapp-crm"/);
+  assert.match((await signedIn(admin, '/admin')).body, /data-section="customerSection">Customers<\/button><a class="nav-btn" href="\/whatsapp-crm"/);
+  assert.match((await signedIn(sales, '/portal/sales')).body, /data-section="staffCustomerSection">Customers<\/button><a class="nav-btn nav-sub-btn" href="\/whatsapp-crm"/);
   assert.doesNotMatch((await signedIn(off, '/admin')).body, /href="\/whatsapp-crm"/);
   assert.doesNotMatch((await signedIn(regular, '/portal/staff')).body, /href="\/whatsapp-crm"/);
   for (const fixture of [customer, regular]) assert.equal((await signedIn(fixture, launcher)).status, 403);
