@@ -85,7 +85,7 @@ function safeReturnTo(role, user = {}) {
   // The server checks access for every restored protected destination.
   const path = value.split(/[?#]/, 1)[0];
   const allowed = [
-    '/dashboard', '/security', '/profile', '/admin', '/client', '/account', '/quality', '/shop-floor',
+    '/dashboard', '/security', '/profile', '/admin', '/client', '/account', '/quality', '/shop-floor', '/whatsapp-crm',
     '/attendance-terminal', '/a', '/attendance/scan', '/attendance/link-phone', '/invoice/view', '/document/view', '/employee-id',
     '/careers-admin', '/rfqs', '/quotations', '/invoices', '/customers', '/suppliers', '/procurement',
     '/stock', '/inventory', '/raw-material', '/packaging', '/expenses', '/workforce', '/timesheets',

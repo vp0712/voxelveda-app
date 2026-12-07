@@ -3,6 +3,7 @@ const { ensureNotificationSchema } = require('../services/notificationSchema');
 const { NOTIFICATION_CATEGORIES, normaliseCategory, normaliseActionUrl, visibleNotificationWhere, resolveNotificationTarget } = require('../services/notificationService');
 const { canReceiveInventoryAlerts, inventoryAlertSession } = require('../services/ownerInventoryAlerts');
 const { findActiveTrashItem, moveToTrash, restoreTrashItem, TrashError } = require('../services/trashService');
+const { noticeAccountFor } = require('../services/wacrmInboxEvents');
 
 function activeNotificationWhere(respectPreferences = false) {
   const base = "user_id = ? AND deleted_at IS NULL AND dismissed_at IS NULL AND (expires_at IS NULL OR expires_at > NOW()) AND UPPER(COALESCE(linked_module,'')) NOT IN ('BANKING','ERP','PERSONAL_FINANCE','FINANCE_OS','HIGH_RISK_FINANCE')";
@@ -88,14 +89,20 @@ exports.open=(req,res)=>notificationTarget(req,res,true);
 exports.target=(req,res)=>notificationTarget(req,res,false);
 
 async function deleteNotificationById(id, req, reason) {
+  const crmAccount = noticeAccountFor(req.user);
   return moveToTrash({
     entityType: 'notification',
     entityId: id,
     actorId: req.user.id,
     reason,
     req,
-    authorize: (record) => Number(record.user_id) === Number(req.user.id) &&
-      (String(record.linked_module || '').toUpperCase()!=='INVENTORY' || inventoryViewAvailable(req))
+    authorize: (record) => {
+      if (Number(record.user_id) !== Number(req.user.id)) return false;
+      const module = String(record.linked_module || '').trim().toUpperCase();
+      if (module === 'INVENTORY') return inventoryViewAvailable(req);
+      if (module === 'WACRM') return Boolean(crmAccount && record.linked_record_id === crmAccount);
+      return true;
+    }
   });
 }
 
@@ -115,8 +122,11 @@ async function clearNotifications(req, res, readOnly) {
     await ensureNotificationSchema();
     const params = [Number(req.user.id)];
     const inventoryScope=inventoryViewAvailable(req)?'':" AND UPPER(COALESCE(linked_module,''))<>'INVENTORY'";
+    const crmAccount = noticeAccountFor(req.user);
+    const crmScope = ` AND (UPPER(TRIM(COALESCE(linked_module,'')))<>'WACRM'${crmAccount ? ' OR CAST(linked_record_id AS BINARY)=CAST(? AS BINARY)' : ''})`;
+    if (crmAccount) params.push(crmAccount);
     const [rows] = await pool.query(
-      `SELECT id FROM notifications WHERE ${activeNotificationWhere()}${inventoryScope}${readOnly ? ' AND is_read = 1' : ''}
+      `SELECT id FROM notifications WHERE ${activeNotificationWhere()}${inventoryScope}${crmScope}${readOnly ? ' AND is_read = 1' : ''}
        ORDER BY id ASC LIMIT 500`,
       params
     );

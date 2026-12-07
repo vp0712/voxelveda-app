@@ -60,10 +60,10 @@ function request(app, url, { method = 'GET', headers = {} } = {}) {
   });
 }
 
-function applicationFixture() {
+function applicationFixture({ role = 'viewer', permissions = '[]', crmEnv = {} } = {}) {
   const jwt = require('jsonwebtoken');
   const testSecret = 'retirement-test-only-secret-never-used-outside-this-fixture';
-  const testToken = jwt.sign({ id: 17, role: 'viewer' }, testSecret, { expiresIn: '5m' });
+  const testToken = jwt.sign({ id: 17, role }, testSecret, { expiresIn: '5m' });
   const effects = { database: 0, schemas: 0, routes: 0 };
   const actualPageAuth = isolated('middleware/pageAuth.js', {
     path, jsonwebtoken: jwt,
@@ -71,8 +71,8 @@ function applicationFixture() {
       effects.database += 1;
       assert.match(sql, /FROM users/);
       assert.deepEqual(Array.from(params), [17]);
-      return [[{ id: 17, email: 'account@example.invalid', username: 'Fixture account', role: 'viewer',
-        permissions: '[]', active: 1, account_status: 'ACTIVE', session_version: 3, mfa_enabled: 0 }]];
+      return [[{ id: 17, email: 'account@example.invalid', username: 'Fixture account', role,
+        permissions, active: 1, account_status: 'ACTIVE', session_version: 3, mfa_enabled: 0 }]];
     } },
     '../utils/session': require('../utils/session'),
     '../services/userLifecycleService': { async ensureUserLifecycleSchema() { effects.schemas += 1; } },
@@ -101,6 +101,8 @@ function applicationFixture() {
     './services/publicSubmissionDedupeService':{publicSubmissionDedupe:()=>pass},
     './routes/careersRoutes':{publicRouter:router(),adminRouter:router()},
     './routes/deviceNoticeRoutes':express.Router(),
+    './services/whatsappCrmLaunch':{ crmLaunchStatus: user => require('../services/whatsappCrmLaunch').crmLaunchStatus(user, crmEnv) },
+    './routes/wacrmInboxEvents':[pass],
     './routes/googleAuthRoutes':express.Router(),
     './routes/customerIdentityRoutes':express.Router(),
     './routes/aiTeamRoutes':{feed:express.Router(),webhook:(_req,res)=>res.sendStatus(403),runner:(_req,res)=>res.sendStatus(403)},
@@ -135,6 +137,31 @@ function applicationFixture() {
     dependencies[`./routes/${name}Routes`] = router();
   }
   return { app: isolated('app.js', dependencies, { NODE_ENV: 'test' }), effects, testToken };
+}
+
+async function whatsappCrmBoundaries() {
+  const launcher = '/whatsapp-crm';
+  const enabled = { VV_WHATSAPP_CRM_ENABLED: 'true' };
+  const sales = applicationFixture({ role: 'sales', crmEnv: enabled });
+  const customer = applicationFixture({ role: 'customer', permissions: '["EDIT_CUSTOMERS"]', crmEnv: enabled });
+  const regular = applicationFixture({ role: 'staff', crmEnv: enabled });
+  const off = applicationFixture({ role: 'admin' });
+  const shared = applicationFixture({ role: 'admin', crmEnv: { ...enabled, COOKIE_DOMAIN: '.voxelveda.com' } });
+  const signedIn = (fixture, route) => request(fixture.app, route, { headers: { cookie: `vv_session=${fixture.testToken}` } });
+  const signedOut = await request(sales.app, launcher);
+  assert.equal(signedOut.status, 302);
+  assert.equal(new URL(signedOut.headers.location, 'https://app.voxelveda.com').searchParams.get('returnTo'), launcher);
+  assert.match((await signedIn(sales, '/portal/sales')).body, /href="\/whatsapp-crm"/);
+  assert.doesNotMatch((await signedIn(off, '/admin')).body, /href="\/whatsapp-crm"/);
+  assert.doesNotMatch((await signedIn(regular, '/portal/staff')).body, /href="\/whatsapp-crm"/);
+  for (const fixture of [customer, regular]) assert.equal((await signedIn(fixture, launcher)).status, 403);
+  for (const fixture of [off, shared]) assert.equal((await signedIn(fixture, launcher)).status, 404);
+  const launched = await signedIn(sales, launcher);
+  assert.equal(launched.status, 200);
+  assert.equal(launched.headers['referrer-policy'], 'no-referrer');
+  assert.match(launched.headers['cache-control'], /private.*no-store/);
+  assert.match(launched.body, /href="https:\/\/wa\.voxelveda\.com\/inbox"/);
+  assert.ok(!launched.body.includes(sales.testToken));
 }
 
 async function routeBoundaries() {
@@ -292,6 +319,7 @@ function sourceGraph() {
 async function run() {
   const count = sourceGraph();
   await routeBoundaries();
+  await whatsappCrmBoundaries();
   console.log(`Application retirement tests passed: ${count} retained runtime sources, physical removal manifest, original logo, real Express 410 boundaries, retained HTML, authentication return paths and aliases. No database, email or production writes.`);
 }
 run().catch((error) => { console.error(error); process.exitCode = 1; });

@@ -51,6 +51,8 @@ const checks = [
   'profile-avatar-test.js',
   'profile-avatar-component-test.js',
   'notification-center-test.js',
+  'whatsapp-crm-launch-test.js',
+  'wacrm-inbox-events-test.js',
   'owner-inventory-alerts-test.js',
   'notification-center-component-test.js',
   'attendance-qr-test.js',

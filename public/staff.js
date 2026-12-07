@@ -1583,7 +1583,7 @@ function closeShiftDialog(event) {
 /* ================= NAVIGATION ================= */
 
 function setupStaffNavigation() {
-  document.querySelectorAll('.nav-btn').forEach((btn) => {
+  document.querySelectorAll('.nav-btn[data-section]').forEach((btn) => {
     btn.addEventListener('click', () => {
       const target = btn.dataset.section;
 

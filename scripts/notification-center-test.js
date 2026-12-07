@@ -60,7 +60,7 @@ const pool={...recordDb,async getConnection(){return pool;},async beginTransacti
   throw new Error('Unexpected notification statement');
 }};
 const controller=load('controllers/notificationController.js',{'../config/db':pool,'../services/notificationSchema':{ensureNotificationSchema:async()=>{}},'../services/notificationService':service,'../services/trashService':{TrashError:class extends Error{}}});
-async function call(method,id,user=staff){const response={statusCode:200,status(value){this.statusCode=value;return this;},json(value){this.body=plain(value);return this;}};await controller[method]({user,params:{id},query:{},body:{}},response);return response;}
+async function call(method,id,user=staff,subject=controller){const response={statusCode:200,status(value){this.statusCode=value;return this;},json(value){this.body=plain(value);return this;}};await subject[method]({user,params:{id},query:{},body:{}},response);return response;}
 async function controllerBoundaries(){
   assert.equal((await call('unreadCount')).body.unread,2);const list=await call('list');assert.deepEqual(list.body.notifications.map(row=>row.id),[101,103]);assert.equal(list.body.unread,2);
   const before=plain(notifications);assert.equal((await call('open',102)).statusCode,404);assert.deepEqual(notifications,before,'a guessed other-user notification changes no row');
@@ -68,6 +68,99 @@ async function controllerBoundaries(){
   const opened=await call('open',101);assert.equal(opened.body.target.record.title,'Actual assigned task');assert.equal(opened.body.unread,1);assert.equal(notifications.find(row=>row.id===101).read_at,'FIRST_READ');await call('open',101);assert.equal(notifications.find(row=>row.id===101).read_at,'FIRST_READ');
   const archived=await call('open',103);assert.equal(archived.body.target_status,'UNAVAILABLE');assert.match(archived.body.target_message,/no longer available/);assert.equal(archived.body.unread,0);
   notifications.find(row=>row.id===101).is_read=0;const all=await call('markAllRead');assert.equal(all.body.updated,1);assert.equal(all.body.unread,0);for(const id of [102,104,105,106,107,108])assert.equal(notifications.find(row=>row.id===id).is_read,0,'hidden/other-user history '+id+' is retained unchanged');
+}
+async function wacrmTrashBoundary() {
+  const { randomBytes } = require('node:crypto');
+  const { noticeAccountFor } = require('../services/wacrmInboxEvents');
+  const account = 'bb83fdcf-d715-42c8-b4bd-527fe756fa10';
+  const replacedAccount = 'a18602df-01df-4452-9fa4-4d7786192551';
+  const env = {
+    VV_WACRM_EVENTS_ENABLED: 'true', VV_WACRM_ACCOUNT_ID: account,
+    VV_WACRM_WEBHOOK_ID: '536d7e20-3455-4400-a2d1-c047f777ba86',
+    VV_WACRM_WEBHOOK_SECRET: 'whsec_' + randomBytes(32).toString('base64url'), VV_WACRM_RECIPIENT_ID: '4'
+  };
+  const editor = { ...staff, permissions: ['EDIT_CUSTOMERS'], permission_boundary: ['EDIT_CUSTOMERS'] };
+  const crm = { noticeAccountFor: user => noticeAccountFor(user, env) };
+  const notice = { id: 200, user_id: 4, linked_module: 'WACRM', linked_record_id: account, title: 'New WhatsApp message', category: 'SYSTEM', priority: 'NORMAL', is_read: 1 };
+  const existing = new Map([[200, notice], [201, { ...notice, id: 201, linked_record_id: replacedAccount }], [202, { ...notice, id: 202, linked_module: 'SYSTEM' }]]);
+  const archived = new Map();
+  function visibleTrash(item, sql, params) {
+    assert.match(sql, /private_inventory_notification/);
+    assert.match(sql, /private_wacrm_notification/);
+    const metadata = JSON.parse(item.metadata_json);
+    if (!metadata.private_wacrm_notification) return true;
+    return sql.includes('wacrm_account_id') && params.at(-2) === item.deleted_by && params.at(-1) === metadata.wacrm_account_id;
+  }
+  const db = {
+    async getConnection() { return db; }, async beginTransaction() {}, async commit() {}, async rollback() {}, release() {},
+    async query(sql, params) {
+      if (/^SELECT id FROM notifications WHERE/.test(sql)) {
+        assert.match(sql, /<>'WACRM'/);
+        if (params.length > 1) assert.match(sql, /CAST\(linked_record_id AS BINARY\)=CAST\(\? AS BINARY\)/);
+        return [[...existing.values()].filter(record => !record.deleted_at && record.user_id === params[0] &&
+          (record.linked_module !== 'WACRM' || record.linked_record_id === params[1]))];
+      }
+      if (/^SELECT \* FROM `notifications`/.test(sql)) {
+        const row = existing.get(Number(params[0]));
+        return [[row].filter(record => record && (!sql.includes('deleted_at IS NULL') || !record.deleted_at))];
+      }
+      if (/^UPDATE `notifications`/.test(sql)) {
+        existing.get(Number(params.at(-1))).deleted_at = params.length > 1 ? params[0] : null;
+        return [{ affectedRows: 1 }];
+      }
+      if (/^INSERT INTO trash_items/.test(sql)) {
+        const [trash_uuid,entity_type,entity_id,entity_display_name,source_module,,,deleted_by,deleted_at,delete_reason,purge_at,metadata_json,integrity_hash] = params;
+        const item = { id: archived.size + 1, restore_status: 'ACTIVE', trash_uuid, entity_type, entity_id, entity_display_name, source_module, deleted_by, deleted_at, delete_reason, purge_at, metadata_json, integrity_hash };
+        archived.set(item.id,item);
+        return [{ insertId:item.id }];
+      }
+      if (/^SELECT \* FROM trash_items/.test(sql)) {
+        const item = [...archived.values()].find(item => item.entity_type === params[0] && item.entity_id === params[1] && item.deleted_by === params[2] && item.restore_status === 'ACTIVE');
+        return [item ? [item] : []];
+      }
+      if (/^SELECT ti\.\*,/.test(sql)) {
+        const item = archived.get(Number(params[0]));
+        return [[item].filter(item => item && visibleTrash(item, sql, params))];
+      }
+      if (/^SELECT COUNT\(\*\) AS total FROM trash_items/.test(sql)) return [[{ total:[...archived.values()].filter(item=>item.restore_status==='ACTIVE' && visibleTrash(item,sql,params)).length }]];
+      if (/^SELECT ti\.id, ti\.trash_uuid/.test(sql)) return [[...archived.values()].filter(item=>item.restore_status==='ACTIVE' && visibleTrash(item,sql,params.slice(0,-2)))];
+      if (/^UPDATE trash_items SET restore_status = 'RESTORED'/.test(sql)) {
+        archived.get(params[1]).restore_status='RESTORED';
+        return [{ affectedRows:1 }];
+      }
+      throw new Error('Unexpected scoped notification Trash query');
+    }
+  };
+  const trash = load('services/trashService.js', {
+    '../config/db':db, './auditService':{ logAudit:async()=>{}, stableJsonText:JSON.stringify },
+    './trashSchema':{ ensureTrashSchema:async()=>{}, ensureTrashEntitySchema:async()=>true }, './wacrmInboxEvents':crm
+  });
+  const subject = load('controllers/notificationController.js', {
+    '../config/db':db, '../services/notificationSchema':{ ensureNotificationSchema:async()=>{} },
+    '../services/trashService':trash, '../services/wacrmInboxEvents':crm
+  });
+  assert.equal((await call('remove',200,staff,subject)).statusCode,403);
+  assert.equal((await call('remove',201,editor,subject)).statusCode,403);
+  const cleared = await call('clearAll',null,editor,subject);
+  assert.deepEqual(cleared.body.deleted_ids,[200,202]);
+  assert.equal(existing.get(201).deleted_at,undefined);
+  assert.equal(JSON.parse(archived.get(1).metadata_json).private_wacrm_notification,true);
+  assert.equal(JSON.parse(archived.get(1).metadata_json).wacrm_account_id,account);
+  assert.equal((await trash.listTrash({ user:admin, organisationWide:true })).items.length,1,'organisation-wide Trash hides a different recipient’s WhatsApp notice');
+  assert.equal((await trash.getTrashItem(1,{ user:editor, organisationWide:false })).entity_id,'200');
+  for (const denied of [staff, admin, customer]) {
+    await assert.rejects(trash.getTrashItem(1,{ user:denied, organisationWide:true }), { code:'TRASH_ITEM_NOT_FOUND' });
+    assert.equal((await call('restore',200,denied,subject)).statusCode,404);
+  }
+  env.VV_WACRM_ACCOUNT_ID=replacedAccount;
+  assert.equal((await call('restore',200,editor,subject)).statusCode,404);
+  env.VV_WACRM_ACCOUNT_ID=account;
+  env.VV_WACRM_EVENTS_ENABLED='false';
+  assert.equal((await call('restore',200,editor,subject)).statusCode,404);
+  assert.equal((await call('clearRead',null,editor,subject)).body.deleted,0);
+  env.VV_WACRM_EVENTS_ENABLED='true';
+  assert.equal((await call('restore',200,editor,subject)).statusCode,200);
+  assert.equal(existing.get(200).deleted_at,null);
 }
 async function producerBoundary(){
   const sent=[],queries=[];let version=2;
@@ -84,4 +177,4 @@ async function workflowStepEvents(){
   const instance={id:'b5d44bc3-b1ad-4f15-a18b-d73e543a21a9',title:'Same approval across steps',requester_id:9,allow_self_approval:0},step={id:'step-one',approver_type:'USER',approver_value:'4',sla_hours:24,approval_mode:'ANY',minimum_approvals:1};
   await workflow.__createAssignments(db,instance,step);await workflow.__createAssignments(db,instance,step);assert.equal(events.size,1,'same approver/step replay has one durable event');await workflow.__createAssignments(db,instance,{...step,id:'step-two'});assert.equal(events.size,2,'the same approver on the next legitimate workflow step receives a distinct event');assert.equal(assignments.size,2);
 }
-(async()=>{await serviceBoundaries();await controllerBoundaries();await producerBoundary();await workflowStepEvents();console.log('PASS notification-center service, visibility/read state, specific targets and transaction dedupe');})().catch(error=>{console.error(error.stack);process.exitCode=1;});
+(async()=>{await serviceBoundaries();await controllerBoundaries();await wacrmTrashBoundary();await producerBoundary();await workflowStepEvents();console.log('PASS notification-center service, visibility/read state, private inbox Trash, specific targets and transaction dedupe');})().catch(error=>{console.error(error.stack);process.exitCode=1;});

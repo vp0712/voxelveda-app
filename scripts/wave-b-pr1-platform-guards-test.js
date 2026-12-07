@@ -89,6 +89,8 @@ function appLimiterFixture() {
     './middleware/permissionMiddleware':()=>pass,
     './middleware/attendanceAccessMiddleware':pass,
     './services/authorizationService':require('../services/authorizationService'),
+    './services/whatsappCrmLaunch':require('../services/whatsappCrmLaunch'),
+    './routes/wacrmInboxEvents':[pass],
     './middleware/publicEndpointProtection':Object.fromEntries(['publicRfqContract','aiLeadContract','shiftQrContract','cocVerificationContract','qrGenerationContract'].map(name=>[name,pass])),
     './services/botChallengeService':{botChallenge:()=>pass},
     './services/publicSubmissionDedupeService':{publicSubmissionDedupe:()=>pass},
