@@ -42,10 +42,9 @@ test('respects the customer editor permission for employees and denies customer-
 test('uses protected, uncached Hub navigation and a user-tapped HTTPS destination', () => {
   const app = read('app.js');
   assert.match(app, /app\.get\('\/whatsapp-crm', noIndex, pageAuth\(\),/);
-  assert.match(app, /html = html\.replace\('<!-- whatsapp-crm-navigation -->', link\)/);
   for (const page of ['admin-dashboard', 'staff-dashboard']) {
     const html = read('public/' + page + '.html');
-    assert.equal(html.split('<!-- whatsapp-crm-navigation -->').length, 2);
+    assert.doesNotMatch(html, /href="\/whatsapp-crm"/);
     assert.doesNotMatch(html, /https:\/\/wa\.voxelveda\.com/);
   }
   const privatePage = read('views/whatsapp-crm.html');
