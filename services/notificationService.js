@@ -71,6 +71,7 @@ function inventoryNoticeScope(alias='notifications') {
 function notificationKind(row) {
   const module=String(row.linked_module || '').trim().toUpperCase(),type=String(row.type || '').toLowerCase(),url=normaliseActionUrl(row.action_url);
   if(RETIRED_MODULES.has(module))return 'RETIRED';
+  if(module==='WACRM')return 'WACRM';
   if(module==='INVENTORY')return 'INVENTORY';
   let path='',view='';if(url){const parsed=new URL(url,'https://app.voxelveda.com');path=parsed.pathname.toLowerCase();view=parsed.searchParams.get('view') || '';}
   if(['EXPENSE','EXPENSES'].includes(module) || type.includes('expense') || path==='/expenses' || view==='expenses')return 'EXPENSE';
@@ -97,6 +98,7 @@ function visibleNotificationWhere(user,{alias='notifications',respectPreferences
   const n=alias,rawModule=`UPPER(COALESCE(${n}.linked_module,''))`,rawUrl=`LOWER(COALESCE(${n}.action_url,''))`,params=[actor];
   const module=`(CASE
     WHEN ${rawModule} IN ('BANKING','ERP','PERSONAL_FINANCE','FINANCE_OS','HIGH_RISK_FINANCE') THEN 'RETIRED'
+    WHEN ${rawModule}='WACRM' THEN 'WACRM'
     WHEN ${rawModule}='INVENTORY' THEN 'INVENTORY'
     WHEN ${rawModule} IN ('EXPENSE','EXPENSES') OR LOWER(COALESCE(${n}.type,'')) LIKE '%expense%' OR ${rawUrl} REGEXP '(^/expenses([?]|$)|[?&]view=expenses(&|$))' THEN 'EXPENSE'
     WHEN ${rawModule} IN ('INVOICE','INVOICES','FINANCE') OR ${rawUrl} REGEXP '(^/invoice(/view)?([?]|$)|^/invoices([?]|$)|[?&]view=invoices(&|$))' THEN 'INVOICE'
@@ -126,6 +128,8 @@ function visibleNotificationWhere(user,{alias='notifications',respectPreferences
   const invoiceScope=customerScope(user,'ni.customer_email');
   rule(['INVOICE','INVOICES','FINANCE'],finance,customerScoped(user)?`(${linkedId} IS NULL OR EXISTS (SELECT 1 FROM invoices ni WHERE ni.id=${linkedId}${invoiceScope.sql}))`:'',invoiceScope.params);
   rule(['EXPENSE','EXPENSES'],finance && !customerScoped(user));
+  const crmAccount = require('./wacrmInboxEvents').noticeAccountFor(user, process.env);
+  rule(['WACRM'], Boolean(crmAccount), `${n}.linked_record_id=?`, [crmAccount]);
   rule(['INVENTORY'],allowInventory && canReceiveInventoryAlerts(user),inventoryNoticeScope(n));
   const jobsAll=hasPermission(user,'MANAGE_JOBS'),jobsTeam=hasPermission(user,'MANAGE_TEAM_JOBS'),jobsOwn=hasPermission(user,'VIEW_OWN_JOBS');
   const taskScope=jobsAll?'':`(${linkedId} IS NULL OR NOT EXISTS (SELECT 1 FROM tasks nt WHERE nt.id=${linkedId}) OR EXISTS (SELECT 1 FROM tasks nt LEFT JOIN users nu ON nu.id=nt.assigned_to WHERE nt.id=${linkedId} AND (nt.assigned_to=?${jobsTeam?' OR nu.manager_id=?':''})))`;
@@ -162,6 +166,13 @@ async function resolveNotificationTarget(db,row,user) {
   const allowed=(view,record=null,detailUrl=null)=>({action_url:base+'?view='+view+(record && Number.isSafeInteger(Number(row.id))?'&notification_id='+Number(row.id):''),target_status:'AVAILABLE',target:record?{kind,record_id:String(record.id || id),record,detail_url:detailUrl}:null});
   if(kind==='RETIRED')return unavailable;
   if(row.action_url && !normaliseActionUrl(row.action_url))return unavailable;
+  if(kind==='WACRM') {
+    const account = require('./wacrmInboxEvents').noticeAccountFor(user, process.env);
+    if (!account || row.linked_record_id !== account) return unavailable;
+    return require('./whatsappCrmLaunch').crmLaunchStatus(user, process.env) === 200
+      ? {action_url:'/whatsapp-crm',target_status:'AVAILABLE'}
+      : {action_url:null,target_status:'NONE'};
+  }
   if(row.linked_record_id!=null && String(row.linked_record_id)!=='' && !id)return unavailable;
   if(kind==='INVENTORY') {
     if(!canReceiveInventoryAlerts(user) || !/^[1-9]\d{0,15}$/.test(id || '') || !INVENTORY_PATHS.has(row.action_url) ||

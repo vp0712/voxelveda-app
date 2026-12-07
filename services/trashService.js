@@ -4,6 +4,7 @@ const { logAudit, stableJsonText } = require('./auditService');
 const { hasAnyPermission } = require('./authorizationService');
 const { ensureTrashEntitySchema, ensureTrashSchema } = require('./trashSchema');
 const { canReceiveInventoryAlerts, inventoryAlertSession } = require('./ownerInventoryAlerts');
+const { noticeAccountFor } = require('./wacrmInboxEvents');
 
 const RETENTION_DAYS = 15;
 
@@ -120,6 +121,7 @@ async function moveToTrash(options) {
     const trashUuid = crypto.randomUUID();
     const retention = await retentionPolicy(connection, config, record);
     const privateInventory = config.entityType === 'notification' && String(record.linked_module || '').toUpperCase() === 'INVENTORY';
+    const privateWacrm = config.entityType === 'notification' && String(record.linked_module || '').trim().toUpperCase() === 'WACRM';
     const metadata = {
       source_status: record.status || null,
       category: record.category || null,
@@ -127,7 +129,8 @@ async function moveToTrash(options) {
       owner_user_id: record.user_id || record.assigned_to || null,
       retention_hold_reason: retention.reason,
       ...(options.metadata && typeof options.metadata === 'object' ? options.metadata : {}),
-      ...(privateInventory ? { private_inventory_notification: true } : {})
+      ...(privateInventory ? { private_inventory_notification: true } : {}),
+      ...(privateWacrm ? { private_wacrm_notification: true, wacrm_account_id: record.linked_record_id } : {})
     };
     const metadataJson = stableJsonText(metadata);
     const deleteReason = normaliseReason(options.reason);
@@ -200,12 +203,16 @@ async function moveToTrash(options) {
 function buildTrashScope(user, organisationWide, req) {
   const actorId = Number(user?.id || 0);
   const inventoryOwner = inventoryAlertSession(req) && canReceiveInventoryAlerts(user);
+  const crmAccount = noticeAccountFor(user);
   const metadata = "CASE WHEN JSON_VALID(ti.metadata_json) THEN ti.metadata_json ELSE '{}' END";
   const privateInventoryScope = {
     sql: ` AND (COALESCE(JSON_UNQUOTE(JSON_EXTRACT(${metadata},'$.private_inventory_notification')),'')<>'true'${inventoryOwner?' OR ti.deleted_by=?':''})`,
     params: inventoryOwner ? [actorId] : []
   };
-  if (organisationWide) return privateInventoryScope;
+  const crmOwnerMatch = ` OR (ti.deleted_by=? AND CAST(JSON_UNQUOTE(JSON_EXTRACT(${metadata},'$.wacrm_account_id')) AS BINARY)=CAST(? AS BINARY))`;
+  const privateNoticeSql = privateInventoryScope.sql + ` AND (COALESCE(JSON_UNQUOTE(JSON_EXTRACT(${metadata},'$.private_wacrm_notification')),'')<>'true'${crmAccount ? crmOwnerMatch : ''})`;
+  const privateNoticeParams = [...privateInventoryScope.params, ...(crmAccount ? [actorId, crmAccount] : [])];
+  if (organisationWide) return { sql: privateNoticeSql, params: privateNoticeParams };
   const allowedTypes = Object.entries(ENTITY_CONFIGS)
     .filter(([, config]) => !config.permissions?.length || hasAnyPermission(user, config.permissions))
     .map(([entityType]) => entityType);
@@ -214,10 +221,10 @@ function buildTrashScope(user, organisationWide, req) {
     ? '(ti.deleted_by = ? OR ti.deleted_by IN (SELECT id FROM users WHERE manager_id = ? AND active = 1 AND deleted_at IS NULL))'
     : 'ti.deleted_by = ?';
   return {
-    sql: ` AND ${actorScope} AND ti.entity_type IN (${allowedTypes.map(() => '?').join(',')})${privateInventoryScope.sql}`,
+    sql: ` AND ${actorScope} AND ti.entity_type IN (${allowedTypes.map(() => '?').join(',')})${privateNoticeSql}`,
     params: hasAnyPermission(user, ['MANAGE_TEAM_JOBS'])
-      ? [actorId, actorId, ...allowedTypes, ...privateInventoryScope.params]
-      : [actorId, ...allowedTypes, ...privateInventoryScope.params]
+      ? [actorId, actorId, ...allowedTypes, ...privateNoticeParams]
+      : [actorId, ...allowedTypes, ...privateNoticeParams]
   };
 }
 
