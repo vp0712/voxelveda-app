@@ -30,6 +30,8 @@ const {startTimesheetReviewNoticeWorker,stopTimesheetReviewNoticeWorker}=require
 const {startWorkflowSlaScheduler,stopWorkflowSlaScheduler}=require('./services/workflowEscalationService');
 const {startProcurementImportWorker,stopProcurementImportWorker}=require('./services/procurementImportService');
 const {startDeviceNoticeWorker,stopDeviceNoticeWorker}=require('./services/deviceNoticeService');
+const {startPaymentReminderAutomation,stopPaymentReminderAutomation}=require('./services/paymentReminderAutomation');
+const {listAutomationRecipients,seedInitialAutomationRecipients}=require('./services/automationNoticeAccess');
 const { ensureSecuritySchema } = require('./services/securitySchema');
 const { ensureSecurityOperationsSchema } = require('./services/securityOperationsSchema');
 const { ensureOperationalTrustSchema } = require('./services/operationalTrustSchema');
@@ -235,6 +237,21 @@ async function initializeWorkers() {
   const emailStarted=startEmailQueueWorker(),weeklyStarted=startWeeklyTimesheetScheduler(),workflowStarted=startWorkflowSlaScheduler();
   const importStarted=startProcurementImportWorker();
   const noticesStarted=startDeviceNoticeWorker();
+  let paymentRemindersStarted = false;
+  if (process.env.VV_OPERATIONS_AUTOMATION_ENABLED === 'true') {
+    try {
+      await seedInitialAutomationRecipients(pool);
+      const [quotation, finance] = await Promise.all([
+        listAutomationRecipients(pool, 'quotation_stock'), listAutomationRecipients(pool, 'payment_reminders')
+      ]);
+      console.log(`Operations automation group members: quotation_stock=${quotation.length} payment_reminders=${finance.length}.`);
+    } catch (error) {
+      addWarning('Operations automation recipients could not be initialized.');
+      console.warn('Operations automation initialization failed:', error.code || error.name);
+    }
+    paymentRemindersStarted = startPaymentReminderAutomation();
+    if (paymentRemindersStarted) console.log('Operations automation started: quotation stock checks and in-app payment reminders.');
+  }
   setCriticalService('timesheet_review_notice_worker',CONTROL_STATES.DEGRADED,'Waiting for the first database run');
   const timesheetNoticesStarted=startTimesheetReviewNoticeWorker(healthy => {
     setCriticalService('timesheet_review_notice_worker',healthy?CONTROL_STATES.OPERATIONAL:CONTROL_STATES.DEGRADED,
@@ -242,7 +259,7 @@ async function initializeWorkers() {
   });
   setCriticalService('procurement_import_worker',importStarted?CONTROL_STATES.OPERATIONAL:CONTROL_STATES.DEGRADED,
     'Durable source extraction registered with bounded parsers and fenced per-file leases; no automatic business-record confirmation');
-  const started = [emailStarted,weeklyStarted,workflowStarted,importStarted,noticesStarted,timesheetNoticesStarted].filter(Boolean).length;
+  const started = [emailStarted,weeklyStarted,workflowStarted,importStarted,noticesStarted,timesheetNoticesStarted,paymentRemindersStarted].filter(Boolean).length;
   setCriticalService('weekly_timesheet_worker',weeklyStarted?CONTROL_STATES.OPERATIONAL:CONTROL_STATES.DEGRADED,
     `Worked-only weekly timesheet email job ${weeklyStarted?'registered and scheduled':'disabled'}; registered recipient; ${weeklySchedule.timezone}; next due ${weeklySchedule.next_due_utc || 'none'}`);
   console.log('Weekly timesheet runtime configuration',JSON.stringify(weeklySchedule));
@@ -346,6 +363,7 @@ async function bootstrap() {
     stopWorkflowSlaScheduler();
     await stopProcurementImportWorker();
     await stopDeviceNoticeWorker();
+    await stopPaymentReminderAutomation();
     await getRateLimitService().close().catch(() => {});
     await pool.end().catch(() => {});
     const migrationContext = error?.details?.migration_id
@@ -366,6 +384,7 @@ async function shutdown(signal = 'shutdown', exitCode = 0) {
   stopWorkflowSlaScheduler();
   await stopProcurementImportWorker();
   await stopDeviceNoticeWorker();
+  await stopPaymentReminderAutomation();
   await getRateLimitService().close().catch(() => {});
   if (server?.listening) await new Promise((resolve) => server.close(resolve));
   await pool.end().catch(() => {});

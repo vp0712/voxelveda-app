@@ -3,6 +3,8 @@ const crypto = require('node:crypto');
 const { ensureNotificationSchema } = require('./notificationSchema');
 const { retiredRequest, retiredAsset } = require('./applicationRetirement');
 const { canReceiveInventoryAlerts } = require('./ownerInventoryAlerts');
+const { automationNoticeVisibility, groupForAutomationNotice, canReceiveAutomationNotice,
+  hasAutomationMembership } = require('./automationNoticeAccess');
 const NOTIFICATION_CATEGORIES = new Set(['FINANCE', 'PRODUCTION', 'QUALITY', 'SECURITY', 'HR', 'TASKS', 'SYSTEM']);
 const NOTIFICATION_PRIORITIES = new Set(['LOW', 'NORMAL', 'HIGH', 'CRITICAL']);
 const RETIRED_MODULES = new Set(['BANKING','ERP','PERSONAL_FINANCE','FINANCE_OS','HIGH_RISK_FINANCE']);
@@ -90,7 +92,7 @@ function notificationKind(row) {
 }
 // The same predicate is used for list, count and read mutations. It never relies
 // on a role name or a notification recipient to grant access to another record.
-function visibleNotificationWhere(user,{alias='notifications',respectPreferences=true,allowInventory=true}={}) {
+function visibleNotificationWhere(user,{alias='notifications',respectPreferences=true,allowInventory=true,allowAutomation=true}={}) {
   const {hasPermission,hasAnyPermission}=require('./authorizationService');
   const {customerScoped,customerEmail,customerScope}=require('./customerRecordScope');
   const actor=Number(user?.id);if(!Number.isSafeInteger(actor) || actor<1)throw Object.assign(new Error('Authentication required'),{status:401});
@@ -120,6 +122,9 @@ function visibleNotificationWhere(user,{alias='notifications',respectPreferences
   const clauses=[`${n}.user_id=?`,`${n}.deleted_at IS NULL`,`${n}.dismissed_at IS NULL`,`(${n}.expires_at IS NULL OR ${n}.expires_at>NOW())`,`${module}<>'RETIRED'`,
     `NOT (LOWER(COALESCE(${n}.action_url,'')) REGEXP '^/(api/(banking|finance|high-risk-finance|erp)|banking([/.]|$)|erp([/.]|$)|finance([-/.]|$)|personal-finance([/.]|$)|financial-years([/.]|$))')`,`NOT (${rawUrl} REGEXP '[?&]view=(finance|banking|erp|personal-finance|financial-years)([-_&]|$)')`];
   if(respectPreferences)clauses.push(`NOT EXISTS (SELECT 1 FROM notification_preferences np WHERE np.user_id=${n}.user_id AND UPPER(np.category)=${compatibleText(`UPPER(${n}.category)`)} AND np.in_app_enabled=0)`);
+  const automation = automationNoticeVisibility(user, n, allowAutomation);
+  clauses.push(automation.sql);
+  params.push(...automation.params);
   function rule(names,enabled,scope='',scopeParams=[]) {
     const modules=names.map(value=>`'${value}'`).join(',');
     clauses.push(`(${module} NOT IN (${modules})${enabled?` OR (${scope || '1=1'})`:''})`);if(enabled)params.push(...scopeParams);
@@ -158,12 +163,15 @@ function recordId(row) {
   if(!id && row.action_url){try{const query=new URL(row.action_url,'https://app.voxelveda.com').searchParams;id=query.get('id') || query.get('record_id') || query.get('correction_id') || query.get('instance_id') || '';}catch{}}
   return /^(?:[1-9]\d{0,15}|[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12})$/i.test(id)?id:null;
 }
-async function resolveNotificationTarget(db,row,user) {
+async function resolveNotificationTarget(db,row,user,{automationMembershipVerified=false}={}) {
   const {hasPermission,hasAnyPermission,isManagerOf}=require('./authorizationService');
   const {ownsCustomerRecord}=require('./customerRecordScope');
   const kind=notificationKind(row),id=recordId(row),base=portalPath(user);
   const unavailable={action_url:null,target_status:'UNAVAILABLE',target_message:'This item is no longer available.'};
   const allowed=(view,record=null,detailUrl=null)=>({action_url:base+'?view='+view+(record && Number.isSafeInteger(Number(row.id))?'&notification_id='+Number(row.id):''),target_status:'AVAILABLE',target:record?{kind,record_id:String(record.id || id),record,detail_url:detailUrl}:null});
+  const group = groupForAutomationNotice(row.type);
+  if (group && (!canReceiveAutomationNotice(user, group) || (!automationMembershipVerified &&
+      (Number(row.user_id) !== Number(user.id) || !await hasAutomationMembership(db, user, group))))) return unavailable;
   if(kind==='RETIRED')return unavailable;
   if(row.action_url && !normaliseActionUrl(row.action_url))return unavailable;
   if(kind==='WACRM') {

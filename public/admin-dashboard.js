@@ -2652,6 +2652,9 @@ function openManualInvoiceDialog() {
           <label class="invoice-dialog-field">Customer email
             <input id="manualInvoiceEmail" type="email" />
           </label>
+          <label class="invoice-dialog-field">Payment due date
+            <input id="manualInvoiceDueDate" type="date" />
+          </label>
           <div class="gst-control-panel">
             <div class="gst-control-head">
               <div>
@@ -2686,6 +2689,7 @@ function openManualInvoiceDialog() {
       const body = {
         customer_name: document.getElementById('manualInvoiceCustomer')?.value.trim(),
         customer_email: document.getElementById('manualInvoiceEmail')?.value.trim(),
+        due_date: document.getElementById('manualInvoiceDueDate').value || undefined,
         gst_rate: manualInvoiceGstRate(),
         items: collectInvoiceItems()
       };
@@ -3239,6 +3243,9 @@ async function openEditInvoiceDialog(invoiceId) {
           <label class="invoice-dialog-field">Customer email
             <input id="editInvoiceEmail" type="email" value="${escapeHtml(invoice.customer_email || '')}" />
           </label>
+          <label class="invoice-dialog-field">Payment due date
+            <input id="editInvoiceDueDate" type="date" value="${escapeHtml(String(invoice.due_date || '').slice(0, 10))}" />
+          </label>
           <div class="split-grid">
             <label class="invoice-dialog-field">GST rate %
               <input id="editInvoiceGst" type="number" min="0" step="0.01" value="${escapeHtml(invoice.gst_rate ?? 10)}" />
@@ -3266,6 +3273,7 @@ async function openEditInvoiceDialog(invoiceId) {
         invoice_no: document.getElementById('editInvoiceNo')?.value.trim(),
         customer_name: document.getElementById('editInvoiceCustomer')?.value.trim(),
         customer_email: document.getElementById('editInvoiceEmail')?.value.trim(),
+        due_date: document.getElementById('editInvoiceDueDate').value || null,
         gst_rate: Number(document.getElementById('editInvoiceGst')?.value || 0),
         status: document.getElementById('editInvoiceStatus')?.value,
         items: collectInvoiceItems()

@@ -72,6 +72,7 @@ async function settingsBoundaries() {
     '../middleware/stepUpMiddleware': () => pass,
     '../middleware/requestContractMiddleware': require('../middleware/requestContractMiddleware'),
     '../services/checkoutSummaryService': {},
+    '../controllers/automationGroupsController': { requireGroupManager: pass, list: pass, update: pass },
     '../controllers/settingsController': controller
   });
   async function get(user) {

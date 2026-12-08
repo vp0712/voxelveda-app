@@ -5,6 +5,8 @@ const { hasAnyPermission } = require('./authorizationService');
 const { ensureTrashEntitySchema, ensureTrashSchema } = require('./trashSchema');
 const { canReceiveInventoryAlerts, inventoryAlertSession } = require('./ownerInventoryAlerts');
 const { noticeAccountFor } = require('./wacrmInboxEvents');
+const { groups, groupForAutomationNotice, canReceiveAutomationNotice, membershipPredicate,
+  noticeSession } = require('./automationNoticeAccess');
 
 const RETENTION_DAYS = 15;
 
@@ -122,6 +124,7 @@ async function moveToTrash(options) {
     const retention = await retentionPolicy(connection, config, record);
     const privateInventory = config.entityType === 'notification' && String(record.linked_module || '').toUpperCase() === 'INVENTORY';
     const privateWacrm = config.entityType === 'notification' && String(record.linked_module || '').trim().toUpperCase() === 'WACRM';
+    const privateAutomation = config.entityType === 'notification' && groupForAutomationNotice(record.type);
     const metadata = {
       source_status: record.status || null,
       category: record.category || null,
@@ -130,7 +133,8 @@ async function moveToTrash(options) {
       retention_hold_reason: retention.reason,
       ...(options.metadata && typeof options.metadata === 'object' ? options.metadata : {}),
       ...(privateInventory ? { private_inventory_notification: true } : {}),
-      ...(privateWacrm ? { private_wacrm_notification: true, wacrm_account_id: record.linked_record_id } : {})
+      ...(privateWacrm ? { private_wacrm_notification: true, wacrm_account_id: record.linked_record_id } : {}),
+      ...(privateAutomation ? { private_automation_notification_group: privateAutomation } : {})
     };
     const metadataJson = stableJsonText(metadata);
     const deleteReason = normaliseReason(options.reason);
@@ -164,7 +168,7 @@ async function moveToTrash(options) {
         trashUuid,
         config.entityType,
         entityId,
-        privateInventory ? 'Inventory alert' : normaliseDisplayName(record[config.displayColumn], config.entityType, entityId),
+        privateInventory ? 'Inventory alert' : privateAutomation ? 'Operations alert' : normaliseDisplayName(record[config.displayColumn], config.entityType, entityId),
         config.module,
         options.parentType || null,
         options.parentId ? String(options.parentId) : null,
@@ -210,8 +214,18 @@ function buildTrashScope(user, organisationWide, req) {
     params: inventoryOwner ? [actorId] : []
   };
   const crmOwnerMatch = ` OR (ti.deleted_by=? AND CAST(JSON_UNQUOTE(JSON_EXTRACT(${metadata},'$.wacrm_account_id')) AS BINARY)=CAST(? AS BINARY))`;
-  const privateNoticeSql = privateInventoryScope.sql + ` AND (COALESCE(JSON_UNQUOTE(JSON_EXTRACT(${metadata},'$.private_wacrm_notification')),'')<>'true'${crmAccount ? crmOwnerMatch : ''})`;
-  const privateNoticeParams = [...privateInventoryScope.params, ...(crmAccount ? [actorId, crmAccount] : [])];
+  let privateNoticeSql = privateInventoryScope.sql;
+  const privateNoticeParams = [...privateInventoryScope.params];
+  const automationGroup = `COALESCE(JSON_UNQUOTE(JSON_EXTRACT(${metadata},'$.private_automation_notification_group')),'')`;
+  for (const group of Object.keys(groups)) {
+    const eligible = noticeSession(req) && canReceiveAutomationNotice(user, group);
+    const membership = eligible ? membershipPredicate(actorId, group) : null;
+    privateNoticeSql += ` AND (${automationGroup}<>?${membership ? ` OR (ti.deleted_by=? AND ${membership.sql})` : ''})`;
+    privateNoticeParams.push(group);
+    if (membership) privateNoticeParams.push(actorId, ...membership.params);
+  }
+  privateNoticeSql += ` AND (COALESCE(JSON_UNQUOTE(JSON_EXTRACT(${metadata},'$.private_wacrm_notification')),'')<>'true'${crmAccount ? crmOwnerMatch : ''})`;
+  if (crmAccount) privateNoticeParams.push(actorId, crmAccount);
   if (organisationWide) return { sql: privateNoticeSql, params: privateNoticeParams };
   const allowedTypes = Object.entries(ENTITY_CONFIGS)
     .filter(([, config]) => !config.permissions?.length || hasAnyPermission(user, config.permissions))

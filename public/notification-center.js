@@ -1,6 +1,7 @@
 (() => {
   'use strict';
-  const state={open:false,items:[],unread:null,page:1,pages:1,view:'all',inventoryAvailable:false,inventoryUnread:0,loading:false,error:'',moreError:'',notice:'',pending:new Set(),request:null,returnFocus:null};
+  const viewLabels={all:'All',inventory:'Production inventory',quotation_stock:'Quotation stock',payment_reminders:'Payment reminders'};
+  const state={open:false,items:[],unread:null,page:1,pages:1,view:'all',inventoryAvailable:false,automationViews:{},viewUnread:0,loading:false,error:'',moreError:'',notice:'',pending:new Set(),request:null,returnFocus:null};
   let panel,list,status,markAll,count,backdrop,viewControls,started=false,countRequest=null,countRevision=0;
   const teamState={open:false,profile:null,items:[],before:null,detail:null,view:'feed',error:'',busy:false,revision:0,trigger:null};
   let teamPanel,teamContent,teamCount,teamBackdrop,teamStatusRequest;
@@ -14,7 +15,7 @@
     accountEpoch+=1;accountIdentity=fingerprint();countRevision+=1;
     for(const controller of requests)controller.abort();requests.clear();
     notificationDialogClose?.();notificationDialogClose=null;
-    close('account-change');state.items=[];state.unread=null;state.page=1;state.pages=1;state.view='all';state.inventoryAvailable=false;state.inventoryUnread=0;state.loading=false;state.error='';state.moreError='';state.notice='';state.pending.clear();state.request=null;state.returnFocus=null;countRequest=null;render();badges();
+    close('account-change');state.items=[];state.unread=null;state.page=1;state.pages=1;state.view='all';state.inventoryAvailable=false;state.automationViews={};state.viewUnread=0;state.loading=false;state.error='';state.moreError='';state.notice='';state.pending.clear();state.request=null;state.returnFocus=null;countRequest=null;render();badges();
     closeTeam('account-change');
     Object.assign(teamState,{profile:null,items:[],before:null,detail:null,view:'feed',error:'',busy:false,revision:teamState.revision+1,trigger:null});
     teamStatusRequest=null;renderTeam();teamBadges();
@@ -50,12 +51,17 @@
     if(typeof value!=='string' || !value.startsWith('/') || value.startsWith('//') || /[\\\x00-\x20\x7f]/.test(value))return null;
     try{const url=new URL(value,location.origin),path=decodeURIComponent(url.pathname).toLowerCase(),view=String(url.searchParams.get('view') || '').toLowerCase();if(url.origin!==location.origin || /[\\\x00-\x20\x7f%]/.test(path) || /^\/(?:api\/(?:banking|finance|erp|high-risk-finance)|finance(?:[-/.]|$)|banking(?:[/.]|$)|erp(?:[/.]|$)|personal-finance|financial-years)/.test(path) || /^(?:finance|banking|erp|personal-finance|financial-years)(?:[-_]|$)/.test(view))return null;return url.pathname+url.search+url.hash;}catch{return null;}
   }
+  function viewAvailable(view) {
+    return view==='all' || (view==='inventory'?state.inventoryAvailable:state.automationViews[view]===true);
+  }
+  const currentViewParameter=()=>state.view==='all'?'':`view=${encodeURIComponent(state.view)}`;
+  const currentUnread=()=>state.view==='all'?state.unread:state.viewUnread;
   function badges() {
     document.querySelectorAll('#notificationBadge,#staffNotificationBadge,[data-notification-badge]').forEach(element=>{if(state.unread===null){element.hidden=true;return;}element.textContent=state.unread>99?'99+':String(state.unread);element.hidden=state.unread===0;element.classList.toggle('hidden-section',state.unread===0);});
     triggers().forEach(trigger=>{trigger.setAttribute('aria-expanded',String(state.open));trigger.setAttribute('aria-controls',panel?.id || '');trigger.setAttribute('aria-label',state.unread===null?'Open notifications':`Open notifications${state.unread?`, ${state.unread} unread`:''}`);});
     if(count)count.textContent=state.loading?'Loading…':state.unread===null?'':state.unread?`${state.unread} unread`:'All read';
-    if(markAll){const applicable=state.view==='inventory'?state.inventoryUnread>0:state.unread>0;markAll.hidden=!applicable;markAll.parentElement.hidden=!applicable;markAll.disabled=state.loading || state.pending.size>0;markAll.textContent=state.view==='inventory'?'Mark inventory read':'Mark all read';}
-    if(viewControls){viewControls.hidden=!state.inventoryAvailable;viewControls.querySelectorAll('[data-notification-view]').forEach(button=>{button.setAttribute('aria-pressed',String(button.dataset.notificationView===state.view));button.disabled=state.loading || state.pending.size>0;});}
+    if(markAll){const applicable=currentUnread()>0;markAll.hidden=!applicable;markAll.parentElement.hidden=!applicable;markAll.disabled=state.loading || state.pending.size>0;markAll.textContent=state.view==='all'?'Mark all read':state.view==='inventory'?'Mark inventory read':'Mark this group read';}
+    if(viewControls){viewControls.hidden=!Object.keys(viewLabels).some(view=>view!=='all' && viewAvailable(view));viewControls.querySelectorAll('[data-notification-view]').forEach(button=>{button.hidden=!viewAvailable(button.dataset.notificationView);button.setAttribute('aria-pressed',String(button.dataset.notificationView===state.view));button.disabled=state.loading || state.pending.size>0;});}
   }
   function age(value){const time=new Date(value);if(Number.isNaN(time.getTime()))return '';const minutes=Math.floor(Math.max(0,Date.now()-time.getTime())/60000);return minutes<1?'Now':minutes<60?`${minutes}m ago`:minutes<1440?`${Math.floor(minutes/60)}h ago`:time.toLocaleDateString('en-AU',{day:'numeric',month:'short'});}
   function statusMessage(message,retry=false) {
@@ -75,13 +81,16 @@
       const time=document.createElement('time');time.textContent=age(item.created_at);if(item.created_at)time.dateTime=String(item.created_at);
       content.append(title,message,time);button.append(dot,content);article.append(button);list.append(article);
     }
-    const message=state.error || state.moreError || state.notice || (state.loading?'Loading notifications…':!state.items.length?(state.view==='inventory'?'You have no inventory alerts.':'You have no notifications.'):'');statusMessage(message,Boolean(state.error || state.moreError));
+    const message=state.error || state.moreError || state.notice || (state.loading?'Loading notifications…':!state.items.length?(state.view==='inventory'?'You have no inventory alerts.':state.view==='all'?'You have no notifications.':'No notifications in this group.'):'');statusMessage(message,Boolean(state.error || state.moreError));
   }
   function acceptCount(value){if(Number.isSafeInteger(Number(value)) && Number(value)>=0)state.unread=Number(value);}
-  function acceptViews(data){if(typeof data.inventory_view_available==='boolean')state.inventoryAvailable=data.inventory_view_available;}
+  function acceptViews(data){
+    if(typeof data.inventory_view_available==='boolean')state.inventoryAvailable=data.inventory_view_available;
+    if(data.automation_views && typeof data.automation_views==='object')state.automationViews=data.automation_views;
+  }
   async function selectView(value) {
-    if(!['all','inventory'].includes(value) || value==='inventory' && !state.inventoryAvailable || state.loading || state.pending.size || value===state.view)return;
-    state.view=value;state.items=[];state.inventoryUnread=0;state.page=1;state.pages=1;state.error='';state.moreError='';state.notice='';await refresh();
+    if(!Object.hasOwn(viewLabels,value) || !viewAvailable(value) || state.loading || state.pending.size || value===state.view)return;
+    state.view=value;state.items=[];state.viewUnread=0;state.page=1;state.pages=1;state.error='';state.moreError='';state.notice='';await refresh();
   }
   async function refresh(more=false,afterWrite=false) {
     const epoch=checkAccount();
@@ -93,18 +102,19 @@
     state.request=(async()=>{
       try {
         let next=more?state.page+1:1;
-        let data=await api(`?page=${next}&limit=30${state.view==='inventory'?'&view=inventory':''}`);
+        const view=currentViewParameter();
+        let data=await api(`?page=${next}&limit=30${view?'&'+view:''}`);
         if(!sameAccount(epoch))return;
         acceptViews(data);
-        if(state.view==='inventory' && !state.inventoryAvailable){
-          state.view='all';state.items=[];state.inventoryUnread=0;state.page=1;state.pages=1;more=false;next=1;render();
+        if(!viewAvailable(state.view)){
+          state.view='all';state.items=[];state.viewUnread=0;state.page=1;state.pages=1;more=false;next=1;render();
           data=await api('?page=1&limit=30');
           if(!sameAccount(epoch))return;
           acceptViews(data);
         }
         if(!Array.isArray(data.notifications) || !Number.isSafeInteger(Number(data.unread)))throw new Error('Notification status is unavailable. Please retry.');
         state.items=more?[...new Map([...state.items,...data.notifications].map(item=>[String(item.id),item])).values()]:data.notifications;
-        state.page=Number(data.page || next);state.pages=Number(data.pages || 1);state.inventoryUnread=Number(data.inventory_unread || 0);acceptCount(data.unread);
+        state.page=Number(data.page || next);state.pages=Number(data.pages || 1);state.viewUnread=Number(data.view_unread ?? data.inventory_unread ?? 0);acceptCount(data.unread);
       }catch(error){if(!sameAccount(epoch))return;if(more)state.moreError=error.message;else state.error=error.message;}
       finally{if(sameAccount(epoch)){state.loading=false;state.request=null;render();}}
     })();
@@ -182,7 +192,7 @@
     const epoch=checkAccount();
     const key=String(id);if(state.loading || state.pending.size)return;state.pending.add(key);countRevision+=1;state.notice='';render();
     try {
-      const result=await api(`/${Number(id)}/open`,{method:'POST',body:'{}'});if(!sameAccount(epoch))return;acceptCount(result.unread);const item=state.items.find(row=>String(row.id)===key);if(item && !Number(item.is_read)){item.is_read=1;if(state.view==='inventory')state.inventoryUnread=Math.max(0,state.inventoryUnread-1);}render();
+      const result=await api(`/${Number(id)}/open`,{method:'POST',body:'{}'});if(!sameAccount(epoch))return;acceptCount(result.unread);const item=state.items.find(row=>String(row.id)===key);if(item && !Number(item.is_read)){item.is_read=1;if(state.view!=='all')state.viewUnread=Math.max(0,state.viewUnread-1);}render();
       if(result.target_status==='UNAVAILABLE'){state.notice=result.target_message || 'This item is no longer available.';render();return;}
       if(result.target_status==='AVAILABLE'){
         if(await openSpecific(result,id))return;if(!sameAccount(epoch))return;
@@ -192,8 +202,9 @@
   }
   async function allRead() {
     const epoch=checkAccount();
-    if(state.loading || state.pending.size || !(state.unread>0))return;state.pending.add('all');countRevision+=1;render();
-    try{const data=await api('/mark-all-read'+(state.view==='inventory'?'?view=inventory':''),{method:'POST',body:'{}'});if(!sameAccount(epoch))return;acceptCount(data.unread);state.error='';await refresh(false,true);}catch(error){if(sameAccount(epoch)){state.error=error.message;render();}}finally{if(sameAccount(epoch)){state.pending.delete('all');render();}}
+    if(state.loading || state.pending.size || !(currentUnread()>0))return;state.pending.add('all');countRevision+=1;render();
+    const view=currentViewParameter();
+    try{const data=await api('/mark-all-read'+(view?'?'+view:''),{method:'POST',body:'{}'});if(!sameAccount(epoch))return;acceptCount(data.unread);state.error='';await refresh(false,true);}catch(error){if(sameAccount(epoch)){state.error=error.message;render();}}finally{if(sameAccount(epoch)){state.pending.delete('all');render();}}
   }
 
   const teamApi=(path,options)=>requestJson('/api/ai-team'+path,options);
@@ -473,7 +484,7 @@
       const owner=checkAccount(),available=await api('/unread-count');
       if(!sameAccount(owner) || available.inventory_view_available!==true)return false;
       acceptCount(available.unread);acceptViews(available);
-      state.view='inventory';state.items=[];state.inventoryUnread=0;state.page=1;state.pages=1;
+      state.view='inventory';state.items=[];state.viewUnread=0;state.page=1;state.pages=1;
       await open(triggers().find(trigger=>!trigger.hidden && trigger.getClientRects().length));
       return sameAccount(owner) && state.open;
     }catch{return false;}
@@ -490,7 +501,7 @@
     panel.innerHTML='<header class="vv-notification-head"><div><h2 id="vvNotificationTitle">Notifications</h2><span data-notification-count></span></div><button type="button" data-notification-close aria-label="Close notifications"><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="m6 6 12 12M6 18 18 6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg></button></header><div class="vv-notification-scroll" tabindex="0" aria-label="Notification list"><ul data-notification-list></ul><div data-notification-status></div></div><footer class="vv-notification-foot"><button type="button" data-notification-read-all hidden>Mark all read</button></footer>';
     list=panel.querySelector('[data-notification-list]');status=panel.querySelector('[data-notification-status]');count=panel.querySelector('[data-notification-count]');markAll=panel.querySelector('[data-notification-read-all]');
     viewControls=document.createElement('nav');viewControls.className='vv-notification-views';viewControls.setAttribute('aria-label','Notification view');viewControls.hidden=true;
-    for(const [value,label]of [['all','All'],['inventory','Production inventory']]){const button=document.createElement('button');button.type='button';button.textContent=label;button.dataset.notificationView=value;button.addEventListener('click',()=>void selectView(value));viewControls.append(button);}
+    for(const [value,label]of Object.entries(viewLabels)){const button=document.createElement('button');button.type='button';button.textContent=label;button.dataset.notificationView=value;button.addEventListener('click',()=>void selectView(value));viewControls.append(button);}
     panel.querySelector('.vv-notification-head').insertAdjacentElement('afterend',viewControls);
     backdrop=document.createElement('div');backdrop.className='vv-notification-backdrop';backdrop.hidden=true;backdrop.setAttribute('aria-hidden','true');document.body.append(backdrop);document.body.append(panel);
     triggers().forEach(trigger=>{trigger.dataset.notificationToggle='';trigger.removeAttribute('onclick');});
