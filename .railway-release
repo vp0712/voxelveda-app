@@ -248,3 +248,5 @@ operations-automation-groups: Quotation stock and Payment reminders use separate
 operations-automation-quotation: New RFQs use exact finished-stock names, usable batches, and integer units. Unmapped requests receive a manual stock check notice. Retries deduplicate by RFQ and recipient.
 operations-automation-payments: The durable scheduler starts immediately and checks every 15 minutes. Each member receives up to one daily in-app reminder per source, based on recorded due dates and reconciled open balances.
 operations-automation-verification: Local application suite, normal authenticated routes against disposable MySQL, recipient isolation and revocation, startup worker, and no outbound messaging. Production verification follows marker deploy.
+
+operations-automation-build: Run the full build with automation disabled for synthetic fixtures. Keep the production runtime feature enabled for the two live groups.
