@@ -54,6 +54,10 @@ async function recordQuotationStockAutomation(db, { rfqId, material, quantity })
       dedupeKey: ['vv-operations-automation', 'quotation_stock', String(rfqId)]
     });
   }
+  const { queueAutomationWhatsApp } = require('./automationWhatsAppOutbox');
+  await queueAutomationWhatsApp(db, {
+    group: 'quotation_stock', type: notices[outcome].type, eventKey: String(rfqId)
+  });
 }
 
 module.exports = { recordQuotationStockAutomation };

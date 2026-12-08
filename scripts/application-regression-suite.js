@@ -55,6 +55,7 @@ const checks = [
   'wacrm-inbox-events-test.js',
   'owner-inventory-alerts-test.js',
   'quotation-stock-automation-test.js',
+  'automation-whatsapp-test.js',
   'notification-center-component-test.js',
   'attendance-qr-test.js',
   'attendance-gate-test.js',

@@ -31,6 +31,7 @@ const {startWorkflowSlaScheduler,stopWorkflowSlaScheduler}=require('./services/w
 const {startProcurementImportWorker,stopProcurementImportWorker}=require('./services/procurementImportService');
 const {startDeviceNoticeWorker,stopDeviceNoticeWorker}=require('./services/deviceNoticeService');
 const {startPaymentReminderAutomation,stopPaymentReminderAutomation}=require('./services/paymentReminderAutomation');
+const {ensureAutomationWhatsAppSchema,startAutomationWhatsApp,stopAutomationWhatsApp}=require('./services/automationWhatsAppOutbox');
 const {listAutomationRecipients,seedInitialAutomationRecipients}=require('./services/automationNoticeAccess');
 const { ensureSecuritySchema } = require('./services/securitySchema');
 const { ensureSecurityOperationsSchema } = require('./services/securityOperationsSchema');
@@ -95,6 +96,7 @@ async function initializeCriticalSchemas() {
   for(const [module,method] of [['invoice','ensureInvoiceColumns'],['customer','ensureCustomerTable'],['stock','ensureStockTable'],['material','ensureMaterialTable'],['supplier','ensureSupplierTables'],['meeting','ensureMeetingTable'],['task','ensureTaskTables'],['roster','ensureRosterTable'],['attendance','ensureAttendanceTables'],['expense','ensureExpenseTables'],['compliance','ensureComplianceTables'],['dashboard','ensureDashboardTables']])await require('./controllers/'+module+'Controller')[method]();
   await require('./services/documentDeliveryService').ensureDocumentDeliverySchema();
   await require('./services/weeklyTimesheetDeliverySchema').ensureWeeklyTimesheetDeliverySchema();
+  await ensureAutomationWhatsAppSchema();
   const restored=await require('./services/originalSchemaInventory').inspectOriginalSchema(pool);
   if(!restored.compatible)throw Object.assign(new Error('Original application schema is incompatible; records were preserved.'),{code:'ORIGINAL_SCHEMA_INCOMPATIBLE',details:{missingTables:restored.missingTables,missingColumns:restored.missingColumns}});
   console.log(`Original schema verified: ${restored.originalTableCount} original base tables compatible; historical IDs, records and keys preserved.`);
@@ -238,6 +240,7 @@ async function initializeWorkers() {
   const importStarted=startProcurementImportWorker();
   const noticesStarted=startDeviceNoticeWorker();
   let paymentRemindersStarted = false;
+  let whatsAppAlertsStarted = false;
   if (process.env.VV_OPERATIONS_AUTOMATION_ENABLED === 'true') {
     try {
       await seedInitialAutomationRecipients(pool);
@@ -251,6 +254,10 @@ async function initializeWorkers() {
     }
     paymentRemindersStarted = startPaymentReminderAutomation();
     if (paymentRemindersStarted) console.log('Operations automation started: quotation stock checks and in-app payment reminders.');
+    whatsAppAlertsStarted = startAutomationWhatsApp();
+    if (process.env.VV_OPERATIONS_WHATSAPP_ENABLED === 'true' && !whatsAppAlertsStarted) {
+      addWarning('Operations WhatsApp alerts are enabled but the sender or group configuration is incomplete.');
+    }
   }
   setCriticalService('timesheet_review_notice_worker',CONTROL_STATES.DEGRADED,'Waiting for the first database run');
   const timesheetNoticesStarted=startTimesheetReviewNoticeWorker(healthy => {
@@ -259,7 +266,7 @@ async function initializeWorkers() {
   });
   setCriticalService('procurement_import_worker',importStarted?CONTROL_STATES.OPERATIONAL:CONTROL_STATES.DEGRADED,
     'Durable source extraction registered with bounded parsers and fenced per-file leases; no automatic business-record confirmation');
-  const started = [emailStarted,weeklyStarted,workflowStarted,importStarted,noticesStarted,timesheetNoticesStarted,paymentRemindersStarted].filter(Boolean).length;
+  const started = [emailStarted,weeklyStarted,workflowStarted,importStarted,noticesStarted,timesheetNoticesStarted,paymentRemindersStarted,whatsAppAlertsStarted].filter(Boolean).length;
   setCriticalService('weekly_timesheet_worker',weeklyStarted?CONTROL_STATES.OPERATIONAL:CONTROL_STATES.DEGRADED,
     `Worked-only weekly timesheet email job ${weeklyStarted?'registered and scheduled':'disabled'}; registered recipient; ${weeklySchedule.timezone}; next due ${weeklySchedule.next_due_utc || 'none'}`);
   console.log('Weekly timesheet runtime configuration',JSON.stringify(weeklySchedule));
@@ -364,6 +371,7 @@ async function bootstrap() {
     await stopProcurementImportWorker();
     await stopDeviceNoticeWorker();
     await stopPaymentReminderAutomation();
+    await stopAutomationWhatsApp();
     await getRateLimitService().close().catch(() => {});
     await pool.end().catch(() => {});
     const migrationContext = error?.details?.migration_id
@@ -385,6 +393,7 @@ async function shutdown(signal = 'shutdown', exitCode = 0) {
   await stopProcurementImportWorker();
   await stopDeviceNoticeWorker();
   await stopPaymentReminderAutomation();
+  await stopAutomationWhatsApp();
   await getRateLimitService().close().catch(() => {});
   if (server?.listening) await new Promise((resolve) => server.close(resolve));
   await pool.end().catch(() => {});

@@ -103,6 +103,7 @@ async function testStartup() {
     dependencies['./services/procurementImportService']={startProcurementImportWorker:()=>{calls.push('import.start');return true},stopProcurementImportWorker:()=>calls.push('import.stop')};
     dependencies['./services/deviceNoticeService']={startDeviceNoticeWorker:()=>false,stopDeviceNoticeWorker:async()=>{}};
     dependencies['./services/paymentReminderAutomation']={startPaymentReminderAutomation:()=>false,stopPaymentReminderAutomation:async()=>{}};
+    dependencies['./services/automationWhatsAppOutbox']={ensureAutomationWhatsAppSchema:async()=>{},startAutomationWhatsApp:()=>false,stopAutomationWhatsApp:()=>{}};
     dependencies['./services/automationNoticeAccess']={seedInitialAutomationRecipients:async()=>[]};
     dependencies['./services/timesheetReviewNoticeService']={startTimesheetReviewNoticeWorker:reportHealth=>{calls.push('timesheet.notices.start');reportHealth(true);return true},stopTimesheetReviewNoticeWorker:async()=>calls.push('timesheet.notices.stop')};
     dependencies['./services/releasePdfVerificationService']={queueAuthorisedReleasePdf:async()=>({enabled:false})};
