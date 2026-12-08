@@ -102,6 +102,8 @@ async function testStartup() {
     dependencies['./services/workflowEscalationService']={startWorkflowSlaScheduler:()=>{calls.push('workflow.start');return false},stopWorkflowSlaScheduler:()=>calls.push('workflow.stop')};
     dependencies['./services/procurementImportService']={startProcurementImportWorker:()=>{calls.push('import.start');return true},stopProcurementImportWorker:()=>calls.push('import.stop')};
     dependencies['./services/deviceNoticeService']={startDeviceNoticeWorker:()=>false,stopDeviceNoticeWorker:async()=>{}};
+    dependencies['./services/paymentReminderAutomation']={startPaymentReminderAutomation:()=>false,stopPaymentReminderAutomation:async()=>{}};
+    dependencies['./services/automationNoticeAccess']={seedInitialAutomationRecipients:async()=>[]};
     dependencies['./services/timesheetReviewNoticeService']={startTimesheetReviewNoticeWorker:reportHealth=>{calls.push('timesheet.notices.start');reportHealth(true);return true},stopTimesheetReviewNoticeWorker:async()=>calls.push('timesheet.notices.stop')};
     dependencies['./services/releasePdfVerificationService']={queueAuthorisedReleasePdf:async()=>({enabled:false})};
     dependencies['./services/releaseResendVerificationService']={queueAuthorisedResendVerification:async()=>({enabled:false})};

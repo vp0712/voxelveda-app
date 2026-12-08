@@ -11,6 +11,7 @@ const {
 
 const router = express.Router();
 const categories = require('../services/checkoutSummaryService');
+const automationGroups = require('../controllers/automationGroupsController');
 const categoryFields = ['request_id','expected_revision','name','site_id','role_scope','active','reason'];
 function categoryHandler(method) {
   return async (req,res) => {
@@ -21,6 +22,11 @@ function categoryHandler(method) {
 router.get('/work-categories', authMiddleware, requireAnyPermission('MANAGE_USERS'), categoryHandler('listCategories'));
 router.post('/work-categories', authMiddleware, requireAnyPermission('MANAGE_USERS'), requireStepUp('CHANGE_SYSTEM_SETTINGS'), bodyContract(categoryFields,{required:['request_id','name','reason']}), categoryHandler('saveCategory'));
 router.post('/work-categories/:id', authMiddleware, requireAnyPermission('MANAGE_USERS'), requireStepUp('CHANGE_SYSTEM_SETTINGS'), bodyContract(categoryFields,{required:['request_id','expected_revision','name','reason']}), categoryHandler('saveCategory'));
+
+const groupFields = ['member_ids', 'expected_member_ids', 'reason'];
+router.get('/automation-groups', authMiddleware, automationGroups.requireGroupManager, automationGroups.list);
+router.post('/automation-groups/:group', authMiddleware, automationGroups.requireGroupManager,
+  requireStepUp('CHANGE_SYSTEM_SETTINGS'), bodyContract(groupFields, { required: groupFields }), automationGroups.update);
 
 router.get('/', authMiddleware, requireAnyPermission('MANAGE_USERS'), getSettings);
 router.post('/', authMiddleware, requireAnyPermission('MANAGE_USERS'), requireStepUp('CHANGE_SYSTEM_SETTINGS'), bodyContract(ALLOWED_SETTINGS), updateSettings);

@@ -5,6 +5,7 @@ const { logAudit } = require('../services/auditService');
 const { hasPermission } = require('../services/authorizationService');
 const { ensureRfqSchema } = require('../services/rfqSchema');
 const { customerScope, customerScoped } = require('../services/customerRecordScope');
+const { recordQuotationStockAutomation } = require('../services/quotationStockAutomation');
 
 const STATUSES = new Set(['pending', 'approved', 'quoted', 'rejected', 'closed']);
 class RfqError extends Error {
@@ -102,6 +103,7 @@ exports.createRFQ = async (req, res) => {
       }
       const [insert] = await db.query(`INSERT INTO rfqs (customer_name, email, phone, material, quantity, application, status, request_key, request_hash) VALUES (?, ?, ?, ?, ?, ?, 'pending', ?, ?)`, [...Object.values(data), identity.key, identity.key ? identity.hash : null]);
       await audit(db, req, 'RFQ_CREATED', insert.insertId, null, { ...data, status: 'pending' });
+      await recordQuotationStockAutomation(db, { rfqId: insert.insertId, material: data.material, quantity: data.quantity });
       return { rfq_id: insert.insertId, duplicate: false };
     });
     return res.status(result.duplicate ? 200 : 201).json({ message: result.duplicate ? 'The existing RFQ was returned safely' : 'RFQ created successfully', ...result });

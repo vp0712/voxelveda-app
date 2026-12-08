@@ -1408,6 +1408,14 @@
 
         <div class="settings-grid">
           <div class="card"><h3>Attendance work categories</h3><p>Configure the optional work categories staff can select after checkout. Historical summaries keep their recorded labels.</p><button type="button" class="secondary-btn" onclick="openWorkCategorySettings()">Manage work categories</button></div>
+          <div class="card hidden-section" data-permission="MANAGE_ROLES">
+            <h3>Automation alert groups</h3>
+            <p>Choose which authorised staff receive quotation stock alerts and payment reminders in the Hub.</p>
+            <div class="vv-action-toolbar">
+              <button type="button" class="secondary-btn" data-automation-group="quotation_stock">Quotation stock group</button>
+              <button type="button" class="secondary-btn" data-automation-group="payment_reminders">Payment reminders group</button>
+            </div>
+          </div>
           <div class="card">
             <h3>Company & Invoice Data</h3>
             <div class="form-grid" data-native-dirty-scope="company-settings">
@@ -1542,6 +1550,7 @@
 <script src="/attendance-live-clock.js"></script>
 <script src="/attendance-display-admin.js"></script>
 <script src="/work-categories-admin.js"></script>
+<script src="/automation-groups-admin.js"></script>
 <script src="/admin-dashboard.js?v=attendance-punch-gps"></script>
 <script src="/invoice-register.js" defer></script>
   <script src="/profile-avatar.js?v=20261013-staff-mobile"></script>

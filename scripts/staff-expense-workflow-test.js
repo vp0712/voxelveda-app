@@ -129,7 +129,8 @@ function fixture(type) {
     const notifications=load('services/notificationService.js',{
       'node:crypto':crypto,'./notificationSchema':{ensureNotificationSchema:async()=>{}},
       './applicationRetirement':require('../services/applicationRetirement'),'./authorizationService':auth,
-      './ownerInventoryAlerts':require('../services/ownerInventoryAlerts')
+      './ownerInventoryAlerts':require('../services/ownerInventoryAlerts'),
+      './automationNoticeAccess':require('../services/automationNoticeAccess')
     });
     const actionService=load('services/attendanceActionService.js',{
       '../config/db':db,'./attendanceMobileSchema':{ensureAttendanceMobileSchema:async()=>{}},'./attendanceLocationService':{locationRequired:()=>false,recordPunchLocation:require('../services/attendanceLocationService').recordPunchLocation},

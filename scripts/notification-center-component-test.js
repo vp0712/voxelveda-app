@@ -185,4 +185,36 @@ async function inventoryPushPrivacy() {
   vm.runInNewContext(fs.readFileSync(path.join(root,'public/native-device-push.js'),'utf8'),{window:androidWindow,location:{origin:'https://app.voxelveda.com'},setTimeout,clearTimeout});
   assert.deepEqual(Array.from((await androidWindow.VVNativeDevicePush.info()).foregroundSystemNoticeKinds),[],'The iOS-only capability cannot suppress Android foreground cards.');
 }
-(async()=>{await accountSwitch();await profilePreferences();await navigationClearsNotifications();await aiTeamFeed();await inventoryView();await inventoryPushPrivacy();console.log('PASS notification isolation, navigation cleanup, read/poll serialization, preferences and both AI Team bell anchors; eligible Production inventory filter, scoped marking, global unread, denied-account privacy, sanitized WebPush and native cold/warm inventory taps.');})().catch(error=>{console.error(error.stack);process.exitCode=1;});
+async function automationViews() {
+  const f=fixture();
+  f.start();
+  const membership={quotation_stock:true,payment_reminders:false};
+  f.next('/api/notifications/unread-count').resolve({unread:2,automation_views:membership});
+  f.next('/api/ai-team/status').resolve({eligible:false});
+  await flush();
+  const button=view=>f.panel.querySelector(`[data-notification-view="${view}"]`);
+  assert.equal(button('quotation_stock').hidden,false);
+  assert.equal(button('payment_reminders').hidden,true);
+  const opening=f.window.VoxelNotificationCenter.open(f.bell);
+  f.next('/api/notifications?page=1&limit=30').resolve({...listing(801,'Other work',2),automation_views:membership});
+  await opening;
+  button('quotation_stock').dispatchEvent(new Event('click'));
+  f.next('/api/notifications?page=1&limit=30&view=quotation_stock').resolve({...listing(802,'Quotation stock shortage',2),view_unread:1,automation_views:membership});
+  await flush();
+  assert.match(f.panel.textContent,/Quotation stock shortage/);
+  assert.doesNotMatch(f.panel.textContent,/Other work/);
+  f.panel.querySelector('[data-notification-read-all]').dispatchEvent(new Event('click'));
+  f.next('/api/notifications/mark-all-read?view=quotation_stock').resolve({unread:1});
+  await flush();
+  f.next('/api/notifications?page=1&limit=30&view=quotation_stock').resolve({notifications:[],unread:1,view_unread:0,automation_views:{quotation_stock:false,payment_reminders:true}});
+  await flush();
+  f.next('/api/notifications?page=1&limit=30').resolve({...listing(803,'Payment work'),automation_views:{quotation_stock:false,payment_reminders:true}});
+  await flush();
+  assert.equal(button('quotation_stock').hidden,true);
+  assert.equal(button('payment_reminders').hidden,false);
+  assert.match(f.panel.textContent,/Payment work/);
+  assert.doesNotMatch(f.panel.textContent,/Quotation stock shortage/);
+  for(const row of f.requests)if(!row.done)row.resolve({unread:0});
+  await flush();
+}
+(async()=>{await accountSwitch();await profilePreferences();await navigationClearsNotifications();await aiTeamFeed();await inventoryView();await inventoryPushPrivacy();await automationViews();console.log('PASS notification isolation, navigation cleanup, read/poll serialization, preferences and both AI Team bell anchors; inventory filters and sanitized push; separate automation group filters, scoped marking and access removal.');})().catch(error=>{console.error(error.stack);process.exitCode=1;});

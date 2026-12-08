@@ -38,6 +38,7 @@ async function applyInvoiceSchema() {
       gst_rate DECIMAL(5,2) NOT NULL DEFAULT 10,
       total DECIMAL(12,2) NOT NULL DEFAULT 0,
       status VARCHAR(40) NOT NULL DEFAULT 'draft',
+      due_date DATE NULL,
       deleted TINYINT(1) NOT NULL DEFAULT 0,
       created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
       updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
@@ -100,6 +101,7 @@ async function applyInvoiceSchema() {
   await pool.query(`ALTER TABLE invoices ADD COLUMN deleted TINYINT(1) NOT NULL DEFAULT 0`).catch(invoiceColumnError);
   await pool.query(`ALTER TABLE invoices ADD COLUMN created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP`).catch(invoiceColumnError);
   await pool.query(`ALTER TABLE invoices ADD COLUMN updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP`).catch(invoiceColumnError);
+  await addInvoiceColumn('ALTER TABLE invoices ADD COLUMN due_date DATE NULL');
 
   await pool.query(`ALTER TABLE invoice_items ADD COLUMN product_name VARCHAR(255) NULL`).catch(invoiceColumnError);
   await pool.query(`ALTER TABLE invoice_items ADD COLUMN qty DECIMAL(12,3) NULL`).catch(invoiceColumnError);
@@ -300,6 +302,11 @@ function validDecimal(value, decimals, max, allowZero=true) {
 }
 function cleanInvoiceInput(body,editing=false) {
   const errors={},name=String(body.customer_name || '').trim(),email=String(body.customer_email || '').trim(),rate=Number(body.gst_rate ?? 10);
+  const rawDueDate = body.due_date;
+  const dueDate = typeof rawDueDate === 'string' ? dateOnly(rawDueDate) : '';
+  if (rawDueDate != null && rawDueDate !== '' && (!/^[1-9]\d{3}-\d{2}-\d{2}$/.test(rawDueDate) || dueDate !== rawDueDate)) {
+    errors.due_date = 'Enter a valid payment due date.';
+  }
   if(!name || name.length>180)errors.customer_name='Enter a customer name of up to 180 characters.';
   if(email.length>180 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))errors.customer_email='Enter a valid customer email address of up to 180 characters.';
   if(body.gst_rate===null || body.gst_rate==='' || !validDecimal(rate,2,100))errors.gst_rate='Enter a GST rate from 0 to 100 with at most two decimal places.';
@@ -317,7 +324,7 @@ function cleanInvoiceInput(body,editing=false) {
   const subtotal=items.every(item=>Number.isFinite(item.amount))?Number(centsMoney.add(...items.map(item=>item.amount))):NaN,gst=Number.isFinite(subtotal)&&validDecimal(rate,2,100)?Number(centsMoney.percentageOf(subtotal,rate)):NaN,total=Number.isFinite(subtotal)&&Number.isFinite(gst)?Number(centsMoney.add(subtotal,gst)):NaN;
   if(!Number.isFinite(total)||total>9999999999.99)errors.total='Invoice total exceeds the supported amount.';
   if(Object.keys(errors).length)throw Object.assign(new Error('Check the invoice fields.'),{status:422,errors});
-  return {name,email,rate,items,subtotal,total};
+  return {name,email,rate,items,subtotal,total,...(rawDueDate === undefined ? {} : {dueDate: dueDate || null})};
 }
 function requestIdentity(req,scope,payload) {
   const source=JSON.stringify(payload),payloadHash=createHash('sha256').update(source).digest('hex');
@@ -344,10 +351,11 @@ exports.createManualInvoice=async(req,res)=>{
     }
     const reference=`INV-${Date.now()}-${randomUUID().slice(0,6).toUpperCase()}`;
     const first=clean.items[0];
-    const [insert]=await conn.query(`INSERT INTO invoices(invoice_no,rfq_id,customer_name,customer_email,description,quantity,unit_price,gst_rate,total,status,request_key,request_payload_sha256) VALUES(?,NULL,?,?,?,?,?,?,?,'draft',?,?)`,[reference,clean.name,clean.email,first.description,first.quantity,first.unitPrice,clean.rate,clean.total,identity.requestKey,identity.payloadHash]);
+    const hasDueDate = clean.dueDate !== undefined;
+    const [insert]=await conn.query(`INSERT INTO invoices(invoice_no,rfq_id,customer_name,customer_email,description,quantity,unit_price,gst_rate,total,status,request_key,request_payload_sha256${hasDueDate?',due_date':''}) VALUES(?,NULL,?,?,?,?,?,?,?,'draft',?,?${hasDueDate?',?':''})`,[reference,clean.name,clean.email,first.description,first.quantity,first.unitPrice,clean.rate,clean.total,identity.requestKey,identity.payloadHash,...(hasDueDate?[clean.dueDate]:[])]);
     await writeInvoiceItems(conn,insert.insertId,clean.items);
     await rememberManualInvoiceCustomer(conn,{customerName:clean.name,customerEmail:clean.email,userId:req.user?.id});
-    await logInvoiceActivity(insert.insertId,'created',JSON.stringify({customer:clean.name,item_count:clean.items.length,total:clean.total,gst_rate:clean.rate}),req.user?.id,conn);
+    await logInvoiceActivity(insert.insertId,'created',JSON.stringify({customer:clean.name,item_count:clean.items.length,total:clean.total,gst_rate:clean.rate,due_date:clean.dueDate}),req.user?.id,conn);
     await conn.commit();return res.status(201).json({message:'Manual invoice saved.',invoice_id:insert.insertId,invoice_no:reference,total:clean.total,existing:false});
   }catch(error){if(conn)await conn.rollback();return invoiceError(res,error);}finally{if(conn)conn.release();}
 };
@@ -664,14 +672,15 @@ exports.editInvoice=async(req,res)=>{
   await conn.query("UPDATE email_queue SET status='CANCELLED',last_error='Invoice revised before document delivery. Generate the revised document before sending.' WHERE related_module='invoices' AND related_record_id=? AND status IN ('PENDING','RETRY','FAILED')",[String(id)]);
   const [oldItems]=await conn.query('SELECT * FROM invoice_items WHERE invoice_id=? AND IFNULL(deleted,0)=0 ORDER BY id',[id]);
   const first=clean.items[0],status=before.status==='approved'?'draft':before.status;
-  await conn.query('UPDATE invoices SET invoice_no=?,customer_name=?,customer_email=?,description=?,quantity=?,unit_price=?,gst_rate=?,total=?,status=?,document_revision=document_revision+1 WHERE id=?',[reference,clean.name,clean.email,first.description,first.quantity,first.unitPrice,clean.rate,clean.total,status,id]);
+  const hasDueDate = clean.dueDate !== undefined;
+  await conn.query(`UPDATE invoices SET invoice_no=?,customer_name=?,customer_email=?,description=?,quantity=?,unit_price=?,gst_rate=?,total=?,status=?,document_revision=document_revision+1${hasDueDate?',due_date=?':''} WHERE id=?`,[reference,clean.name,clean.email,first.description,first.quantity,first.unitPrice,clean.rate,clean.total,status,...(hasDueDate?[clean.dueDate]:[]),id]);
   for(let index=0;index<clean.items.length;index++){
     const item=clean.items[index],previous=oldItems[index];
     if(previous)await conn.query('UPDATE invoice_items SET description=?,quantity=?,unit_price=?,amount=?,qty=NULL,total=NULL,deleted=0 WHERE id=? AND invoice_id=?',[item.description,item.quantity,item.unitPrice,item.amount,previous.id,id]);
     else await writeInvoiceItems(conn,id,[item]);
   }
   for(const previous of oldItems.slice(clean.items.length))await conn.query('UPDATE invoice_items SET deleted=1 WHERE id=? AND invoice_id=?',[previous.id,id]);
-  await logInvoiceActivity(id,'edited',JSON.stringify({before:{reference:before.invoice_no,customer:before.customer_name,email:before.customer_email,gst_rate:before.gst_rate,total:before.total,status:before.status,items:oldItems},after:{reference,customer:clean.name,email:clean.email,gst_rate:clean.rate,total:clean.total,status,items:clean.items}}),req.user?.id,conn);
+  await logInvoiceActivity(id,'edited',JSON.stringify({before:{reference:before.invoice_no,customer:before.customer_name,email:before.customer_email,gst_rate:before.gst_rate,total:before.total,status:before.status,due_date:before.due_date,items:oldItems},after:{reference,customer:clean.name,email:clean.email,gst_rate:clean.rate,total:clean.total,status,due_date:hasDueDate?clean.dueDate:before.due_date,items:clean.items}}),req.user?.id,conn);
   await conn.commit();return res.json({message:before.status==='approved'?'Invoice updated; reapproval is required.':'Invoice updated.',total:clean.total,status});
  }catch(error){if(conn)await conn.rollback();return invoiceError(res,error);}finally{if(conn)conn.release();}
 };

@@ -13,15 +13,15 @@ async function query(sql,values=[]){
  if(q.startsWith('SELECT id,amount,voided_at FROM invoice_payments'))return [[...state.payments.filter(row=>row.invoice_id===values[0]&&row.request_key===values[1]).map(copy)]];
  if(q.startsWith('SELECT id FROM invoices WHERE invoice_no='))return [[...state.invoices.filter(row=>row.invoice_no===values[0]&&row.id!==values[1]&&!row.deleted).map(copy)]];
  if(q.startsWith('INSERT INTO invoices(')){
-  const [reference,name,email,description,quantity,unit_price,gst_rate,total,request_key,request_payload_sha256]=values;
+  const [reference,name,email,description,quantity,unit_price,gst_rate,total,request_key,request_payload_sha256,due_date]=values;
   if(state.invoices.some(row=>row.request_key===request_key))throw Object.assign(new Error('Duplicate request.'),{code:'ER_DUP_ENTRY'});
-  const id=state.sequence++;state.invoices.push({id,invoice_no:reference,customer_name:name,customer_email:email,description,quantity,unit_price,gst_rate,total,request_key,request_payload_sha256,status:'draft',deleted:0,created_at:'2026-10-11'});return [{insertId:id,affectedRows:1}];
+  const id=state.sequence++;state.invoices.push({id,invoice_no:reference,customer_name:name,customer_email:email,description,quantity,unit_price,gst_rate,total,request_key,request_payload_sha256,due_date:due_date??null,status:'draft',deleted:0,created_at:'2026-10-11'});return [{insertId:id,affectedRows:1}];
  }
  if(q.startsWith('INSERT INTO invoice_items(')){const [invoice_id,description,quantity,unit_price,amount]=values;const id=state.sequence++;state.items.push({id,invoice_id,description,quantity,unit_price,amount,deleted:0});return [{insertId:id}];}
  if(q.startsWith('SELECT * FROM invoice_items WHERE invoice_id='))return [[...state.items.filter(row=>row.invoice_id===values[0]&&!row.deleted).map(copy)]];
  if(q.startsWith('UPDATE invoice_items SET description=')){const row=state.items.find(row=>row.id===values[4]);Object.assign(row,{description:values[0],quantity:values[1],unit_price:values[2],amount:values[3],deleted:0});return [{affectedRows:1}];}
  if(q.startsWith('UPDATE invoice_items SET deleted=')){state.items.find(row=>row.id===values[0]).deleted=1;return [{affectedRows:1}];}
- if(q.startsWith('UPDATE invoices SET invoice_no=')){const row=state.invoices.find(row=>row.id===values[9]);Object.assign(row,{invoice_no:values[0],customer_name:values[1],customer_email:values[2],description:values[3],quantity:values[4],unit_price:values[5],gst_rate:values[6],total:values[7],status:values[8],document_revision:Number(row.document_revision || 1)+1});return [{affectedRows:1}];}
+ if(q.startsWith('UPDATE invoices SET invoice_no=')){const row=state.invoices.find(row=>row.id===values.at(-1));Object.assign(row,{invoice_no:values[0],customer_name:values[1],customer_email:values[2],description:values[3],quantity:values[4],unit_price:values[5],gst_rate:values[6],total:values[7],status:values[8],document_revision:Number(row.document_revision || 1)+1});if(q.includes('due_date=?'))row.due_date=values[9];return [{affectedRows:1}];}
  if(q.startsWith('UPDATE invoices SET status=?')){state.invoices.find(row=>row.id===values[1]).status=values[0];return [{affectedRows:1}];}
  if(q.startsWith("UPDATE invoices SET status='approved'")){state.invoices.find(row=>row.id===values[0]).status='approved';return [{affectedRows:1}];}
  if(q.startsWith('UPDATE invoices SET deleted=')){state.invoices.find(row=>row.id===values[1]).deleted=values[0];return [{affectedRows:1}];}
@@ -65,7 +65,14 @@ async function main(){
  const voided=await call('deleteInvoicePayment',{invoice_id:id,payment_id:payment.body.payment_id});assert.equal(voided.body.status,'approved');assert.equal(state.payments.length,2);assert.equal(state.payments[0].voided_by,9);assert.ok(state.payments[0].voided_at);
  assert.equal((await receipt(id,'fixture-payment')).body.voided,true);
  await call('deleteInvoice',{invoice_id:id});assert.equal(state.invoices[0].deleted,1);assert.equal(state.items.length,2);await call('restoreInvoice',{invoice_id:id});assert.equal(state.invoices[0].deleted,0);
+ const invalidDue=await call('createManualInvoice',{...body,due_date:'2026-02-30'},'invalid-due');assert.equal(invalidDue.statusCode,422);assert.ok(invalidDue.body.errors.due_date);
+ const dated=await call('createManualInvoice',{...body,due_date:'2026-12-10'},'dated-invoice');assert.equal(dated.statusCode,201);
+ const datedInvoice=state.invoices.find(row=>row.id===dated.body.invoice_id);assert.equal(datedInvoice.due_date,'2026-12-10');
+ const datedEdit={...body,invoice_id:datedInvoice.id,invoice_no:datedInvoice.invoice_no};
+ assert.equal((await call('editInvoice',datedEdit)).statusCode,200);assert.equal(datedInvoice.due_date,'2026-12-10');
+ assert.equal((await call('editInvoice',{...datedEdit,due_date:'2026-12-12'})).statusCode,200);assert.equal(datedInvoice.due_date,'2026-12-12');
+ assert.equal((await call('editInvoice',{...datedEdit,due_date:null})).statusCode,200);assert.equal(datedInvoice.due_date,null);
  assert.ok(rollbackCount>0);assert.ok(state.audit.every(row=>row.created_by===9));
- console.log('Invoice regression tests passed: field validation; durable idempotent manual creation; reused-key conflict; full rollback on audit failure; approval authority transitions; approved edit reapproval; stable item IDs and archived removed lines; atomic payments and duplicate prevention; overpayment rejection; historical payment void; invoice archive/restore.');
+ console.log('Invoice regression tests passed: due-date save, preservation, clearing and validation; durable idempotent manual creation; reused-key conflict; full rollback on audit failure; approval authority transitions; approved edit reapproval; stable item IDs and archived removed lines; atomic payments and duplicate prevention; overpayment rejection; historical payment void; invoice archive/restore.');
 }
 main().catch(error=>{console.error(error);process.exitCode=1;});
