@@ -11,6 +11,8 @@ const { paymentSql: expensePaymentSql } = require('./expensePaymentDomain');
 
 const GROUP = 'payment_reminders';
 const enabled = (env = process.env) => env.VV_OPERATIONS_AUTOMATION_ENABLED === 'true';
+const CUSTOMER_DUE = 'automation_customer_payment_due';
+const SUPPLIER_DUE = 'automation_supplier_payment_due';
 
 async function customerDueCount(db, date) {
   const payment = invoicePaymentSql();
@@ -38,8 +40,17 @@ async function supplierDueCount(db, date) {
   return Number(row.due_count);
 }
 
+async function hasCurrentPaymentReminder(db, type, now = new Date(), env = process.env) {
+  const date = DateTime.fromJSDate(now, { zone: companyTimezone(env) }).toISODate();
+  if (!date) throw new Error('Payment reminder date is unavailable.');
+  if (type === CUSTOMER_DUE) return await customerDueCount(db, date) > 0;
+  if (type === SUPPLIER_DUE) return await supplierDueCount(db, date) > 0;
+  return false;
+}
+
 async function processPaymentReminders({ db = pool, now = new Date(), env = process.env,
-  recipientsFor = listAutomationRecipients, write = createNotification } = {}) {
+  recipientsFor = listAutomationRecipients, write = createNotification,
+  queueWhatsApp = require('./automationWhatsAppOutbox').queueAutomationWhatsApp } = {}) {
   if (!enabled(env)) return { processed: 0, customer_due: 0, supplier_due: 0 };
   const local = DateTime.fromJSDate(now, { zone: companyTimezone(env) });
   if (!local.isValid) throw new Error('Payment reminder date is unavailable.');
@@ -51,9 +62,9 @@ async function processPaymentReminders({ db = pool, now = new Date(), env = proc
     if (!recipients.length) return { processed: 0, customer_due: 0, supplier_due: 0 };
     const [customerDue, supplierDue] = await Promise.all([customerDueCount(db, date), supplierDueCount(db, date)]);
     const sources = [
-      { type: 'automation_customer_payment_due', module: 'INVOICE', title: 'Customer payments due',
+      { type: CUSTOMER_DUE, module: 'INVOICE', title: 'Customer payments due',
         count: customerDue, singular: 'customer invoice has', plural: 'customer invoices have', action: '/invoices' },
-      { type: 'automation_supplier_payment_due', module: 'EXPENSE', title: 'Supplier payments due',
+      { type: SUPPLIER_DUE, module: 'EXPENSE', title: 'Supplier payments due',
         count: supplierDue, singular: 'supplier bill has', plural: 'supplier bills have', action: '/expenses' }
     ];
     let processed = 0;
@@ -66,6 +77,7 @@ async function processPaymentReminders({ db = pool, now = new Date(), env = proc
           dedupeKey: [GROUP, source.type, date] });
         processed++;
       }
+      await queueWhatsApp(db, { group: GROUP, type: source.type, eventKey: date, expiresAt }, env);
     }
     return { processed, customer_due: customerDue, supplier_due: supplierDue };
   } catch (error) {
@@ -84,6 +96,7 @@ const scheduler = backgroundJobService.createScheduler({ jobKey: GROUP,
 
 module.exports = {
   processPaymentReminders,
+  hasCurrentPaymentReminder,
   startPaymentReminderAutomation: () => scheduler.start(),
   stopPaymentReminderAutomation: () => scheduler.stop(),
   runPaymentReminderAutomation: () => scheduler.run({ trigger: 'MANUAL' })

@@ -6,6 +6,7 @@ const originalLoad = Module._load;
 const previousSwitch = process.env.VV_OPERATIONS_AUTOMATION_ENABLED;
 const records = new Map();
 const notices = [];
+const groupAlerts = [];
 const stockQueries = [];
 const groupReads = [];
 let members = [7, 11];
@@ -13,15 +14,19 @@ let stock;
 let snapshot;
 let nextId = 1;
 let failDeliveryFor;
+let failGroupAlert = false;
 
 const db = {
   async getConnection() { return db; },
-  async beginTransaction() { snapshot = { records: new Map(records), notices: notices.length }; },
+  async beginTransaction() {
+    snapshot = { records: new Map(records), notices: notices.length, groupAlerts: groupAlerts.length };
+  },
   async commit() { snapshot = null; },
   async rollback() {
     records.clear();
     for (const [key, row] of snapshot.records) records.set(key, row);
     notices.length = snapshot.notices;
+    groupAlerts.length = snapshot.groupAlerts;
     snapshot = null;
   },
   release() {},
@@ -66,6 +71,14 @@ Module._load = function (name, parent, main) {
       notices.push(notice);
     } };
   }
+  if (name === './automationWhatsAppOutbox' && parent.filename.endsWith('/quotationStockAutomation.js')) {
+    return { queueAutomationWhatsApp: async (connection, alert) => {
+      assert.equal(connection, db);
+      assert.ok(snapshot, 'The group alert uses the RFQ transaction');
+      groupAlerts.push(alert);
+      if (failGroupAlert) throw new Error('Synthetic outbox write failure');
+    } };
+  }
   return originalLoad.call(this, name, parent, main);
 };
 
@@ -102,6 +115,9 @@ async function run() {
   assert.equal((await create('shortage', { quantity: 5 })).statusCode, 409);
   assert.equal(stockQueries.length, 1);
   assert.equal(notices.length, 2);
+  assert.deepEqual(groupAlerts, [{
+    group: 'quotation_stock', type: 'automation_quotation_stock_shortage', eventKey: String(first.body.rfq_id)
+  }]);
 
   stock.available_units = '4';
   assert.equal((await create('covered')).statusCode, 201);
@@ -116,17 +132,27 @@ async function run() {
   assert.equal(stockQueries.length, queriesBeforeFraction);
   assert.equal(notices.length, 8);
   assert.ok(notices.slice(2).every(notice => notice.type === 'automation_quotation_stock_review'));
+  assert.equal(groupAlerts.length, 4);
+  assert.ok(groupAlerts.slice(1).every(alert => alert.type === 'automation_quotation_stock_review'));
 
   failDeliveryFor = 11;
   const beforeFailure = { records: records.size, notices: notices.length };
   assert.equal((await create('rollback')).statusCode, 500);
   assert.equal(records.size, beforeFailure.records);
   assert.equal(notices.length, beforeFailure.notices);
+  failDeliveryFor = undefined;
+  failGroupAlert = true;
+  assert.equal((await create('rollback-outbox')).statusCode, 500);
+  assert.equal(records.size, beforeFailure.records);
+  assert.equal(notices.length, beforeFailure.notices);
+  assert.equal(groupAlerts.length, 4);
+  failGroupAlert = false;
   members = [];
   const queriesBeforeEmptyGroup = stockQueries.length;
   assert.equal((await create('empty-group')).statusCode, 201);
   assert.equal(stockQueries.length, queriesBeforeEmptyGroup);
   assert.equal(notices.length, beforeFailure.notices);
+  assert.equal(groupAlerts.length, 4);
 
   console.log('Quotation stock automation passed: feature switch, group delivery, RFQ retries, stock coverage, manual review, and rollback.');
 }

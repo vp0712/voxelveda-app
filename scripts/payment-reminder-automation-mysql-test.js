@@ -20,7 +20,7 @@ async function main() {
   require.cache[dbPath] = { id: dbPath, filename: dbPath, loaded: true, exports: db };
   const { ensureInvoiceColumns } = require('../controllers/invoiceController');
   const { ensureExpenseTables } = require('../controllers/expenseController');
-  const { processPaymentReminders } = require('../services/paymentReminderAutomation');
+  const { hasCurrentPaymentReminder, processPaymentReminders } = require('../services/paymentReminderAutomation');
   const { createNotification } = require('../services/notificationService');
 
   try {
@@ -66,7 +66,13 @@ async function main() {
       if (++writes === 2) throw Object.assign(new Error('Sensitive test error'), { code: 'ER_LOCK_DEADLOCK' });
       return createNotification(connection, notice);
     } }), { message: 'Payment reminder database run failed.', code: 'ER_LOCK_DEADLOCK' });
-    const calls = await Promise.all([processPaymentReminders({ db, now, env }), processPaymentReminders({ db, now, env })]);
+    const groupAlerts = [];
+    const queueWhatsApp = async (connection, alert, config) => {
+      assert.equal(connection, db);
+      assert.equal(config, env);
+      groupAlerts.push(alert);
+    };
+    const calls = await Promise.all(Array.from({ length: 2 }, () => processPaymentReminders({ db, now, env, queueWhatsApp })));
     assert.deepEqual(calls, Array(2).fill({ processed: 4, customer_due: 4, supplier_due: 3 }));
     const [notices] = await db.query(`SELECT user_id,type,category,message,linked_record_id,is_read,
        DATE_FORMAT(expires_at,'%Y-%m-%d %H:%i:%s') AS expires_at FROM notifications ORDER BY user_id,type`);
@@ -78,6 +84,16 @@ async function main() {
       assert.equal(notice.is_read, 0);
       assert.equal(notice.expires_at, '2026-12-09 13:00:00');
     }
+    assert.equal(groupAlerts.length, 4);
+    for (const type of ['automation_customer_payment_due', 'automation_supplier_payment_due']) {
+      assert.deepEqual(groupAlerts.filter(alert => alert.type === type), Array(2).fill({
+        group: 'payment_reminders', type, eventKey: today, expiresAt: '2026-12-09 13:00:00'
+      }));
+      assert.equal(await hasCurrentPaymentReminder(db, type, now, env), true);
+    }
+    await db.query("UPDATE invoices SET status='paid'");
+    assert.equal(await hasCurrentPaymentReminder(db, 'automation_customer_payment_due', now, env), false);
+    assert.equal(await hasCurrentPaymentReminder(db, 'automation_supplier_payment_due', now, env), true);
     console.log('Payment reminders passed: Sydney date, verified open balances, archived/invalid/paid exclusion, group authority, partial retry and concurrent deduplication.');
   } finally { await db.end(); }
 }
