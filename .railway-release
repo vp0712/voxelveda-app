@@ -1,9 +1,9 @@
-application-release: 20261208-operations-automation
-candidate-commit: 835414b7c6a3fb79e9ceed3a228040cd0beeacba
-merged-commit: f76319c047f437e90713f40fc6a745d29a61d156
+application-release: 20261208-operations-whatsapp
+candidate-commit: 5cbe1272ae8298b1429f242d4f8882212a433486
+merged-commit: 81f4d051009290447398d6450165211ba0a8a32b
 production-branch: main
-previous-live-commit: f084c051f7b36697118a01aa39fe3c5f7e848e09
-scope: Ship separate in-app quotation stock and payment reminder groups on the existing Operations Hub.
+previous-live-commit: 860ea131797ed3da03f699b90d05b4d7e92698a8
+scope: Release WhatsApp Groups delivery support for the existing Operations Hub automation groups.
 authentication: New standard and MFA-verified admin sessions last up to 30 days with fixed existing expiry and short access and step-up credentials. Revocation and same-session push authorization remain enforced.
 preserved: unchanged-original-logo-ea69c23f603a79ae6e077798e7ceea6186f139ad2433e364591b1f4054b68312; navy-light-dark-theme; existing-records-IDs-attachments-audit-encryption-keys-security-domain-and-startup-guards
 notifications: single-focused-responsive-centre; authorised-unread-count-and-specific-record-links; durable-per-recipient-read-state-and-event-version-deduplication; retained-original-invoice-expense-events; retired-links-blocked; mixed-schema-collations-compatible; profile-preferences-only
@@ -250,3 +250,7 @@ operations-automation-payments: The durable scheduler starts immediately and che
 operations-automation-verification: Local application suite, normal authenticated routes against disposable MySQL, recipient isolation and revocation, startup worker, and no outbound messaging. Production verification follows marker deploy.
 
 operations-automation-build: Run the full build with automation disabled for synthetic fixtures. Keep the production runtime feature enabled for the two live groups.
+
+operations-whatsapp-source: PR376. The exact candidate and squash-merged patches match.
+operations-whatsapp-delivery: Approved Meta templates and a durable fail-closed delivery queue support separate quotation stock and payment reminders groups.
+operations-whatsapp-activation: Sending is paused pending authenticated connection of the production Meta business number and verified group configuration.
