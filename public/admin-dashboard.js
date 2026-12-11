@@ -746,6 +746,7 @@ function ensureRegisterControls(key, tbody, onChange) {
     const input = controls.querySelector(`[data-register-${kind}="${key}"]`);
     input?.addEventListener(kind === 'search' ? 'input' : 'change', () => {
       registerPagerState[key] = { ...(registerPagerState[key] || {}), page:1, [kind]:input.value };
+      if (key === 'invoices' && kind !== 'sort') delete registerFilters.invoices[kind];
       if(key==='invoices'&&kind==='search'){clearTimeout(invoiceSearchTimer);invoiceSearchTimer=setTimeout(refreshLocal,200);}else refreshLocal();
     });
   });
@@ -787,8 +788,13 @@ function openRecordRegister(kind,filters={}) {
     const fy=document.getElementById('expenseFinancialYear'),search=document.getElementById('expenseSearch');
     if(fy)fy.value=filters.fy||'';if(search)search.value=filters.search||'';expensePage=1;
   }
-  if(registerPagerState[kind])registerPagerState[kind].page=1;
+  if (kind === 'invoices') resetInvoicePagerFilters();
+  else if(registerPagerState[kind])registerPagerState[kind].page=1;
   goSection(registerSections[kind]);
+}
+function resetInvoicePagerFilters() {
+  const state = registerPagerState.invoices;
+  if (state) registerPagerState.invoices = { page: 1, pageSize: state.pageSize, sort: state.sort };
 }
 function dashboardPeriodFilters(kind,status) {
   const fy=String(dashboardStatsCache?.finance?.financial_year||'').slice(0,4);
@@ -825,7 +831,7 @@ function restoreAdminFilters() {
   if(registerSections[kind]){try{const parsed=JSON.parse(query.get('filters')||'{}');if(parsed&&typeof parsed==='object'&&!Array.isArray(parsed))registerFilters[kind]=parsed;}catch{} }
 }
 restoreAdminFilters();
-window.addEventListener('popstate',event=>{restoringAdminNavigation=true;Object.keys(registerFilters).forEach(key=>registerFilters[key]=event.state?.filters?.[key]||{});restoreAdminFilters();const section=event.state?.section||requestedAdminSection();if(section)goSection(section);restoringAdminNavigation=false;});
+window.addEventListener('popstate',event=>{restoringAdminNavigation=true;Object.keys(registerFilters).forEach(key=>registerFilters[key]=event.state?.filters?.[key]||{});restoreAdminFilters();const section=event.state?.section||requestedAdminSection();if(section==='invoiceSection')resetInvoicePagerFilters();if(section)goSection(section);restoringAdminNavigation=false;});
 
 function renderRegisterPage({ key, tbody, rows, colspan, emptyMessage, rowRenderer, onChange, remoteMeta }) {
   registerRendererArgs[key] = { key, tbody, rows, colspan, emptyMessage, rowRenderer, onChange, remoteMeta };
@@ -855,11 +861,18 @@ function renderRegisterPage({ key, tbody, rows, colspan, emptyMessage, rowRender
   ensureRegisterControls(key, tbody, onChange || (() => {}));
 
   const state = registerPagerState[key];
+  const activeStatus = state.status || (key === 'invoices' && typeof filters.status === 'string' ? filters.status : '');
+  if (key === 'invoices') {
+    const searchControl = document.querySelector('[data-register-search="invoices"]');
+    const search = state.search || filters.search || '';
+    if (searchControl && searchControl.value !== search) searchControl.value = search;
+  }
   const statusControl = document.querySelector(`[data-register-status="${key}"]`);
   if (statusControl) {
     const statuses = remoteMeta?['draft','approved','sent','paid','rejected']: [...new Set((rows || []).map(row => String(row.status || 'unknown').toLowerCase()))].sort();
+    if (key === 'invoices' && activeStatus && !statuses.includes(activeStatus)) statuses.push(activeStatus);
     statusControl.innerHTML = '<option value="">All statuses</option>' + statuses.map(status => `<option value="${escapeHtml(status)}">${escapeHtml(status.replaceAll('_',' '))}</option>`).join('');
-    statusControl.value = state.status || '';
+    statusControl.value = activeStatus;
     if (['customers', 'suppliers', 'stock', 'stockUsage', 'raw_material', 'packaging'].includes(key)) {
       statusControl.closest('label').hidden = !state.status && !statuses.some(status => status !== 'unknown');
     }
@@ -2847,7 +2860,7 @@ async function loadInvoices() {
   const sum=data.summary;
   updateInvoiceMetrics(invoiceCache,sum);
   const controls=document.querySelector('[data-register-controls="invoices"]');let note=controls.querySelector('.register-filter-note');if(!note){note=document.createElement('p');note.className='register-filter-note';controls.append(note);}note.textContent=`Totals cover all ${Number(data.total)} matching records. ${query.get('search')||query.get('status')||query.get('folder')||query.get('from')||query.get('to')||query.get('payment_state')||state.archived?'Filters active.':'No active filters.'}`;
-  if(hasCurrentPermission('VOID_TRANSACTION')&&!controls.querySelector('[data-invoice-archive]')){const label=document.createElement('label');label.innerHTML='<span>Records</span><select data-invoice-archive><option value="">Active</option><option value="archived">Archived</option></select>';controls.querySelector('.invoice-filter-fields').append(label);label.querySelector('select').onchange=event=>{registerPagerState.invoices={...registerPagerState.invoices,page:1,archived:event.target.value==='archived'};loadInvoices();};}
+  if(hasCurrentPermission('VOID_TRANSACTION')&&!controls.querySelector('[data-invoice-archive]')){const label=document.createElement('label');label.innerHTML='<span>Records</span><select data-invoice-archive><option value="">Active</option><option value="archived">Archived</option></select>';controls.querySelector('.invoice-filter-fields').append(label);label.querySelector('select').onchange=event=>{delete registerFilters.invoices.archived;registerPagerState.invoices={...registerPagerState.invoices,page:1,archived:event.target.value==='archived'};loadInvoices();};}
   const archiveFilter=controls.querySelector('[data-invoice-archive]');
   if(archiveFilter)archiveFilter.value=query.get('archived')==='true'?'archived':'';
   const filterCount=Number(query.has('status'))+Number(query.has('archived'))+Number(state.sort!=null&&state.sort!=='oldest');
