@@ -79,6 +79,7 @@ function applicationFixture({ role = 'viewer', permissions = '[]', crmEnv = {} }
     '../services/securitySchema': { async ensureSecuritySchema() { effects.schemas += 1; } },
     '../services/sessionService': { async validateSession(token) { return token === testToken ? { session_version: 3, assurance_level: 1 } : null; } },
     '../services/mfaService': { requiresMfa: () => false },
+    '../services/accountSecurityProofService': require('../services/accountSecurityProofService'),
     '../services/authorizationService': { hasPermission: () => false }
   }, { JWT_SECRET: testSecret, NODE_ENV: 'test' });
   const actualReadiness = isolated('controllers/readinessController.js', {

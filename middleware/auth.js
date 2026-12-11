@@ -7,6 +7,7 @@ const { requiresMfa } = require('../services/mfaService');
 const { authenticateApiToken, isApiToken } = require('../services/apiTokenService');
 const { loadBreakGlassPermissions, parseJsonArray, resolveImpersonation } = require('../services/securityContextService');
 const { isStepUpFresh } = require('../services/stepUpService');
+const { canUseSession } = require('../services/accountSecurityProofService');
 
 function parsePermissions(value) {
   if (!value) return [];
@@ -72,15 +73,14 @@ module.exports = async (req, res, next) => {
     }
 
     const [[freshUser]] = await pool.query(
-      `SELECT id, email, username, role, permissions, active, account_status, session_version, mfa_enabled
+      `SELECT id, email, username, role, permissions, active, account_status, session_version, mfa_enabled, password_reset_required
        FROM users
        WHERE id = ? AND deleted_at IS NULL
        LIMIT 1`,
       [decoded.id]
     );
 
-    const blocked = ['INVITED', 'PASSWORD_RESET_REQUIRED', 'LOCKED', 'SUSPENDED', 'DISABLED', 'TERMINATED'];
-    if (!freshUser || Number(freshUser.active) === 0 || blocked.includes(String(freshUser.account_status).toUpperCase()) || Number(freshUser.session_version) !== Number(session.session_version)) {
+    if (!canUseSession(freshUser) || Number(freshUser.session_version) !== Number(session.session_version)) {
       clearSessionCookie(req, res);
       return res.status(401).json({
         message: 'Your session is no longer valid. Please sign in again.',

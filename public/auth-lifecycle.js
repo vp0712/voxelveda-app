@@ -5,7 +5,7 @@
     status.style.color = { error: 'var(--danger)', progress: 'var(--primary)', success: 'var(--success)' }[tone];
   }
 
-  function handleForm(id, progress, timeoutMessage, request) {
+  function handleForm(id, progress, recoveryHint, request) {
     const form = document.getElementById(id);
     if (!form) return;
     const button = form.querySelector('button[type="submit"]');
@@ -29,19 +29,26 @@
           method: 'POST', credentials: 'same-origin', signal: controller.signal,
           headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(submission.body)
         });
-        const data = await response.json().catch(() => ({}));
+        const data = await response.json().catch(error => {
+          if (controller.signal.aborted) throw error;
+          return null;
+        });
         if (!response.ok) {
-          setStatus(data.message || 'Unable to complete the request. Try again.');
+          setStatus(data?.message || 'Unable to complete the request. Try again.');
           return;
         }
-        setStatus(data.message || submission.success, 'success');
+        if (typeof data?.message !== 'string' || !data.message.trim()) {
+          setStatus(`The response could not be confirmed. ${recoveryHint}`);
+          return;
+        }
+        setStatus(data.message, 'success');
         if (submission.redirect) {
           completed = true;
           try { history.replaceState({}, document.title, location.pathname); } catch {}
           setTimeout(() => location.replace('/login?message=' + encodeURIComponent('Password updated. Please sign in.')), 1200);
         }
-      } catch (error) {
-        setStatus(error.name === 'AbortError' ? timeoutMessage : 'Connection interrupted. Check your connection and try again.');
+      } catch {
+        setStatus(controller.signal.aborted ? `The request timed out. ${recoveryHint}` : 'Connection interrupted. Check your connection and try again.');
       } finally {
         clearTimeout(timeout);
         busy = false;
@@ -52,13 +59,12 @@
     });
   }
 
-  handleForm('recoveryForm', 'Sending reset request…', 'The request timed out. Check your inbox or try again.', () => ({
+  handleForm('recoveryForm', 'Sending reset request…', 'Check your inbox or try again.', () => ({
     url: '/api/auth/password-reset/request',
-    body: { email: document.getElementById('recoveryEmail').value.trim() },
-    success: 'If the account is eligible, a reset link will be sent.'
+    body: { email: document.getElementById('recoveryEmail').value.trim() }
   }));
 
-  handleForm('passwordTokenForm', 'Saving password…', 'The request timed out. Try signing in with your new password before retrying.', form => {
+  handleForm('passwordTokenForm', 'Saving password…', 'Try signing in with your new password before retrying.', form => {
     const password = document.getElementById('newPassword').value;
     if (password !== document.getElementById('confirmPassword').value) {
       setStatus('Passwords do not match.');
@@ -71,7 +77,7 @@
     }
     return {
       url: form.dataset.type === 'invite' ? '/api/auth/invitation/accept' : '/api/auth/password-reset/complete',
-      body: { token, password }, success: 'Password updated.', redirect: true
+      body: { token, password }, redirect: true
     };
   });
 })();

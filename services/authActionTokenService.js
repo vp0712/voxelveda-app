@@ -1,14 +1,15 @@
 const crypto = require('crypto');
 const { ensureSecuritySchema } = require('./securitySchema');
-const { accountState, canUseSession, inSecurityTransaction, lockSecurityAccount } = require('./accountSecurityProofService');
+const { accountState, inSecurityTransaction, lockSecurityAccount } = require('./accountSecurityProofService');
 
 const hash = (value) => crypto.createHash('sha256').update(String(value)).digest('hex');
+const PASSWORD_RECOVERY_STATES = new Set(['ACTIVE', 'MFA_SETUP_REQUIRED', 'PASSWORD_RESET_REQUIRED']);
 
 function eligibleForToken(user, type, createdBy) {
   if (!user) return false;
   if (type === 'INVITE') return accountState(user) === 'INVITED';
   if (type !== 'PASSWORD_RESET' || (user.security_compromised_at && !createdBy)) return false;
-  return canUseSession(user) || (Number(user.active) === 1 && accountState(user) === 'PASSWORD_RESET_REQUIRED');
+  return Number(user.active) === 1 && PASSWORD_RECOVERY_STATES.has(accountState(user));
 }
 
 async function issueToken({ userId, type, minutes, createdBy = null, expectedSessionVersion }, connection) {

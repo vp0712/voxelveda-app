@@ -7,7 +7,8 @@ function accountState(user) {
 }
 
 function canUseSession(user) {
-  return Number(user?.active) === 1 && !user.deleted_at && SIGN_IN_STATES.has(accountState(user));
+  return Number(user?.active) === 1 && !user.deleted_at && Number(user.password_reset_required) !== 1 &&
+    SIGN_IN_STATES.has(accountState(user));
 }
 
 function canSignIn(user) {

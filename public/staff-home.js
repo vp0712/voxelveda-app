@@ -63,14 +63,18 @@
         if(epoch!==authEpoch||stored!==fingerprint())throw stale();
         if(!response.ok||!Number.isSafeInteger(Number(data.user?.id))||Number(data.user.id)<1)throw Object.assign(new Error(data.message||'Your signed-in account could not be verified. Sign in again before changing attendance.'),{status:response.status});
         const user={...data.user,role:String(data.user.role||'').trim().toLowerCase()};
+        try {
+          localStorage.setItem('user', JSON.stringify(user));
+          localStorage.setItem('role', user.role);
+        } catch {}
         if(['admin','super_admin','super admin','client','customer','viewer','view_only','view-only','read_only'].includes(user.role)){
-          boundary({refreshAgain:false});clearPending();localStorage.setItem('user',JSON.stringify(user));localStorage.setItem('role',user.role);
+          boundary({refreshAgain:false});clearPending();
           window.location.assign(['admin','super_admin','super admin'].includes(user.role)?'/admin':'/dashboard');return null;
         }
         const old=identity;
         const authority=user=>JSON.stringify([user?.role,user?.permissions,user?.permission_boundary]);
         if(old&&(String(old.id)!==String(user.id)||authority(old)!==authority(user))){boundary({refreshAgain:false});}
-        identity=user;localStorage.setItem('user',JSON.stringify(user));localStorage.setItem('role',user.role);identityFingerprint=fingerprint();
+        identity=user;identityFingerprint=fingerprint();
         // Keep the original dashboard permission/navigation state in sync with the verified session.
         if(typeof currentUser!=='undefined')currentUser=user;if(typeof currentRole!=='undefined')currentRole=user.role;
         const lease=account();window.applyPermissionUI?.();window.loadWorkHubModules?.();setText('sidebarStaffName',user.name||user.username||'');setText('staffInfo',`${user.name||user.username||''} | ${user.email||''} | ${user.role}`);applyingVerifiedProfile=true;try{oldProfile?.(user);}finally{applyingVerifiedProfile=false;}
