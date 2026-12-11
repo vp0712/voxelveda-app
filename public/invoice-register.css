@@ -3,6 +3,14 @@
   container: invoice-register / inline-size;
 }
 
+#invoiceSection .invoice-filter-toggle {
+  display: none !important;
+}
+
+#invoiceSection .invoice-filter-fields {
+  display: contents;
+}
+
 #invoiceSection .invoice-table :is(th, td) {
   padding: 8px !important;
   vertical-align: middle;
@@ -149,9 +157,42 @@ body[data-vv-theme] #invoiceSection .invoice-actions > .invoice-more-action {
   #invoiceSection .invoice-table .invoice-date {
     display: none !important;
   }
+
+  #invoiceSection .compact-register-controls[data-register-controls="invoices"] .register-search-controls {
+    grid-template-columns: minmax(0, 1fr) auto !important;
+    align-items: end;
+  }
+
+  #invoiceSection .register-search-controls > label:first-child,
+  #invoiceSection .invoice-filter-fields > label {
+    grid-column: auto;
+  }
+
+  #invoiceSection .invoice-filter-toggle {
+    display: inline-flex !important;
+    justify-content: center;
+    min-height: 44px;
+    inline-size: max-content !important;
+    white-space: nowrap;
+  }
+
+  #invoiceSection .invoice-filter-fields {
+    display: grid;
+    grid-column: 1 / -1;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+  }
+
+  #invoiceSection .invoice-filter-toggle[aria-expanded="false"] + .invoice-filter-fields {
+    display: none;
+  }
 }
 
 @container invoice-register (width < 43rem) {
+  #invoiceSection .invoice-table .invoice-status .badge {
+    overflow-wrap: anywhere !important;
+  }
+
   #invoiceSection .invoice-table, #invoiceSection .invoice-table tbody {
     display: block !important;
     width: 100% !important;

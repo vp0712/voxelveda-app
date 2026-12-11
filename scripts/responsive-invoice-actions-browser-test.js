@@ -104,6 +104,7 @@ function observeRegister() {
       numberWhiteSpace: numberStyle.whiteSpace, numberOverflowWrap: numberStyle.overflowWrap, numberWordBreak: numberStyle.wordBreak, numberDisplay: numberStyle.display };
   });
   return { width: innerWidth, height: innerHeight, pageScrollWidth: document.documentElement.scrollWidth,
+    controlsHeight: bounds(table.parentElement.querySelector('.register-control-panel')).height,
     wrapper: { ...bounds(wrapper), clientWidth: wrapper.clientWidth, scrollWidth: wrapper.scrollWidth, overflowX: getComputedStyle(wrapper).overflowX },
     table: bounds(table), header: bounds(header), rows };
 }
@@ -113,11 +114,19 @@ async function openPage(browser, fixture, actor) {
   await context.route('**/*', route => route.request().url().startsWith(fixture.origin + '/') ? route.continue() : route.abort());
   await context.addCookies([{ url: fixture.origin, name: 'vv_session', value: session(actor), httpOnly: true }]);
   const page = await context.newPage();
+  let initialInvoiceRequests = 0;
+  page.on('request', request => {
+    if (new URL(request.url()).pathname === '/api/invoice') initialInvoiceRequests += 1;
+  });
   await page.goto(fixture.origin + '/admin?view=invoices', { waitUntil: 'domcontentloaded' });
   await page.locator('#invoiceSection').waitFor();
   await page.locator('[data-invoice-id="9"]').waitFor();
   await page.waitForFunction(name => document.getElementById('adminInfo')?.innerText.includes(name), actor.name);
   await page.locator('#vvGlobalBrandLoader.is-visible').waitFor({ state: 'hidden' });
+  if (phase === 'after') {
+    await settle(page);
+    assert.equal(initialInvoiceRequests, 1, 'invoice deep link loads the register once during startup');
+  }
   return { context, page };
 }
 
@@ -201,6 +210,24 @@ async function main() {
     evidence.workflows.push('Search resets pagination; empty, delayed, failed and retry responses render; View opens the matching invoice.');
 
     if (phase === 'after') {
+      const filters = page.getByRole('button', { name: 'Filters', exact: true });
+      const status = page.locator('#invoice-filter-fields').getByRole('combobox', { name: 'Status', exact: true });
+      await filters.waitFor();
+      assert.equal(await filters.getAttribute('aria-expanded'), 'false');
+      assert.equal(await status.count(), 0);
+      await filters.focus();
+      await page.keyboard.press('Enter');
+      assert.equal(await filters.getAttribute('aria-expanded'), 'true');
+      await status.selectOption('paid');
+      await page.locator('[data-invoice-id="11"]').waitFor();
+      assert.equal(await rows.count(), 1);
+      await page.getByRole('button', { name: 'Filters (1)', exact: true }).waitFor();
+      await status.selectOption('');
+      await approved.waitFor();
+      await filters.click();
+      assert.equal(await filters.getAttribute('aria-expanded'), 'false');
+      evidence.workflows.push('Narrow invoice filters expand by keyboard, apply the existing status query, expose active selections and collapse without losing the register.');
+
       const more = approved.getByRole('button', { name: /More actions/ });
       await more.evaluate(node => node.scrollIntoView({ block: 'end' }));
       await more.focus();
@@ -219,6 +246,16 @@ async function main() {
       await menu.waitFor({ state: 'hidden' });
       assert.equal(await more.getAttribute('aria-expanded'), 'false');
       assert(await more.evaluate(node => node === document.activeElement), 'Escape returns focus to the More trigger');
+      await page.keyboard.press('ArrowUp');
+      await archive.waitFor();
+      assert(await archive.evaluate(node => node === document.activeElement), 'ArrowUp opens the menu on its last enabled item');
+      await page.setViewportSize({ width: 1920, height: 1080 });
+      await menu.waitFor({ state: 'hidden' });
+      assert(await approved.getByRole('button', { name: 'View invoice', exact: true }).evaluate(node => node === document.activeElement),
+        'Reflow to a full action row returns focus to its visible View button');
+      await page.setViewportSize({ width: 390, height: 844 });
+      await more.evaluate(node => node.scrollIntoView({ block: 'end' }));
+      await more.focus();
       await page.keyboard.press('ArrowDown');
       await archive.waitFor();
       await page.keyboard.press('End');

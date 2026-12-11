@@ -28,7 +28,12 @@
       if (icon) button.classList.add('vv-icon-action');
       source.append(button);
     }
-    if (restoreFocus && trigger.getClientRects().length) trigger.focus({ preventScroll: true });
+    if (restoreFocus) {
+      const view = trigger.closest('tr')?.querySelector('.invoice-view-action');
+      const destination = [trigger, view, register.querySelector('[data-register-search="invoices"]')]
+        .find(control => control?.getClientRects().length);
+      destination?.focus({ preventScroll: true });
+    }
     return true;
   }
 
@@ -42,7 +47,7 @@
     const right = left + (viewport?.width || document.documentElement.clientWidth);
     const bottom = top + (viewport?.height || innerHeight);
     if (!trigger.getClientRects().length || anchor.bottom < top || anchor.top > bottom) {
-      close();
+      close(menu.contains(document.activeElement));
       return;
     }
 
@@ -58,7 +63,7 @@
     menu.style.top = `${y}px`;
   }
 
-  function open(trigger) {
+  function open(trigger, focusLast = false) {
     close();
     const source = trigger.previousElementSibling;
     const actions = [...source.querySelectorAll(':scope > button')].map(button => ({
@@ -80,7 +85,8 @@
     menu.hidden = false;
     trigger.setAttribute('aria-expanded', 'true');
     position();
-    (menu.querySelector('button:not(:disabled)') || menu).focus({ preventScroll: true });
+    const enabled = menu.querySelectorAll('button:not(:disabled)');
+    (enabled[focusLast ? enabled.length - 1 : 0] || menu).focus({ preventScroll: true });
   }
 
   register.addEventListener('click', event => {
@@ -90,9 +96,9 @@
     else open(trigger);
   });
   register.addEventListener('keydown', event => {
-    if (event.key !== 'ArrowDown' || !event.target.matches('[data-invoice-more]')) return;
+    if (!['ArrowDown', 'ArrowUp'].includes(event.key) || !event.target.matches('[data-invoice-more]')) return;
     event.preventDefault();
-    open(event.target);
+    open(event.target, event.key === 'ArrowUp');
   });
 
   // Close before the original button handler captures its return-focus target.
@@ -132,7 +138,9 @@
   window.visualViewport?.addEventListener('scroll', position);
   window.addEventListener('vv:auth-changed', () => close());
   if (typeof ResizeObserver === 'function') new ResizeObserver(position).observe(register);
-  new MutationObserver(() => { if (active && !active.trigger.isConnected) close(); }).observe(records, { childList: true });
+  new MutationObserver(() => {
+    if (active && !active.trigger.isConnected) close(menu.contains(document.activeElement));
+  }).observe(records, { childList: true });
 
   window.VoxelInvoiceRegister = Object.freeze({ closeActionMenu: () => close(true) });
 })();
