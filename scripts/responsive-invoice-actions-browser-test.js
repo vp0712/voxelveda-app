@@ -144,6 +144,14 @@ async function main() {
     await page.waitForFunction(() => document.querySelectorAll('#invoiceTableBody tr[data-invoice-id]').length === 7);
     const approved = page.locator('[data-invoice-id="9"]');
     await approved.getByRole('button', { name: 'View invoice', exact: true }).waitFor();
+    if (phase === 'after') {
+      const view = approved.getByRole('button', { name: 'View invoice', exact: true });
+      const mask = await view.evaluate(node => getComputedStyle(node, '::before').maskImage);
+      assert.match(mask, /data:image\/svg\+xml,/);
+      assert.match(decodeURIComponent(mask), /<circle cx="12" cy="12" r="3"/,
+        'The Lucide eye retains its circle in the rendered action mask');
+      evidence.workflows.push('A labelled invoice action renders the local Lucide SVG mask through the existing control.');
+    }
     for (const [name, width, height] of viewports) {
       await page.setViewportSize({ width, height });
       await settle(page);
