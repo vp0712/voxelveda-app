@@ -28,7 +28,12 @@
       if (icon) button.classList.add('vv-icon-action');
       source.append(button);
     }
-    if (restoreFocus && trigger.getClientRects().length) trigger.focus({ preventScroll: true });
+    if (restoreFocus) {
+      const view = trigger.closest('tr')?.querySelector('.invoice-view-action');
+      const destination = [trigger, view, register.querySelector('[data-register-search="invoices"]')]
+        .find(control => control?.getClientRects().length);
+      destination?.focus({ preventScroll: true });
+    }
     return true;
   }
 
@@ -42,7 +47,7 @@
     const right = left + (viewport?.width || document.documentElement.clientWidth);
     const bottom = top + (viewport?.height || innerHeight);
     if (!trigger.getClientRects().length || anchor.bottom < top || anchor.top > bottom) {
-      close();
+      close(menu.contains(document.activeElement));
       return;
     }
 
@@ -53,12 +58,28 @@
     menu.style.maxHeight = `${Math.max(0, below, above)}px`;
     const { width, height } = menu.getBoundingClientRect();
     const x = Math.max(left + margin, Math.min(anchor.right - width, right - width - margin));
-    const y = height <= below || below >= above ? anchor.bottom + margin : anchor.top - margin - height;
+    const preferredY = height <= below || below >= above ? anchor.bottom + margin : anchor.top - margin - height;
+    const y = Math.max(top + margin, Math.min(preferredY, bottom - height - margin));
     menu.style.left = `${x}px`;
     menu.style.top = `${y}px`;
+    const focused = document.activeElement;
+    if (focused !== menu && menu.contains(focused)) revealAction(focused);
   }
 
-  function open(trigger) {
+  function revealAction(button) {
+    const menuTop = menu.getBoundingClientRect().top + menu.clientTop;
+    const menuBottom = menuTop + menu.clientHeight;
+    const item = button.getBoundingClientRect();
+    if (item.top < menuTop) menu.scrollTop -= menuTop - item.top;
+    else if (item.bottom > menuBottom) menu.scrollTop += item.bottom - menuBottom;
+  }
+
+  function focusAction(button) {
+    (button || menu).focus({ preventScroll: true });
+    if (button) revealAction(button);
+  }
+
+  function open(trigger, focusLast = false) {
     close();
     const source = trigger.previousElementSibling;
     const actions = [...source.querySelectorAll(':scope > button')].map(button => ({
@@ -80,7 +101,10 @@
     menu.hidden = false;
     trigger.setAttribute('aria-expanded', 'true');
     position();
-    (menu.querySelector('button:not(:disabled)') || menu).focus({ preventScroll: true });
+    if (!active) return;
+    menu.scrollTop = 0;
+    const enabled = menu.querySelectorAll('button:not(:disabled)');
+    focusAction(enabled[focusLast ? enabled.length - 1 : 0]);
   }
 
   register.addEventListener('click', event => {
@@ -90,9 +114,9 @@
     else open(trigger);
   });
   register.addEventListener('keydown', event => {
-    if (event.key !== 'ArrowDown' || !event.target.matches('[data-invoice-more]')) return;
+    if (!['ArrowDown', 'ArrowUp'].includes(event.key) || !event.target.matches('[data-invoice-more]')) return;
     event.preventDefault();
-    open(event.target);
+    open(event.target, event.key === 'ArrowUp');
   });
 
   // Close before the original button handler captures its return-focus target.
@@ -105,6 +129,7 @@
       return;
     }
     const buttons = [...menu.querySelectorAll('button:not(:disabled)')];
+    if (!buttons.length) return;
     const current = buttons.indexOf(document.activeElement);
     const next = {
       ArrowDown: (current + 1) % buttons.length,
@@ -112,9 +137,17 @@
       Home: 0,
       End: buttons.length - 1
     }[event.key];
-    if (!buttons[next]) return;
+    let target = buttons[next];
+    if (!target && event.key.length === 1 && event.key !== ' ' && !event.altKey && !event.ctrlKey && !event.metaKey) {
+      const start = current + 1;
+      const initial = event.key.toLowerCase();
+      target = [...buttons.slice(start), ...buttons.slice(0, start)].find(button =>
+        (button.getAttribute('aria-label') || button.textContent).trim().toLowerCase().startsWith(initial)
+      );
+    }
+    if (!target) return;
     event.preventDefault();
-    buttons[next].focus();
+    focusAction(target);
   });
   document.addEventListener('keydown', event => {
     if (event.key !== 'Escape' || !close(true)) return;
@@ -131,8 +164,14 @@
   window.visualViewport?.addEventListener('resize', position);
   window.visualViewport?.addEventListener('scroll', position);
   window.addEventListener('vv:auth-changed', () => close());
-  if (typeof ResizeObserver === 'function') new ResizeObserver(position).observe(register);
-  new MutationObserver(() => { if (active && !active.trigger.isConnected) close(); }).observe(records, { childList: true });
+  if (typeof ResizeObserver === 'function') {
+    const observer = new ResizeObserver(position);
+    observer.observe(register);
+    observer.observe(menu);
+  }
+  new MutationObserver(() => {
+    if (active && !active.trigger.isConnected) close(menu.contains(document.activeElement));
+  }).observe(records, { childList: true });
 
   window.VoxelInvoiceRegister = Object.freeze({ closeActionMenu: () => close(true) });
 })();

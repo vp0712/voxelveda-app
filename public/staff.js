@@ -1,9 +1,12 @@
 const token = '';
 window.VoxelAvatar?.clear();
-    localStorage.removeItem('token');
 let currentUser = {};
-try { currentUser = JSON.parse(localStorage.getItem('user') || '{}'); } catch { localStorage.removeItem('user'); }
-let currentRole = String(currentUser.role || localStorage.getItem('role') || '').trim().toLowerCase();
+let currentRole = '';
+try {
+  localStorage.removeItem('token');
+  currentUser = JSON.parse(localStorage.getItem('user') || '{}') || {};
+  currentRole = String(currentUser.role || localStorage.getItem('role') || '').trim().toLowerCase();
+} catch {}
 let redirectingToLogin = false;
 
 // Server session identity is loaded before authorised work.
@@ -64,7 +67,7 @@ function redirectToLogin(message = 'Your session expired. Please login again.') 
   if (redirectingToLogin) return;
   redirectingToLogin = true;
   window.VoxelAvatar?.clear();
-    ['user', 'role', 'token'].forEach(key => localStorage.removeItem(key));
+  try { ['user', 'role', 'token'].forEach(key => localStorage.removeItem(key)); } catch {}
   const params = new URLSearchParams({ message });
   window.location.replace(`/login?${params.toString()}`);
   throw new Error('Redirecting to login');
@@ -79,9 +82,7 @@ async function logout() {
     });
     if (!response.ok) throw new Error('Logout unavailable');
     window.VoxelAvatar?.clear();
-    localStorage.removeItem('token');
-    localStorage.removeItem('user');
-    localStorage.removeItem('role');
+    try { ['user', 'role', 'token'].forEach(key => localStorage.removeItem(key)); } catch {}
     window.location.replace('/login');
   } catch {
     showToast('Sign out could not be confirmed. Please retry when connected.', { kind: 'error' });
@@ -461,8 +462,10 @@ async function refreshStaffSession() {
     const role = String(data.user.role || '').trim().toLowerCase();
     currentUser = { ...data.user, role };
     currentRole = role;
-    localStorage.setItem('user', JSON.stringify(currentUser));
-    localStorage.setItem('role', role);
+    try {
+      localStorage.setItem('user', JSON.stringify(currentUser));
+      localStorage.setItem('role', role);
+    } catch {}
     applyPermissionUI();
     loadWorkHubModules();
     return currentUser;
@@ -595,7 +598,11 @@ async function openStaffInvoicePdf(id) {
 
 let staffInvoicePage=1,staffInvoicePages=1,staffInvoiceLoadSequence=0,staffInvoiceCompanyFolderPanel=null,staffInvoiceSearchTimer;
 const staffInvoiceSelectedFolder=()=>new URLSearchParams(location.search).get('invoice_folder')||'';
-const staffInvoiceFolderOwner=()=>String(currentUser?.id||'')+':'+String(localStorage.getItem('user')||'');
+function staffInvoiceFolderOwner() {
+  const id = String(currentUser?.id || '');
+  try { return id + ':' + String(localStorage.getItem('user') || ''); }
+  catch { return id; }
+}
 function staffInvoiceQuery(){const search=document.getElementById('staffInvoiceSearch')?.value.trim()||'';return new URLSearchParams(search?{search}:{});}
 function selectStaffInvoiceCompanyFolder(folder){
  const url=new URL(location.href);url.searchParams.set('view','invoices');

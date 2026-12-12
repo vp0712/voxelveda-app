@@ -23,6 +23,7 @@ Object.assign(process.env, { PUBLIC_APP_URL: origin, ALLOWED_ORIGINS: origin,
 
 const pool = require('../config/db');
 const { createAuthenticatedSession } = require('../services/authSessionService');
+const { createApiToken } = require('../services/apiTokenService');
 const identity = require('../services/customerIdentityService');
 
 async function seedUser(label, role, permissions) {
@@ -34,10 +35,10 @@ async function seedUser(label, role, permissions) {
     VALUES(?,?,?,?,?,?,?,1,'ACTIVE',1)`, [id, name, name, email, 'synthetic-only', role, JSON.stringify(permissions)]);
   const cookies = [];
   const user = { id, email, role, permissions, session_version: 1 };
-  await createAuthenticatedSession({ user, assuranceLevel: 2,
+  const { sessionId } = await createAuthenticatedSession({ user, assuranceLevel: 2,
     req: { secure: true, ip: '127.0.0.1', headers: {}, get: () => 'RFQ attachment proof' },
     res: { cookie: (name, value) => cookies.push(`${name}=${value}`) } });
-  return { ...user, cookie: cookies.join('; ') };
+  return { ...user, sessionId, cookie: cookies.join('; ') };
 }
 
 async function seedRfq(email, archived = 0) {
@@ -53,6 +54,7 @@ function post(port, id, actor, { contents = prefix, invalidType = false } = {}) 
   return new Promise((resolve, reject) => {
     const request = http.request({ hostname: '127.0.0.1', port, method: 'POST', path: `/api/upload/rfq/${id}`,
       headers: { Host: 'app.voxelveda.com', 'X-Forwarded-Proto': 'https', Origin: origin, Cookie: actor?.cookie || '',
+        ...(actor?.token && { Authorization: 'Bearer ' + actor.token }),
         'Content-Type': `multipart/form-data; boundary=${boundary}`, 'Content-Length': body.length } }, response => {
       const data = [];
       response.on('data', chunk => data.push(chunk));
@@ -82,8 +84,14 @@ async function run() {
   const foreign = await seedUser('foreign', 'customer', requested);
   const unverified = await seedUser('unverified', 'customer', requested);
   const staff = await seedUser('staff', 'sales', []);
+  const staffEditor = await seedUser('assigned-permission', 'staff', requested);
   const admin = await seedUser('admin', 'admin', []);
   const readOnly = await seedUser('read-only', 'staff', ['VIEW_RFQS']);
+  const credential = scopes => createApiToken({ user: staff, name: prefix, scopes,
+    expiresAt: new Date(Date.now() + 3600000), createdBy: admin.id });
+  const apiEditor = await credential(['EDIT_RFQS']);
+  const apiReader = await credential(['VIEW_RFQS']);
+  const apiActor = { id: staff.id, token: apiEditor.token };
   await verifyAndLink(owner, admin);
   await verifyAndLink(foreign, admin);
   const ownRfq = await seedRfq(owner.email);
@@ -115,6 +123,7 @@ async function run() {
     // these requests never reached file intake or the scanner.
     assert.equal((await upload(ownRfq, null)).status, 401);
     assert.equal((await upload(ownRfq, readOnly, { invalidType: true })).status, 403);
+    assert.equal((await upload(ownRfq, { id: staff.id, token: apiReader.token }, { invalidType: true })).status, 403);
     assert.equal((await upload(unverifiedRfq, unverified, { invalidType: true })).status, 403);
     assert.equal((await upload('1e3', admin, { invalidType: true })).status, 400);
     for (const [id, actor] of [[foreignRfq, owner], [ownRfq, foreign], [archivedRfq, owner], [2147483647, admin]]) {
@@ -125,7 +134,7 @@ async function run() {
     assert.deepEqual(await rows(), []);
     assert.deepEqual(await files(), []);
 
-    for (const [id, actor] of [[ownRfq, owner], [foreignRfq, staff], [foreignRfq, admin]]) {
+    for (const [id, actor] of [[ownRfq, owner], [foreignRfq, staff], [foreignRfq, admin], [foreignRfq, apiActor]]) {
       const result = await upload(id, actor);
       assert.equal(result.status, 200);
       assert.equal(result.body.file.classification, 'CONFIDENTIAL');
@@ -149,10 +158,18 @@ async function run() {
     assert.equal((await upload(racingRfq, owner)).status, 404);
     duringScan = () => identity.transaction(db => identity.invalidateCustomerMailbox(db, owner.id), pool);
     assert.equal((await upload(revokingRfq, owner)).status, 404);
-    assert.equal(scanCount, 7);
-    assert.equal((await rows()).length, 5, 'A record archived during scanning cannot receive a secure document.');
-    assert.equal((await files()).length, 5, 'The staging file for the rejected attachment is removed.');
-    console.log('RFQ_ATTACHMENT_SCOPE_MYSQL_OK authenticated multipart, customer scope, staff/admin access, pre-intake denial, concurrent immutable bytes, archive and account-link revocation cleanup; scanner emulated.');
+    duringScan = () => pool.query(`UPDATE users SET permissions=JSON_ARRAY('VIEW_RFQS') WHERE id=?`, [staffEditor.id]);
+    assert.equal((await upload(foreignRfq, staffEditor)).status, 403);
+    duringScan = () => pool.query('UPDATE auth_sessions SET revoked_at=NOW() WHERE id=?', [staff.sessionId]);
+    assert.equal((await upload(foreignRfq, staff)).status, 401);
+    duringScan = () => pool.query("UPDATE users SET account_status='SUSPENDED' WHERE id=?", [admin.id]);
+    assert.equal((await upload(foreignRfq, admin)).status, 401);
+    duringScan = () => pool.query('UPDATE user_api_tokens SET revoked_at=NOW() WHERE id=?', [apiEditor.id]);
+    assert.equal((await upload(foreignRfq, apiActor)).status, 401);
+    assert.equal(scanCount, 12);
+    assert.equal((await rows()).length, 6, 'Rejected attachments cannot create secure document references.');
+    assert.equal((await files()).length, 6, 'Rejected attachment staging files are removed.');
+    console.log('RFQ_ATTACHMENT_SCOPE_MYSQL_OK authenticated multipart, customer scope, staff/admin access, token boundaries, pre-intake denial, concurrent immutable bytes, and post-scan record and credential rechecks; scanner emulated.');
   } finally {
     await Promise.all([server, scanner].map(server => new Promise(resolve => server.close(resolve))));
     await Promise.all((await files()).map(name => fs.unlink(path.join(uploadDir, name))));

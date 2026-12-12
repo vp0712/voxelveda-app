@@ -11,6 +11,7 @@ async function createSession({ id, token, userId, sessionVersion, assuranceLevel
      (id, user_id, token_hash, assurance_level, session_version, ip_address, user_agent, expires_at)
      SELECT ?, ?, ?, ?, ?, ?, ?, FROM_UNIXTIME(?) FROM users
      WHERE id = ? AND session_version = ? AND active = 1 AND deleted_at IS NULL
+       AND COALESCE(password_reset_required, 0) = 0
        AND UPPER(COALESCE(NULLIF(TRIM(account_status), ''), 'ACTIVE')) IN ('ACTIVE', 'MFA_SETUP_REQUIRED')
        AND (locked_until IS NULL OR locked_until <= NOW())`,
     [id, userId, tokenHash(token), assuranceLevel, sessionVersion, req.ip || null,

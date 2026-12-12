@@ -6,6 +6,8 @@ const fs = require('fs');
 const pool = require('../config/db');
 const { sanitizeUploadName, secureMulterOptions, validateUploadedFile } = require('../middleware/uploadSecurity');
 const { requireAnyPermission } = require('../middleware/authorizationMiddleware');
+const { hasPermission, parsePermissions } = require('../services/authorizationService');
+const { canUseSession, hasLiveSession, lockSecurityAccount } = require('../services/accountSecurityProofService');
 const { registerDocument } = require('../services/documentSecurityService');
 const { findRfqRecord } = require('../services/customerRecordScope');
 
@@ -38,8 +40,51 @@ async function assertRfqAttachmentAccess(db, user, id, options) {
   if (!record || Number(record.deleted)) throw Object.assign(new Error('RFQ not found'), { status: 404, code: 'RFQ_NOT_FOUND' });
 }
 
+function credentialRevoked() {
+  return Object.assign(new Error('Your authentication is no longer valid.'), { status: 401, code: 'AUTH_SESSION_REVOKED' });
+}
+
+function editPermissionDenied() {
+  return Object.assign(new Error('Access denied: this action is not permitted'), { status: 403, code: 'PERMISSION_DENIED' });
+}
+
+async function currentRfqEditor(db, req) {
+  // A transfer and malware scan can outlive the authorization at intake.
+  // Lock the current account and credential until this upload is committed.
+  const account = await lockSecurityAccount(db, req.user.id);
+  if (!canUseSession(account)) throw credentialRevoked();
+  if (String(account.role || 'staff').trim().toLowerCase() !== String(req.user.role || 'staff').trim().toLowerCase()) {
+    throw editPermissionDenied();
+  }
+
+  const editor = { ...req.user, ...account, temporary_permissions: [], break_glass_permissions: [] };
+  if (req.authType === 'api_token') {
+    const [[token]] = await db.query(`SELECT scopes_json FROM user_api_tokens
+      WHERE id=? AND user_id=? AND revoked_at IS NULL AND expires_at>NOW() FOR UPDATE`, [req.apiTokenId, account.id]);
+    if (!token) throw credentialRevoked();
+    editor.permission_boundary = parsePermissions(token.scopes_json);
+    if (!editor.permission_boundary.length) throw editPermissionDenied();
+  } else {
+    if (!await hasLiveSession(db, account, req.session?.id)) throw credentialRevoked();
+    if (!hasPermission(editor, 'EDIT_RFQS') && req.user.temporary_permissions?.length) {
+      const [grants] = await db.query(`SELECT permission_name FROM privileged_access_requests
+        WHERE user_id=? AND status='ACTIVE' AND starts_at<=NOW() AND expires_at>NOW() FOR UPDATE`, [account.id]);
+      editor.temporary_permissions = grants.map(grant => grant.permission_name);
+    }
+    if (!hasPermission(editor, 'EDIT_RFQS') && req.user.break_glass_permissions?.length) {
+      const [grants] = await db.query(`SELECT permissions_json FROM break_glass_requests WHERE beneficiary_user_id=?
+        AND status='ACTIVE' AND activated_at IS NOT NULL AND expires_at>NOW() FOR UPDATE`, [account.id]);
+      editor.break_glass_permissions = grants.flatMap(grant => parsePermissions(grant.permissions_json));
+    }
+  }
+  if (!hasPermission(editor, 'EDIT_RFQS')) throw editPermissionDenied();
+  return editor;
+}
+
 function uploadFailure(res, error) {
-  if (error.code === 'RFQ_NOT_FOUND') return res.status(404).json({ message: error.message, code: error.code });
+  if (['RFQ_NOT_FOUND', 'AUTH_SESSION_REVOKED', 'PERMISSION_DENIED'].includes(error.code)) {
+    return res.status(error.status).json({ message: error.message, code: error.code });
+  }
   console.error('RFQ attachment upload failed:', error.code || error.name);
   return res.status(500).json({ message: 'Upload failed' });
 }
@@ -70,7 +115,7 @@ router.post('/rfq/:id', requireAnyPermission('EDIT_RFQS'), authorizeRfqAttachmen
     const document = await registerDocument({
       module: 'rfq', recordType: 'rfq', recordId: rfqId,
       uploadedBy: req.user.id, file: req.file, classification: 'CONFIDENTIAL',
-      authorizeWrite: db => assertRfqAttachmentAccess(db, req.user, rfqId, { lock: true })
+      authorizeWrite: async db => assertRfqAttachmentAccess(db, await currentRfqEditor(db, req), rfqId, { lock: true })
     });
 
     res.json({

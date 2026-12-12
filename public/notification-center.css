@@ -15,11 +15,18 @@
 .vv-notification-scroll:focus-visible{outline:2px solid var(--primary,#2454d6);outline-offset:-3px}
 .vv-notification-scroll ul{list-style:none;margin:0;padding:0}
 .vv-notification-scroll ul[data-notification-list]{display:grid;gap:8px;padding:12px}
-.vv-notification-item{padding:0;margin:0;border:1px solid var(--border,#d8dee8);border-radius:10px;background:var(--surface,#fff)}
-.vv-notification-entry{display:flex;width:100%;align-items:flex-start;gap:10px;border:0;border-radius:inherit;padding:12px;margin:0;background:transparent;color:var(--text-primary,#172a43);text-align:left;font:inherit;cursor:pointer}
+.vv-notification-item{display:flex;align-items:flex-start;padding:0;margin:0;border:1px solid var(--border,#d8dee8);border-radius:10px;background:var(--surface,#fff)}
+.vv-notification-entry{display:flex;flex:1;align-items:flex-start;gap:10px;border:0;border-radius:inherit;padding:12px;margin:0;background:transparent;color:var(--text-primary,#172a43);text-align:left;font:inherit;cursor:pointer}
 .vv-notification-entry:hover{background:var(--surface-muted,#f3f6fa)}
-.vv-notification-entry:focus-visible,.vv-notification-head button:focus-visible,.vv-notification-foot button:focus-visible,.vv-notification-retry:focus-visible{outline:2px solid var(--primary,#2454d6);outline-offset:-3px}
-.vv-notification-entry:disabled,.vv-team-entry:disabled{cursor:progress}
+.vv-notification-remove,.vv-notification-removal button{flex:none;min-height:44px;padding:0 8px;border:0;border-radius:8px;background:transparent;color:var(--text-secondary,#536277);font:inherit;font-size:13px;font-weight:650;cursor:pointer}
+.vv-notification-remove{margin:2px 4px 2px 0}
+.vv-notification-remove:hover,.vv-notification-removal button:hover{background:var(--surface-muted,#f3f6fa)}
+.vv-notification-removal{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:0 12px 0 16px;border-bottom:1px solid var(--border,#d8dee8);color:var(--text-secondary,#536277);font-size:13px;line-height:1.4}
+.vv-notification-removal[hidden]{display:none}
+.vv-notification-removal span{padding-block:10px}
+.vv-notification-removal button{min-width:44px;color:var(--primary,#2454d6)}
+.vv-notification-entry:focus-visible,.vv-notification-remove:focus-visible,.vv-notification-removal button:focus-visible,.vv-notification-head button:focus-visible,.vv-notification-foot button:focus-visible,.vv-notification-retry:focus-visible{outline:2px solid var(--primary,#2454d6);outline-offset:-3px}
+.vv-notification-entry:disabled,.vv-notification-remove:disabled,.vv-notification-removal button:disabled,.vv-team-entry:disabled{cursor:progress}
 .vv-notification-dot{width:7px;height:7px;flex:none;margin-top:7px;border-radius:50%;background:var(--primary,#2454d6)}
 .vv-notification-item.is-read .vv-notification-dot{background:transparent}
 .vv-notification-copy{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,max-content);align-items:baseline;gap:5px 10px;flex:1;min-width:0;overflow-wrap:anywhere;word-break:normal}
