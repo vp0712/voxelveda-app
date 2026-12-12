@@ -150,7 +150,20 @@ async function main() {
       assert.match(mask, /data:image\/svg\+xml,/);
       assert.match(decodeURIComponent(mask), /<circle cx="12" cy="12" r="3"/,
         'The Lucide eye retains its circle in the rendered action mask');
-      evidence.workflows.push('A labelled invoice action renders the local Lucide SVG mask through the existing control.');
+      if (await page.evaluate(() => matchMedia('(hover: hover)').matches)) {
+        await view.hover();
+        assert.equal(await view.evaluate(node => getComputedStyle(node).filter), 'brightness(0.93)');
+        await page.mouse.down();
+        assert.equal(await view.evaluate(node => getComputedStyle(node).filter), 'brightness(0.85)');
+        await page.mouse.move(0, 0);
+        await page.mouse.up();
+        await page.evaluate(() => window.VoxelTheme.set('dark'));
+        await view.hover();
+        assert.equal(await view.evaluate(node => getComputedStyle(node).filter), 'brightness(1.08)');
+        await page.mouse.move(0, 0);
+        await page.evaluate(() => window.VoxelTheme.set('light'));
+      }
+      evidence.workflows.push('A labelled invoice action renders the local Lucide SVG, with stable hover and pressed feedback on pointer devices.');
     }
     for (const [name, width, height] of viewports) {
       await page.setViewportSize({ width, height });
@@ -208,8 +221,10 @@ async function main() {
     try {
       await retry.click();
       await page.getByText('Loading invoices…', { exact: true }).waitFor();
+      if (phase === 'after') assert.equal(await page.locator('#invoiceTableBody').getAttribute('aria-busy'), 'true');
     } finally { state.delay = null; release(); }
     await approved.waitFor();
+    if (phase === 'after') assert.equal(await page.locator('#invoiceTableBody').getAttribute('aria-busy'), null);
     await page.setViewportSize({ width: 390, height: 844 });
     await approved.getByRole('button', { name: 'View invoice', exact: true }).click();
     await page.getByText('Synthetic manufacturing service', { exact: true }).waitFor();
@@ -292,6 +307,30 @@ async function main() {
       await page.locator('[data-invoice-id="99"]').evaluate(node => node.scrollIntoView({ block: 'start' }));
       await page.screenshot({ path: path.join(evidenceDirectory, `${phase}-${engine}-phone-record-ids.png`), animations: 'disabled' });
       evidence.workflows.push('Keyboard opens an unclipped phone menu, End reaches Archive and Escape returns focus. Archive activates the existing confirmation without a write when cancelled.');
+
+      await page.setViewportSize({ width: 844, height: 390 });
+      await settle(page);
+      await more.evaluate(node => node.scrollIntoView({ block: 'center' }));
+      await more.focus();
+      await page.keyboard.press('ArrowUp');
+      await archive.waitFor();
+      await settle(page);
+      const activeItemVisibility = () => menu.evaluate(node => {
+        const top = node.getBoundingClientRect().top + node.clientTop;
+        const focus = document.activeElement.getBoundingClientRect();
+        const bottom = top + node.clientHeight;
+        const visible = node.contains(document.activeElement) && focus.top >= top - 1 && focus.bottom <= bottom + 1;
+        return { visible, top, bottom, focusTop: focus.top, focusBottom: focus.bottom, scrollTop: node.scrollTop, scrollHeight: node.scrollHeight,
+          focused: document.activeElement.textContent.trim() };
+      });
+      const lastItem = await activeItemVisibility();
+      assert(lastItem.visible, 'The last item focused by ArrowUp scrolls into view within a short menu: ' + JSON.stringify(lastItem));
+      await page.keyboard.press('p');
+      assert(await menu.getByRole('menuitem', { name: 'PDF', exact: true }).evaluate(node => node === document.activeElement));
+      assert((await activeItemVisibility()).visible, 'Typing the first letter keeps the matched action visible');
+      assert.equal(await menu.evaluate(node => getComputedStyle(node).animationName), 'none');
+      await page.keyboard.press('Escape');
+      evidence.workflows.push('In a short landscape viewport, keyboard focus stays visible while opening and searching the action menu, with reduced motion respected.');
     }
     await context.close();
     const reader = await openPage(browser, fixture, accounts.reader);

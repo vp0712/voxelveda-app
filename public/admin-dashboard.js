@@ -2821,7 +2821,8 @@ function ensureInvoiceCompanyFolders(){
  return invoiceCompanyFolderPanel;
 }
 window.addEventListener('storage',event=>{if(!event.key||['user','token'].includes(event.key)){
- invoiceLoadSequence++;invoiceCache=[];invoiceCompanyFolderPanel?.invalidate();document.getElementById('invoiceTableBody')?.replaceChildren();
+ invoiceLoadSequence++;invoiceCache=[];invoiceCompanyFolderPanel?.invalidate();
+ const tbody=document.getElementById('invoiceTableBody');tbody?.removeAttribute('aria-busy');tbody?.replaceChildren();
  ['invoiceTotalValue','invoiceUnpaidValue','invoiceSentPaidCount'].forEach(id=>setText(id,'Not available'));
 }});
 function invoiceMoney(value){return value===null||value===undefined||value===''||!Number.isFinite(Number(value))?'Not available':formatMoney(value)+' AUD';}
@@ -2838,6 +2839,7 @@ function invoiceActions(invoice){
 }
 async function loadInvoices() {
  const tbody=document.getElementById('invoiceTableBody');if(!tbody)return;
+ tbody.setAttribute('aria-busy','true');
  const sequence=++invoiceLoadSequence,owner=invoiceFolderOwner();ensureInvoiceCompanyFolders()?.refresh();setRegisterLoading(tbody,10,'Loading invoices…');['invoiceTotalValue','invoiceUnpaidValue','invoiceSentPaidCount'].forEach(id=>setText(id,'Loading…'));
  const state=registerPagerState.invoices||{},filters=registerFilters.invoices||{},sort={oldest:['date','asc'],newest:['date','desc'],name:['customer','asc'],status:['status','asc']}[state.sort||'oldest'];
  const query=new URLSearchParams({page:String(state.page||1),limit:String(state.pageSize||25),sort:sort[0],direction:sort[1]});
@@ -2866,6 +2868,7 @@ async function loadInvoices() {
   const filterCount=Number(query.has('status'))+Number(query.has('archived'))+Number(state.sort!=null&&state.sort!=='oldest');
   controls.querySelector('[data-invoice-filter-toggle]').textContent=filterCount?`Filters (${filterCount})`:'Filters';
  }catch(error){if(sequence!==invoiceLoadSequence||owner!==invoiceFolderOwner())return;tbody.innerHTML=`<tr><td colspan="10"><p role="alert">${escapeHtml(error.message)}</p><button data-vv-action-icon="refresh" class="secondary-btn" onclick="loadInvoices()">Retry invoices</button></td></tr>`;['invoiceTotalValue','invoiceUnpaidValue','invoiceSentPaidCount'].forEach(id=>setText(id,'Not available'));}
+ finally{if(sequence===invoiceLoadSequence && owner===invoiceFolderOwner())tbody.removeAttribute('aria-busy');}
 }
 function updateInvoiceMetrics(invoices,summary){
  setText('invoiceTotalValue',summary?invoiceMoney(summary.total_value):'Not available');setText('invoiceUnpaidValue',summary?invoiceMoney(summary.balance_value):'Not available');setText('invoiceSentPaidCount',summary?invoiceMoney(summary.paid_value):'Not available');
@@ -5757,26 +5760,32 @@ async function openAccessDialog(userId) {
     `Access Control: ${user.name}`,
     `
       <div class="form-grid" style="grid-template-columns:1fr 1fr;">
-        <select id="dialogAccessRole">
-          <option value="staff" ${user.role === 'staff' ? 'selected' : ''}>Staff</option>
-          <option value="sales" ${user.role === 'sales' ? 'selected' : ''}>Sales</option>
-          <option value="production" ${user.role === 'production' ? 'selected' : ''}>Production</option>
-          <option value="manager" ${user.role === 'manager' ? 'selected' : ''}>Manager</option>
-          <option value="supervisor" ${user.role === 'supervisor' ? 'selected' : ''}>Supervisor</option>
-          <option value="hr" ${user.role === 'hr' ? 'selected' : ''}>HR</option>
-          <option value="finance_user" ${user.role === 'finance_user' ? 'selected' : ''}>Finance User</option>
-          <option value="finance_admin" ${user.role === 'finance_admin' ? 'selected' : ''}>Finance Admin</option>
-          <option value="accountant" ${user.role === 'accountant' ? 'selected' : ''}>Accountant</option>
-          <option value="viewer" ${user.role === 'viewer' ? 'selected' : ''}>Viewer</option>
-          <option value="view_only" ${user.role === 'view_only' ? 'selected' : ''}>View Only</option>
-          ${['customer', 'client'].includes(savedRole) ? `<option value="${savedRole}" selected>Customer</option>` : ''}
-          <option value="admin" ${user.role === 'admin' ? 'selected' : ''}>Admin</option>
-          <option value="super_admin" ${user.role === 'super_admin' ? 'selected' : ''}>Super Admin</option>
-        </select>
-        <select id="dialogAccessActive">
-          <option value="1" ${user.active ? 'selected' : ''}>Active</option>
-          <option value="0" ${!user.active ? 'selected' : ''}>Disabled</option>
-        </select>
+        <label class="form-field">
+          <span>Role</span>
+          <select id="dialogAccessRole">
+            <option value="staff" ${user.role === 'staff' ? 'selected' : ''}>Staff</option>
+            <option value="sales" ${user.role === 'sales' ? 'selected' : ''}>Sales</option>
+            <option value="production" ${user.role === 'production' ? 'selected' : ''}>Production</option>
+            <option value="manager" ${user.role === 'manager' ? 'selected' : ''}>Manager</option>
+            <option value="supervisor" ${user.role === 'supervisor' ? 'selected' : ''}>Supervisor</option>
+            <option value="hr" ${user.role === 'hr' ? 'selected' : ''}>HR</option>
+            <option value="finance_user" ${user.role === 'finance_user' ? 'selected' : ''}>Finance User</option>
+            <option value="finance_admin" ${user.role === 'finance_admin' ? 'selected' : ''}>Finance Admin</option>
+            <option value="accountant" ${user.role === 'accountant' ? 'selected' : ''}>Accountant</option>
+            <option value="viewer" ${user.role === 'viewer' ? 'selected' : ''}>Viewer</option>
+            <option value="view_only" ${user.role === 'view_only' ? 'selected' : ''}>View Only</option>
+            ${['customer', 'client'].includes(savedRole) ? `<option value="${savedRole}" selected>Customer</option>` : ''}
+            <option value="admin" ${user.role === 'admin' ? 'selected' : ''}>Admin</option>
+            <option value="super_admin" ${user.role === 'super_admin' ? 'selected' : ''}>Super Admin</option>
+          </select>
+        </label>
+        <label class="form-field">
+          <span>Account status</span>
+          <select id="dialogAccessActive">
+            <option value="1" ${user.active ? 'selected' : ''}>Active</option>
+            <option value="0" ${!user.active ? 'selected' : ''}>Disabled</option>
+          </select>
+        </label>
       </div>
       <label class="access-toggle-row">
         <span>

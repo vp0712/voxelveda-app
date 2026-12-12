@@ -137,6 +137,42 @@ body[data-vv-theme] #invoiceSection .invoice-actions > .invoice-more-action {
   flex: 0 0 auto;
 }
 
+:is(#invoiceSection .invoice-actions, #invoice-action-menu) {
+  --invoice-action-hover-brightness: .93;
+  --invoice-action-pressed-brightness: .85;
+}
+
+html[data-color-mode="dark"] :is(#invoiceSection .invoice-actions, #invoice-action-menu) {
+  --invoice-action-hover-brightness: 1.08;
+  --invoice-action-pressed-brightness: 1.15;
+}
+
+@media (hover: hover) {
+  :is(#invoiceSection .invoice-actions, #invoice-action-menu) button:enabled:hover {
+    filter: brightness(var(--invoice-action-hover-brightness));
+  }
+}
+
+:is(#invoiceSection .invoice-actions, #invoice-action-menu) button:enabled:active {
+  filter: brightness(var(--invoice-action-pressed-brightness));
+}
+
+#invoice-action-menu button:focus-visible {
+  outline: 2px solid var(--accent, #2454d6);
+  outline-offset: -2px;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  #invoice-action-menu:not([hidden]) {
+    animation: invoice-menu-appear 120ms ease-out;
+  }
+
+  @keyframes invoice-menu-appear {
+    from { opacity: 0; }
+    to { opacity: 1; }
+  }
+}
+
 @container invoice-register (width < 64rem) {
   #invoiceSection .invoice-secondary-actions {
     display: none;
