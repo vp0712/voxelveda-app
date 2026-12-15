@@ -500,3 +500,6 @@ window.addEventListener('keydown', (event) => {
 });
 
 window.addEventListener('DOMContentLoaded', updateVoxelAiStage);
+window.addEventListener('DOMContentLoaded', () => {
+  window.VoxelRfqDraft?.applyDraft(document, window.location);
+});

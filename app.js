@@ -45,6 +45,7 @@ app.use(qrStaff.host);
 const applicationCors=cors(corsOptions());
 app.use((req,res,next)=>req.method==='POST'&&req.path==='/api/security/csp-report'&&req.headers.origin==='null'?next():applicationCors(req,res,next));
 app.post('/api/integrations/wacrm/events', ...require('./routes/wacrmInboxEvents'));
+app.all('/api/integrations/double/mcp', ...require('./routes/doubleMcp'));
 app.use('/api/auth',express.json({limit:'8kb',type:'application/json',verify:raw}));
 app.use(express.json({limit:process.env.JSON_BODY_LIMIT||'1mb',type:['application/json','application/csp-report','application/reports+json'],verify:raw}));
 app.use(express.urlencoded({extended:false,limit:process.env.FORM_BODY_LIMIT||'1mb'}));
