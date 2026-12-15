@@ -71,6 +71,10 @@ async function settingsBoundaries() {
     '../middleware/authorizationMiddleware': require('../middleware/authorizationMiddleware'),
     '../middleware/stepUpMiddleware': () => pass,
     '../middleware/requestContractMiddleware': require('../middleware/requestContractMiddleware'),
+    '../config/db': db,
+    '../services/doubleConnector': require('../services/doubleConnector'),
+    '../middleware/securityMiddleware': { rateLimit: () => pass },
+    '../services/auditService': { async logAudit(connection, entry) { audits.push(entry); } },
     '../services/checkoutSummaryService': {},
     '../controllers/automationGroupsController': { requireGroupManager: pass, list: pass, update: pass },
     '../controllers/settingsController': controller

@@ -1416,6 +1416,18 @@
               <button type="button" class="secondary-btn" data-automation-group="payment_reminders">Payment reminders group</button>
             </div>
           </div>
+          <div class="card hidden-section" id="doubleConnector" data-permission="MANAGE_ROLES">
+            <h3>The Double</h3>
+            <p>Let the enquiry assistant list services and prepare quote links. Customers review and submit their own requests.</p>
+            <p class="status-note" id="doubleStatus" role="status">Check the Hub before adding the server in The Double.</p>
+            <div class="vv-action-toolbar">
+              <button type="button" class="secondary-btn" id="doubleCheck" data-vv-action-text>Check status</button>
+              <button type="button" class="secondary-btn" id="doubleUrl" data-vv-action-text disabled>Copy server URL</button>
+              <button type="button" class="secondary-btn" id="doubleToken" data-vv-action-text disabled>Copy token</button>
+            </div>
+            <p class="status-note" id="doubleFeedback" role="status"></p>
+            <p>In The Double, open Library → Tools → MCP servers. Choose Bearer token and restrict access to the Voxel Veda agent. <a href="https://help.thedouble.ai/actions/tools/tools-overview" target="_blank" rel="noopener noreferrer">Setup guide</a></p>
+          </div>
           <div class="card">
             <h3>Company & Invoice Data</h3>
             <div class="form-grid" data-native-dirty-scope="company-settings">
@@ -1551,6 +1563,7 @@
 <script src="/attendance-display-admin.js"></script>
 <script src="/work-categories-admin.js"></script>
 <script src="/automation-groups-admin.js"></script>
+<script src="/double-connector.js" defer></script>
 <script src="/admin-dashboard.js?v=attendance-punch-gps"></script>
 <script src="/invoice-register.js" defer></script>
   <script src="/profile-avatar.js?v=20261013-staff-mobile"></script>

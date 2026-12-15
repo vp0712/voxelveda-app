@@ -103,6 +103,7 @@ function applicationFixture({ role = 'viewer', permissions = '[]', crmEnv = {} }
     './routes/deviceNoticeRoutes':express.Router(),
     './services/whatsappCrmLaunch':{ crmLaunchStatus: user => require('../services/whatsappCrmLaunch').crmLaunchStatus(user, crmEnv) },
     './routes/wacrmInboxEvents':[pass],
+    './routes/doubleMcp':[pass],
     './routes/googleAuthRoutes':express.Router(),
     './routes/customerIdentityRoutes':express.Router(),
     './routes/aiTeamRoutes':{feed:express.Router(),webhook:(_req,res)=>res.sendStatus(403),runner:(_req,res)=>res.sendStatus(403)},

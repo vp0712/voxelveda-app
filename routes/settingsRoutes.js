@@ -23,6 +23,16 @@ router.get('/work-categories', authMiddleware, requireAnyPermission('MANAGE_USER
 router.post('/work-categories', authMiddleware, requireAnyPermission('MANAGE_USERS'), requireStepUp('CHANGE_SYSTEM_SETTINGS'), bodyContract(categoryFields,{required:['request_id','name','reason']}), categoryHandler('saveCategory'));
 router.post('/work-categories/:id', authMiddleware, requireAnyPermission('MANAGE_USERS'), requireStepUp('CHANGE_SYSTEM_SETTINGS'), bodyContract(categoryFields,{required:['request_id','expected_revision','name','reason']}), categoryHandler('saveCategory'));
 
+const doubleConnector = require('../services/doubleConnector');
+const { rateLimit } = require('../middleware/securityMiddleware');
+const { logAudit } = require('../services/auditService');
+const pool = require('../config/db');
+router.get('/double-connector', authMiddleware, doubleConnector.requireAdministrator, doubleConnector.status);
+router.post('/double-connector/token', authMiddleware, doubleConnector.requireAdministrator,
+  rateLimit({ windowMs: 60000, max: 5, keyPrefix: 'settings:double-token', keyGenerator: req => req.user.id }),
+  requireStepUp('COPY_DOUBLE_CONNECTOR_TOKEN'), bodyContract([], { allowEmpty: true }),
+  doubleConnector.copyToken(entry => logAudit(pool, entry)));
+
 const groupFields = ['member_ids', 'expected_member_ids', 'reason'];
 router.get('/automation-groups', authMiddleware, automationGroups.requireGroupManager, automationGroups.list);
 router.post('/automation-groups/:group', authMiddleware, automationGroups.requireGroupManager,
