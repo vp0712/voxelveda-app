@@ -3,7 +3,7 @@
 // A stateless Streamable HTTP endpoint for The Double's remote tools.
 // It has no access to customer records and never calls an RFQ write endpoint.
 const express = require('express');
-const { createHash, timingSafeEqual } = require('node:crypto');
+const connector = require('../services/doubleConnector');
 const { rateLimit } = require('../middleware/securityMiddleware');
 const urls = require('../config/urls');
 const { services, buildFragment } = require('../public/rfqDraft');
@@ -33,16 +33,15 @@ const tools = [
 
 function authorize(req, res, next) {
   res.set('Cache-Control', 'no-store');
-  const digest = process.env.VV_DOUBLE_MCP_TOKEN_SHA256 || '';
-  if (process.env.VV_DOUBLE_MCP_ENABLED !== 'true' || !/^[a-f0-9]{64}$/.test(digest)) {
+  const state = connector.verifyCredential(req.headers.authorization);
+  if (state === 'disabled') {
     return res.status(404).json({ message: 'Route not found' });
   }
   // Machine-to-machine only. Never accept browser credentials or URL tokens.
   if (req.headers.origin !== undefined || req.headers.cookie !== undefined || req.originalUrl.includes('?')) {
     return res.sendStatus(403);
   }
-  const match = /^Bearer ([a-zA-Z0-9_-]{43,128})$/i.exec(req.headers.authorization || '');
-  if (!match || !timingSafeEqual(createHash('sha256').update(match[1]).digest(), Buffer.from(digest, 'hex'))) {
+  if (state !== 'verified') {
     return res.set('WWW-Authenticate', 'Bearer realm="voxel-rfq"').sendStatus(401);
   }
   if (req.method !== 'POST') return res.set('Allow', 'POST').sendStatus(405);
@@ -54,6 +53,7 @@ function authorize(req, res, next) {
 
 const object = value => value !== null && typeof value === 'object' && !Array.isArray(value);
 function toolResult(data) {
+  connector.toolSucceeded();
   return { content: [{ type: 'text', text: JSON.stringify(data) }], structuredContent: data };
 }
 

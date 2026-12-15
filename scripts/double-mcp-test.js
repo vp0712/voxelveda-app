@@ -6,6 +6,7 @@ const express = require('express');
 const { RateLimitService, setRateLimitServiceForTests } = require('../services/rateLimitService');
 const { services, applyDraft } = require('../public/rfqDraft');
 const { absolute } = require('../config/urls');
+const connector = require('../services/doubleConnector');
 
 const path = '/api/integrations/double/mcp';
 const token = randomBytes(32).toString('hex');
@@ -18,6 +19,7 @@ const draft = args => call('voxel_quote_link', args);
 async function test() {
   // Standalone process, local memory only. Never use a configured Redis or application token.
   setRateLimitServiceForTests(new RateLimitService({ env: { RATE_LIMIT_STORE: 'memory' } }));
+  delete process.env.VV_DOUBLE_MCP_SIGNING_KEY;
   delete process.env.VV_DOUBLE_MCP_ENABLED;
   delete process.env.VV_DOUBLE_MCP_TOKEN_SHA256;
   const app = express();
@@ -109,6 +111,74 @@ async function test() {
       assert.equal(doc.fields.customerApplication.value, '');
       assert.equal(doc.fields.privacyAccepted.checked, false);
     }
+    const admin = {
+      user: { id: 7, role: 'super_admin' },
+      session: { id: 11, assuranceLevel: 3, stepUpVerifiedAt: new Date().toISOString() }
+    };
+    const response = () => ({
+      code: 200, set(name, value) { this[name] = value; return this; },
+      status(code) { this.code = code; return this; },
+      json(body) { this.body = body; return this; }
+    });
+    for (const overrides of [
+      { authType: 'api_token' }, { session: null }, { securityContext: { impersonation: true } },
+      { securityContext: { breakGlass: true } }, { user: { id: 8, role: 'staff', permissions: ['MANAGE_USERS', 'MANAGE_ROLES'] } },
+      { user: { id: 9, role: 'admin', permission_boundary: ['MANAGE_USERS'] } }
+    ]) {
+      const denied = response();
+      connector.requireAdministrator({ ...admin, ...overrides }, denied, () => assert.fail('unexpected access'));
+      assert.equal(denied.code, 403);
+    }
+    let allowed = false;
+    const details = response();
+    connector.requireAdministrator(admin, details, () => { allowed = true; });
+    assert(allowed);
+    assert.equal(details['Cache-Control'], 'private, no-store');
+    connector.status(admin, details);
+    assert(details.body.lastToolCallAt);
+    assert.equal(details.body.canCopyToken, false);
+    assert.equal(details.body.token, undefined);
+    const key = randomBytes(32).toString('hex');
+    process.env.VV_DOUBLE_MCP_SIGNING_KEY = key;
+    assert.equal((await send(list)).status, 404, 'conflicting credential sources fail closed');
+    delete process.env.VV_DOUBLE_MCP_TOKEN_SHA256;
+    const audits = [];
+    const issue = connector.copyToken(async entry => audits.push(entry));
+    const delegated = { ...admin, user: { id: 9, role: 'admin', temporary_permissions: ['MANAGE_API_TOKENS'] } };
+    connector.status(delegated, details);
+    assert.equal(details.body.canCopyToken, false);
+    connector.status(admin, details);
+    assert.equal(details.body.canCopyToken, true);
+    for (const deniedReq of [delegated, { ...admin, headers: { origin: 'https://example.invalid' } },
+      { ...admin, headers: { 'sec-fetch-site': 'same-site' } }]) {
+      const denied = response();
+      await issue(deniedReq, denied);
+      assert.equal(denied.code, 403);
+      assert.equal(denied.body.token, undefined);
+    }
+    const stale = response();
+    await issue({ ...admin, session: { id: 11, assuranceLevel: 2 } }, stale);
+    assert.equal(stale.code, 403);
+    assert.equal(audits.length, 0);
+    const failure = response();
+    await connector.copyToken(async () => { throw new Error('audit unavailable'); })(admin, failure);
+    assert.equal(failure.code, 503);
+    assert.equal(failure.body.token, undefined);
+    const output = response();
+    await issue(admin, output);
+    const issued = output.body.token;
+    assert.equal(issued.length, 64);
+    assert.notEqual(issued, key);
+    assert.equal(audits.length, 1);
+    assert.equal(audits[0].actorId, 7);
+    assert(!JSON.stringify(audits).includes(issued));
+    assert.equal((await send(list, { Authorization: 'Bearer ' + issued })).status, 200);
+    assert.equal((await send(list, { Authorization: 'Bearer ' + key })).status, 401);
+    process.env.VV_DOUBLE_MCP_SIGNING_KEY = randomBytes(32).toString('hex');
+    assert.equal((await send(list, { Authorization: 'Bearer ' + issued })).status, 401);
+    delete process.env.VV_DOUBLE_MCP_SIGNING_KEY;
+    process.env.VV_DOUBLE_MCP_TOKEN_SHA256 = digest;
+
     // Exercise the dedicated limiter without hitting any production services.
     let status = 200;
     for (let i = 0; i < 61 && status === 200; i++) status = (await send(list)).status;

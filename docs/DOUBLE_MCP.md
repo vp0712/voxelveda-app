@@ -20,18 +20,11 @@ The focused test uses loopback, temporary credentials and an in-memory limiter. 
 
 ## Configure the provider after an approved deployment
 
-- The route stays off unless both settings are present. Use separate staging and production credentials. Generate 32 random bytes as 64 lowercase hex characters in a password manager. Use this value only in the provider's Bearer token field. Never use a staff session, WhatsApp token, or another system's credentials.
-- Set `VV_DOUBLE_MCP_TOKEN_SHA256` to the lowercase hexadecimal SHA-256 digest of the exact token text without a newline. For a local Bash session with history-safe entry, use the following. Only the digest prints. Keep the original value in your secure store.
-
-```bash
-read -r -s -p 'Dedicated Double token: ' VV_TOKEN
-printf '\n'
-printf '%s' "$VV_TOKEN" | openssl dgst -sha256 -r | cut -d ' ' -f 1
-unset VV_TOKEN
-```
-
-- Set `VV_DOUBLE_MCP_ENABLED=true` in the target service environment only when ready to test. Use the approved release workflow. No environment value belongs in Git, a URL or a conversation.
+- Keep the endpoint disabled until the application and permissions have been checked. Configure the target service with `VV_DOUBLE_MCP_ENABLED=true` and exactly one credential source. Separate production and staging. Keep credential values out of Git, logs, links and chat.
+- For Hub-managed setup, set `VV_DOUBLE_MCP_SIGNING_KEY` to 32 cryptographically random bytes encoded as 64 lowercase hexadecimal characters. Use the deployment secret store. The server derives a separate read-only credential scoped to this application origin. The signing key never goes to the browser or provider.
+- In the Hub, an admin or super admin with permanent user and role management rights opens Settings → The Double → Check status. Copy the server URL. Copy token requires permanent API token management permission and the Hub’s additional security verification. Each credential access is audited. Paste the credential only into the approved provider’s Bearer token field and clear the clipboard afterwards. The last successful tool call is specific to this server instance since startup. It does not prove channel delivery.
+- Alternatively, for an externally managed bearer token, omit the signing key and set `VV_DOUBLE_MCP_TOKEN_SHA256` to the lowercase hex SHA-256 digest of a dedicated, high-entropy 64-character hex token. Store the raw value in the provider. Hub token copy is disabled in this mode.
 - In [The Double tools](https://help.thedouble.ai/actions/tools/tools-overview), choose Library → Tools → MCP servers. Use the approved HTTPS host and path `/api/integrations/double/mcp`. The intended production address after rollout is `https://app.voxelveda.com/api/integrations/double/mcp`. Choose Bearer token and enter only the token value. Limit availability to the Voxel Veda enquiry agent. Keep approvals on during testing. The machine client must send application/json without cookies, browser Origin headers or URL parameters.
 - Confirm that exactly `voxel_services` and `voxel_quote_link` appear. Run the first with no arguments. Run the second with `{"service":"printing","quantity":5}`. Open the returned URL and check the editable project and quantity, empty contact fields and unchecked consent. Do not submit a production test. If the provider cannot discover these tools or the app has not been released, use the normal [quote form](https://app.voxelveda.com/request-quote) without a fragment and keep the integration paused.
 - For [WhatsApp Business](https://help.thedouble.ai/channels/whatsapp/connecting-whatsapp-business), check account availability and owner permissions first. Do not migrate an existing CRM number. Verify phone coexistence with Meta before registering a number. Cloud-only registration can disable the phone app. Keep real replies, Instagram, bookings, paid usage and voice calls disabled during verification.
-- To stop tool access, disable the endpoint and remove the provider connection. If rotating, replace the stored digest and the provider token together and verify that the old token is rejected. Pause replies separately in the provider. Disabling the Hub tool does not stop the agent from responding through already active channels.
+- To stop tool access, disable the endpoint and remove the provider connection. If rotating, replace the signing key or stored digest and update the provider token and verify that the old token is rejected. Pause replies separately in the provider. Disabling the Hub tool does not stop the agent from responding through already active channels.
