@@ -1,8 +1,8 @@
 (() => {
   'use strict';
   const viewLabels={all:'All',inventory:'Production inventory',quotation_stock:'Quotation stock',payment_reminders:'Payment reminders'};
-  const state={open:false,items:[],unread:null,page:1,pages:1,view:'all',inventoryAvailable:false,automationViews:{},viewUnread:0,loading:false,error:'',moreError:'',notice:'',pending:new Set(),request:null,returnFocus:null};
-  let panel,list,status,markAll,count,backdrop,viewControls,started=false,countRequest=null,countRevision=0;
+  const state={open:false,items:[],unread:null,page:1,pages:1,view:'all',inventoryAvailable:false,automationViews:{},viewUnread:0,loading:false,error:'',moreError:'',notice:'',removal:null,pending:new Set(),request:null,returnFocus:null};
+  let panel,list,status,markAll,count,backdrop,viewControls,removalFeedback,removalText,undoRemoval,started=false,countRequest=null,countRevision=0;
   const teamState={open:false,profile:null,items:[],before:null,detail:null,view:'feed',error:'',busy:false,revision:0,trigger:null};
   let teamPanel,teamContent,teamCount,teamBackdrop,teamStatusRequest;
   let accountEpoch=0,profileUserId='',accountIdentity=fingerprint(),preferenceForm,preferenceStatus,preferenceReload,notificationDialogClose;
@@ -15,7 +15,7 @@
     accountEpoch+=1;accountIdentity=fingerprint();countRevision+=1;
     for(const controller of requests)controller.abort();requests.clear();
     notificationDialogClose?.();notificationDialogClose=null;
-    close('account-change');state.items=[];state.unread=null;state.page=1;state.pages=1;state.view='all';state.inventoryAvailable=false;state.automationViews={};state.viewUnread=0;state.loading=false;state.error='';state.moreError='';state.notice='';state.pending.clear();state.request=null;state.returnFocus=null;countRequest=null;render();badges();
+    close('account-change');state.items=[];state.unread=null;state.page=1;state.pages=1;state.view='all';state.inventoryAvailable=false;state.automationViews={};state.viewUnread=0;state.loading=false;state.error='';state.moreError='';state.notice='';state.removal=null;state.pending.clear();state.request=null;state.returnFocus=null;countRequest=null;render();badges();
     closeTeam('account-change');
     Object.assign(teamState,{profile:null,items:[],before:null,detail:null,view:'feed',error:'',busy:false,revision:teamState.revision+1,trigger:null});
     teamStatusRequest=null;renderTeam();teamBadges();
@@ -71,6 +71,11 @@
   }
   function render() {
     if(!panel)return;badges();list.setAttribute('aria-busy',String(state.loading));
+    removalFeedback.hidden=!state.removal;
+    const feedback=state.removal?.message || '';
+    if(removalText.textContent!==feedback)removalText.textContent=feedback;
+    undoRemoval.hidden=!state.removal?.id;
+    undoRemoval.disabled=state.loading || state.pending.size>0;
     list.replaceChildren();
     for(const item of state.items){
       const article=document.createElement('li');article.className='vv-notification-item '+(Number(item.is_read)?'is-read':'is-unread');
@@ -79,7 +84,16 @@
       const content=document.createElement('span');content.className='vv-notification-copy';
       const title=document.createElement('strong');title.textContent=item.title || 'Notification';const message=document.createElement('span');message.className='vv-notification-message';message.textContent=item.message || '';
       const time=document.createElement('time');time.textContent=age(item.created_at);if(item.created_at)time.dateTime=String(item.created_at);
-      content.append(title,message,time);button.append(dot,content);article.append(button);list.append(article);
+      content.append(title,message,time);button.append(dot,content);
+      const remove=document.createElement('button');
+      remove.type='button';
+      remove.className='vv-notification-remove';
+      remove.dataset.notificationRemove=String(item.id);
+      remove.disabled=button.disabled;
+      remove.textContent='Remove';
+      remove.setAttribute('aria-label',`Remove notification: ${item.title || 'Notification'}`);
+      remove.addEventListener('click',()=>void changeRemoval(item.id,true,remove));
+      article.append(button,remove);list.append(article);
     }
     const message=state.error || state.moreError || state.notice || (state.loading?'Loading notifications…':!state.items.length?(state.view==='inventory'?'You have no inventory alerts.':state.view==='all'?'You have no notifications.':'No notifications in this group.'):'');statusMessage(message,Boolean(state.error || state.moreError));
   }
@@ -205,6 +219,52 @@
     if(state.loading || state.pending.size || !(currentUnread()>0))return;state.pending.add('all');countRevision+=1;render();
     const view=currentViewParameter();
     try{const data=await api('/mark-all-read'+(view?'?'+view:''),{method:'POST',body:'{}'});if(!sameAccount(epoch))return;acceptCount(data.unread);state.error='';await refresh(false,true);}catch(error){if(sameAccount(epoch)){state.error=error.message;render();}}finally{if(sameAccount(epoch)){state.pending.delete('all');render();}}
+  }
+
+  async function changeRemoval(id, removing, trigger) {
+    const epoch=checkAccount(),notificationId=Number(id);
+    if(!state.open || state.loading || state.pending.size || !Number.isSafeInteger(notificationId) || notificationId<1)return;
+    const index=state.items.findIndex(item=>Number(item.id)===notificationId);
+    if(removing ? index<0 : state.removal?.id!==notificationId)return;
+
+    const restoreFocus=document.activeElement===trigger;
+    const key=String(notificationId);
+    state.pending.add(key);
+    countRevision+=1;
+    state.error='';
+    render();
+    let changed=false;
+    try {
+      const path=removing?`/${key}`:`/${key}/restore`;
+      const result=await api(path,{method:removing?'DELETE':'POST',body:'{}'});
+      if(!sameAccount(epoch))return;
+      if(removing ? result.undo_available!==true : result.restored!==true) {
+        throw new Error(removing?'Notification removal could not be confirmed.':'Notification restore could not be confirmed.');
+      }
+      changed=true;
+      if(removing)state.items.splice(index,1);
+      state.removal=removing
+        ? {id:notificationId,message:'Notification moved to Trash.'}
+        : {id:null,message:'Notification restored.'};
+      if(state.open)await refresh(false,true);
+    } catch(error) {
+      if(sameAccount(epoch))state.error=error.message;
+    } finally {
+      if(sameAccount(epoch)){
+        state.pending.delete(key);
+        render();
+        if(changed && !state.open){
+          await countRequest;
+          if(sameAccount(epoch) && !state.open)void refreshCount();
+        }
+        if(restoreFocus && state.open && (!panel.contains(document.activeElement) || document.activeElement===trigger)){
+          const next=changed
+            ? (removing?undoRemoval:list.querySelector(`[data-notification-id="${key}"]`))
+            : (removing?list.querySelector(`[data-notification-remove="${key}"]`):undoRemoval);
+          (next || panel.querySelector('[data-notification-close]'))?.focus({preventScroll:true});
+        }
+      }
+    }
   }
 
   const teamApi=(path,options)=>requestJson('/api/ai-team'+path,options);
@@ -503,6 +563,11 @@
     viewControls=document.createElement('nav');viewControls.className='vv-notification-views';viewControls.setAttribute('aria-label','Notification view');viewControls.hidden=true;
     for(const [value,label]of Object.entries(viewLabels)){const button=document.createElement('button');button.type='button';button.textContent=label;button.dataset.notificationView=value;button.addEventListener('click',()=>void selectView(value));viewControls.append(button);}
     panel.querySelector('.vv-notification-head').insertAdjacentElement('afterend',viewControls);
+    removalFeedback=document.createElement('div');removalFeedback.className='vv-notification-removal';removalFeedback.hidden=true;
+    removalText=document.createElement('span');removalText.setAttribute('role','status');
+    undoRemoval=document.createElement('button');undoRemoval.type='button';undoRemoval.dataset.notificationUndo='';undoRemoval.textContent='Undo';
+    undoRemoval.addEventListener('click',()=>void changeRemoval(state.removal?.id,false,undoRemoval));
+    removalFeedback.append(removalText,undoRemoval);viewControls.insertAdjacentElement('afterend',removalFeedback);
     backdrop=document.createElement('div');backdrop.className='vv-notification-backdrop';backdrop.hidden=true;backdrop.setAttribute('aria-hidden','true');document.body.append(backdrop);document.body.append(panel);
     triggers().forEach(trigger=>{trigger.dataset.notificationToggle='';trigger.removeAttribute('onclick');});
     panel.querySelector('[data-notification-close]').addEventListener('click',()=>close());backdrop.addEventListener('click',()=>close());markAll.addEventListener('click',allRead);

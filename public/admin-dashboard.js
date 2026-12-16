@@ -1,9 +1,12 @@
 const token = '';
 window.VoxelAvatar?.clear();
-    localStorage.removeItem('token');
 let currentUser = {};
-try { currentUser = JSON.parse(localStorage.getItem('user') || '{}'); } catch { localStorage.removeItem('user'); }
-let currentRole = String(currentUser.role || localStorage.getItem('role') || '').trim().toLowerCase();
+let currentRole = '';
+try {
+  localStorage.removeItem('token');
+  currentUser = JSON.parse(localStorage.getItem('user') || '{}') || {};
+  currentRole = String(currentUser.role || localStorage.getItem('role') || '').trim().toLowerCase();
+} catch {}
 let redirectingToLogin = false;
 
 // Server session identity is authoritative; saved browser identity is refreshed in loadMe().
@@ -40,6 +43,7 @@ let rosterCache = [];
 let staffMessageCache = [];
 let staffWorkRequestCache = [];
 let attendanceSnapshot = new Map();
+let seenAccessAttempts = new Set();
 let attendanceFirstLoad = true;
 let shiftQrTimer = null;
 let shiftQrCountdownTimer = null;
@@ -157,7 +161,7 @@ function redirectToLogin(message = 'Your session expired. Please login again.') 
   if (redirectingToLogin) return;
   redirectingToLogin = true;
   window.VoxelAvatar?.clear();
-    ['user', 'role', 'token'].forEach(key => localStorage.removeItem(key));
+  try { ['user', 'role', 'token'].forEach(key => localStorage.removeItem(key)); } catch {}
   const params = new URLSearchParams({ message });
   window.location.replace(`/login?${params.toString()}`);
   throw new Error('Redirecting to login');
@@ -172,7 +176,7 @@ async function logout() {
     });
     if (!response.ok) throw new Error('Logout unavailable');
     window.VoxelAvatar?.clear();
-    ['user', 'role', 'token'].forEach(key => localStorage.removeItem(key));
+    try { ['user', 'role', 'token'].forEach(key => localStorage.removeItem(key)); } catch {}
     window.location.replace('/login');
   } catch {
     showToast('Sign out could not be confirmed. Please retry when connected.', { kind: 'error' });
@@ -701,11 +705,16 @@ function ensureRegisterControls(key, tbody, onChange) {
   controls.className = 'register-control-panel';
   if (compact) controls.classList.add('compact-register-controls');
   controls.dataset.registerControls = key;
+  const statusAndSort = `
+    <label><span>Status</span><select data-register-status="${key}"><option value="">All statuses</option></select></label>
+    <label><span>Sort</span><select data-register-sort="${key}"><option value="oldest">Oldest first</option><option value="newest">Newest first</option><option value="name">Name A–Z</option><option value="status">Status A–Z</option></select></label>`;
+  const filters = key === 'invoices' ? `
+    <button type="button" data-invoice-filter-toggle data-vv-action-text class="secondary-btn invoice-filter-toggle" aria-expanded="false" aria-controls="invoice-filter-fields">Filters</button>
+    <div id="invoice-filter-fields" class="invoice-filter-fields">${statusAndSort}</div>` : statusAndSort;
   controls.innerHTML = `
     <div class="register-search-controls">
       <label><span>${({ stock: 'Search loaded results', customers: 'Search customers', suppliers: 'Search suppliers' })[key] || 'Search records'}</span><input type="search" data-register-search="${key}" placeholder="Search this register"></label>
-      <label><span>Status</span><select data-register-status="${key}"><option value="">All statuses</option></select></label>
-      <label><span>Sort</span><select data-register-sort="${key}"><option value="oldest">Oldest first</option><option value="newest">Newest first</option><option value="name">Name A–Z</option><option value="status">Status A–Z</option></select></label>
+      ${filters}
     </div>
     <div class="register-result-count">
       ${compact ? '' : '<strong>Register view</strong>'}
@@ -727,12 +736,17 @@ function ensureRegisterControls(key, tbody, onChange) {
   const table = tbody.closest('table');
   tableCard.insertBefore(controls, table || tableCard.firstChild);
   controls.querySelector('[data-register-export]')?.addEventListener('click', () => downloadCsv(report));
+  const filterToggle = controls.querySelector('[data-invoice-filter-toggle]');
+  filterToggle?.addEventListener('click', () => {
+    filterToggle.setAttribute('aria-expanded', String(filterToggle.getAttribute('aria-expanded') !== 'true'));
+  });
   let invoiceSearchTimer;
   const refreshLocal = () => key==='invoices'?loadInvoices():registerRendererArgs[key] && renderRegisterPage(registerRendererArgs[key]);
   ['search', 'status', 'sort'].forEach(kind => {
     const input = controls.querySelector(`[data-register-${kind}="${key}"]`);
     input?.addEventListener(kind === 'search' ? 'input' : 'change', () => {
       registerPagerState[key] = { ...(registerPagerState[key] || {}), page:1, [kind]:input.value };
+      if (key === 'invoices' && kind !== 'sort') delete registerFilters.invoices[kind];
       if(key==='invoices'&&kind==='search'){clearTimeout(invoiceSearchTimer);invoiceSearchTimer=setTimeout(refreshLocal,200);}else refreshLocal();
     });
   });
@@ -774,8 +788,13 @@ function openRecordRegister(kind,filters={}) {
     const fy=document.getElementById('expenseFinancialYear'),search=document.getElementById('expenseSearch');
     if(fy)fy.value=filters.fy||'';if(search)search.value=filters.search||'';expensePage=1;
   }
-  if(registerPagerState[kind])registerPagerState[kind].page=1;
+  if (kind === 'invoices') resetInvoicePagerFilters();
+  else if(registerPagerState[kind])registerPagerState[kind].page=1;
   goSection(registerSections[kind]);
+}
+function resetInvoicePagerFilters() {
+  const state = registerPagerState.invoices;
+  if (state) registerPagerState.invoices = { page: 1, pageSize: state.pageSize, sort: state.sort };
 }
 function dashboardPeriodFilters(kind,status) {
   const fy=String(dashboardStatsCache?.finance?.financial_year||'').slice(0,4);
@@ -812,7 +831,7 @@ function restoreAdminFilters() {
   if(registerSections[kind]){try{const parsed=JSON.parse(query.get('filters')||'{}');if(parsed&&typeof parsed==='object'&&!Array.isArray(parsed))registerFilters[kind]=parsed;}catch{} }
 }
 restoreAdminFilters();
-window.addEventListener('popstate',event=>{restoringAdminNavigation=true;Object.keys(registerFilters).forEach(key=>registerFilters[key]=event.state?.filters?.[key]||{});restoreAdminFilters();const section=event.state?.section||requestedAdminSection();if(section)goSection(section);restoringAdminNavigation=false;});
+window.addEventListener('popstate',event=>{restoringAdminNavigation=true;Object.keys(registerFilters).forEach(key=>registerFilters[key]=event.state?.filters?.[key]||{});restoreAdminFilters();const section=event.state?.section||requestedAdminSection();if(section==='invoiceSection')resetInvoicePagerFilters();if(section)goSection(section);restoringAdminNavigation=false;});
 
 function renderRegisterPage({ key, tbody, rows, colspan, emptyMessage, rowRenderer, onChange, remoteMeta }) {
   registerRendererArgs[key] = { key, tbody, rows, colspan, emptyMessage, rowRenderer, onChange, remoteMeta };
@@ -842,11 +861,18 @@ function renderRegisterPage({ key, tbody, rows, colspan, emptyMessage, rowRender
   ensureRegisterControls(key, tbody, onChange || (() => {}));
 
   const state = registerPagerState[key];
+  const activeStatus = state.status || (key === 'invoices' && typeof filters.status === 'string' ? filters.status : '');
+  if (key === 'invoices') {
+    const searchControl = document.querySelector('[data-register-search="invoices"]');
+    const search = state.search || filters.search || '';
+    if (searchControl && searchControl.value !== search) searchControl.value = search;
+  }
   const statusControl = document.querySelector(`[data-register-status="${key}"]`);
   if (statusControl) {
     const statuses = remoteMeta?['draft','approved','sent','paid','rejected']: [...new Set((rows || []).map(row => String(row.status || 'unknown').toLowerCase()))].sort();
+    if (key === 'invoices' && activeStatus && !statuses.includes(activeStatus)) statuses.push(activeStatus);
     statusControl.innerHTML = '<option value="">All statuses</option>' + statuses.map(status => `<option value="${escapeHtml(status)}">${escapeHtml(status.replaceAll('_',' '))}</option>`).join('');
-    statusControl.value = state.status || '';
+    statusControl.value = activeStatus;
     if (['customers', 'suppliers', 'stock', 'stockUsage', 'raw_material', 'packaging'].includes(key)) {
       statusControl.closest('label').hidden = !state.status && !statuses.some(status => status !== 'unknown');
     }
@@ -967,12 +993,14 @@ function getSeenAccessAttempts() {
   try {
     return new Set(JSON.parse(localStorage.getItem(accessAttemptSeenKey()) || '[]'));
   } catch {
-    return new Set();
+    return seenAccessAttempts;
   }
 }
 
 function saveSeenAccessAttempts(ids) {
-  localStorage.setItem(accessAttemptSeenKey(), JSON.stringify(Array.from(ids).slice(-200)));
+  const recentIds = [...ids].slice(-200);
+  seenAccessAttempts = new Set(recentIds);
+  try { localStorage.setItem(accessAttemptSeenKey(), JSON.stringify(recentIds)); } catch {}
 }
 
 async function loadAccessAttempts() {
@@ -1049,6 +1077,7 @@ function setupNavigation() {
       if (btn.dataset.section === 'approvalsSection') window.VoxelWorkflowUI?.load();
       if (btn.dataset.section === 'procurementSection') window.VoxelProcurementUI?.load();
       if (btn.dataset.section === 'trashSection') loadTrash();
+      if (btn.dataset.section === 'settingsSection') loadEmailControl();
       toggleMobileMenu(false);
     };
   });
@@ -1073,11 +1102,6 @@ function openOperationsSection(sectionId) {
     heading.tabIndex = -1;
     heading.focus();
   }
-}
-
-function openAdminViewFromUrl() {
-  const section = requestedAdminSection();
-  if (section && canAccessAdminSection(section)) window.setTimeout(() => goSection(section), 0);
 }
 
 function renderCompanyForms() {
@@ -1680,8 +1704,10 @@ async function loadMe() {
 
   currentUser = { ...data.user, role };
   currentRole = role;
-  localStorage.setItem('user', JSON.stringify(currentUser));
-  localStorage.setItem('role', role);
+  try {
+    localStorage.setItem('user', JSON.stringify(currentUser));
+    localStorage.setItem('role', role);
+  } catch {}
 
   if (!['admin', 'super_admin'].includes(role)) {
     const hasWorkspaceSection = Object.keys(ADMIN_SECTION_ACCESS).some(canAccessAdminSection);
@@ -1705,7 +1731,7 @@ async function loadRestrictedWorkspaceData() {
   const jobs = [];
   if (hasCurrentPermission('dashboard')) jobs.push(loadDashboardStats());
   if (hasCurrentPermission('rfqs')) jobs.push(loadRFQs());
-  if (hasCurrentPermission('invoices')) jobs.push(loadInvoices());
+  if (hasCurrentPermission('invoices') && requestedAdminSection() !== 'invoiceSection') jobs.push(loadInvoices());
   if (hasCurrentPermission('customers')) jobs.push(loadCustomers());
   if (hasCurrentPermission('suppliers')) jobs.push(loadSuppliers());
   if (hasCurrentPermission('expenses')) jobs.push(loadExpenses());
@@ -2765,7 +2791,11 @@ async function invoiceAction(invoiceId, action) {
 }
 
 let invoiceLoadSequence=0, invoiceCompanyFolderPanel=null;
-const invoiceFolderOwner=()=>String(currentUser?.id||'')+':'+String(localStorage.getItem('user')||'');
+function invoiceFolderOwner() {
+  const id = String(currentUser?.id || '');
+  try { return id + ':' + String(localStorage.getItem('user') || ''); }
+  catch { return id; }
+}
 function invoiceCompanyFolderQuery(){
  const state=registerPagerState.invoices||{},filters=registerFilters.invoices||{},query=new URLSearchParams();
  if(state.search||filters.search)query.set('search',state.search||filters.search);
@@ -2791,7 +2821,8 @@ function ensureInvoiceCompanyFolders(){
  return invoiceCompanyFolderPanel;
 }
 window.addEventListener('storage',event=>{if(!event.key||['user','token'].includes(event.key)){
- invoiceLoadSequence++;invoiceCache=[];invoiceCompanyFolderPanel?.invalidate();document.getElementById('invoiceTableBody')?.replaceChildren();
+ invoiceLoadSequence++;invoiceCache=[];invoiceCompanyFolderPanel?.invalidate();
+ const tbody=document.getElementById('invoiceTableBody');tbody?.removeAttribute('aria-busy');tbody?.replaceChildren();
  ['invoiceTotalValue','invoiceUnpaidValue','invoiceSentPaidCount'].forEach(id=>setText(id,'Not available'));
 }});
 function invoiceMoney(value){return value===null||value===undefined||value===''||!Number.isFinite(Number(value))?'Not available':formatMoney(value)+' AUD';}
@@ -2808,6 +2839,7 @@ function invoiceActions(invoice){
 }
 async function loadInvoices() {
  const tbody=document.getElementById('invoiceTableBody');if(!tbody)return;
+ tbody.setAttribute('aria-busy','true');
  const sequence=++invoiceLoadSequence,owner=invoiceFolderOwner();ensureInvoiceCompanyFolders()?.refresh();setRegisterLoading(tbody,10,'Loading invoices…');['invoiceTotalValue','invoiceUnpaidValue','invoiceSentPaidCount'].forEach(id=>setText(id,'Loading…'));
  const state=registerPagerState.invoices||{},filters=registerFilters.invoices||{},sort={oldest:['date','asc'],newest:['date','desc'],name:['customer','asc'],status:['status','asc']}[state.sort||'oldest'];
  const query=new URLSearchParams({page:String(state.page||1),limit:String(state.pageSize||25),sort:sort[0],direction:sort[1]});
@@ -2830,8 +2862,13 @@ async function loadInvoices() {
   const sum=data.summary;
   updateInvoiceMetrics(invoiceCache,sum);
   const controls=document.querySelector('[data-register-controls="invoices"]');let note=controls.querySelector('.register-filter-note');if(!note){note=document.createElement('p');note.className='register-filter-note';controls.append(note);}note.textContent=`Totals cover all ${Number(data.total)} matching records. ${query.get('search')||query.get('status')||query.get('folder')||query.get('from')||query.get('to')||query.get('payment_state')||state.archived?'Filters active.':'No active filters.'}`;
-  if(hasCurrentPermission('VOID_TRANSACTION')&&!controls.querySelector('[data-invoice-archive]')){const label=document.createElement('label');label.innerHTML='Records <select data-invoice-archive><option value="">Active</option><option value="archived">Archived</option></select>';controls.querySelector('.register-search-controls').append(label);label.querySelector('select').onchange=event=>{registerPagerState.invoices={...registerPagerState.invoices,page:1,archived:event.target.value==='archived'};loadInvoices();};}
+  if(hasCurrentPermission('VOID_TRANSACTION')&&!controls.querySelector('[data-invoice-archive]')){const label=document.createElement('label');label.innerHTML='<span>Records</span><select data-invoice-archive><option value="">Active</option><option value="archived">Archived</option></select>';controls.querySelector('.invoice-filter-fields').append(label);label.querySelector('select').onchange=event=>{delete registerFilters.invoices.archived;registerPagerState.invoices={...registerPagerState.invoices,page:1,archived:event.target.value==='archived'};loadInvoices();};}
+  const archiveFilter=controls.querySelector('[data-invoice-archive]');
+  if(archiveFilter)archiveFilter.value=query.get('archived')==='true'?'archived':'';
+  const filterCount=Number(query.has('status'))+Number(query.has('archived'))+Number(state.sort!=null&&state.sort!=='oldest');
+  controls.querySelector('[data-invoice-filter-toggle]').textContent=filterCount?`Filters (${filterCount})`:'Filters';
  }catch(error){if(sequence!==invoiceLoadSequence||owner!==invoiceFolderOwner())return;tbody.innerHTML=`<tr><td colspan="10"><p role="alert">${escapeHtml(error.message)}</p><button data-vv-action-icon="refresh" class="secondary-btn" onclick="loadInvoices()">Retry invoices</button></td></tr>`;['invoiceTotalValue','invoiceUnpaidValue','invoiceSentPaidCount'].forEach(id=>setText(id,'Not available'));}
+ finally{if(sequence===invoiceLoadSequence && owner===invoiceFolderOwner())tbody.removeAttribute('aria-busy');}
 }
 function updateInvoiceMetrics(invoices,summary){
  setText('invoiceTotalValue',summary?invoiceMoney(summary.total_value):'Not available');setText('invoiceUnpaidValue',summary?invoiceMoney(summary.balance_value):'Not available');setText('invoiceSentPaidCount',summary?invoiceMoney(summary.paid_value):'Not available');
@@ -5723,26 +5760,32 @@ async function openAccessDialog(userId) {
     `Access Control: ${user.name}`,
     `
       <div class="form-grid" style="grid-template-columns:1fr 1fr;">
-        <select id="dialogAccessRole">
-          <option value="staff" ${user.role === 'staff' ? 'selected' : ''}>Staff</option>
-          <option value="sales" ${user.role === 'sales' ? 'selected' : ''}>Sales</option>
-          <option value="production" ${user.role === 'production' ? 'selected' : ''}>Production</option>
-          <option value="manager" ${user.role === 'manager' ? 'selected' : ''}>Manager</option>
-          <option value="supervisor" ${user.role === 'supervisor' ? 'selected' : ''}>Supervisor</option>
-          <option value="hr" ${user.role === 'hr' ? 'selected' : ''}>HR</option>
-          <option value="finance_user" ${user.role === 'finance_user' ? 'selected' : ''}>Finance User</option>
-          <option value="finance_admin" ${user.role === 'finance_admin' ? 'selected' : ''}>Finance Admin</option>
-          <option value="accountant" ${user.role === 'accountant' ? 'selected' : ''}>Accountant</option>
-          <option value="viewer" ${user.role === 'viewer' ? 'selected' : ''}>Viewer</option>
-          <option value="view_only" ${user.role === 'view_only' ? 'selected' : ''}>View Only</option>
-          ${['customer', 'client'].includes(savedRole) ? `<option value="${savedRole}" selected>Customer</option>` : ''}
-          <option value="admin" ${user.role === 'admin' ? 'selected' : ''}>Admin</option>
-          <option value="super_admin" ${user.role === 'super_admin' ? 'selected' : ''}>Super Admin</option>
-        </select>
-        <select id="dialogAccessActive">
-          <option value="1" ${user.active ? 'selected' : ''}>Active</option>
-          <option value="0" ${!user.active ? 'selected' : ''}>Disabled</option>
-        </select>
+        <label class="form-field">
+          <span>Role</span>
+          <select id="dialogAccessRole">
+            <option value="staff" ${user.role === 'staff' ? 'selected' : ''}>Staff</option>
+            <option value="sales" ${user.role === 'sales' ? 'selected' : ''}>Sales</option>
+            <option value="production" ${user.role === 'production' ? 'selected' : ''}>Production</option>
+            <option value="manager" ${user.role === 'manager' ? 'selected' : ''}>Manager</option>
+            <option value="supervisor" ${user.role === 'supervisor' ? 'selected' : ''}>Supervisor</option>
+            <option value="hr" ${user.role === 'hr' ? 'selected' : ''}>HR</option>
+            <option value="finance_user" ${user.role === 'finance_user' ? 'selected' : ''}>Finance User</option>
+            <option value="finance_admin" ${user.role === 'finance_admin' ? 'selected' : ''}>Finance Admin</option>
+            <option value="accountant" ${user.role === 'accountant' ? 'selected' : ''}>Accountant</option>
+            <option value="viewer" ${user.role === 'viewer' ? 'selected' : ''}>Viewer</option>
+            <option value="view_only" ${user.role === 'view_only' ? 'selected' : ''}>View Only</option>
+            ${['customer', 'client'].includes(savedRole) ? `<option value="${savedRole}" selected>Customer</option>` : ''}
+            <option value="admin" ${user.role === 'admin' ? 'selected' : ''}>Admin</option>
+            <option value="super_admin" ${user.role === 'super_admin' ? 'selected' : ''}>Super Admin</option>
+          </select>
+        </label>
+        <label class="form-field">
+          <span>Account status</span>
+          <select id="dialogAccessActive">
+            <option value="1" ${user.active ? 'selected' : ''}>Active</option>
+            <option value="0" ${!user.active ? 'selected' : ''}>Disabled</option>
+          </select>
+        </label>
       </div>
       <label class="access-toggle-row">
         <span>
@@ -6094,7 +6137,6 @@ async function loadSettings() {
   if (testRecipient && !testRecipient.value.trim()) testRecipient.value = companyEmail?.value || 'info@voxelveda.com';
 
   updateQrTargetFromType();
-  loadEmailControl();
 }
 
 async function saveSettings() {
@@ -6366,6 +6408,7 @@ async function refreshAllSystemData() {
     loadAdminWorkHubRequests(),
     loadSettings()
   ]);
+  if (!document.getElementById('settingsSection')?.classList.contains('hidden-section')) await loadEmailControl();
 
   showToast('System data refreshed', {kind:'info'});
 }
@@ -7800,7 +7843,6 @@ async function bootAdminDashboard() {
     const user = await loadMe();
     if (!user || redirectingToLogin) return;
 
-    openAdminViewFromUrl();
     loadNotificationCenter();
     setInterval(loadNotificationCenter, 60000);
 
@@ -7812,7 +7854,7 @@ async function bootAdminDashboard() {
     await Promise.all([
       loadDashboardStats(),
       loadRFQs(),
-      loadInvoices(),
+      requestedAdminSection() === 'invoiceSection' ? null : loadInvoices(),
       loadTasks(),
       loadAnnouncements(),
       loadStaff(),

@@ -2,6 +2,7 @@ const crypto = require('crypto');
 const pool = require('../config/db');
 const { ensureOperationalTrustSchema } = require('./operationalTrustSchema');
 const { effectivePermissions } = require('./authorizationService');
+const { canUseSession } = require('./accountSecurityProofService');
 
 const TOKEN_PREFIX = 'vv_pat_';
 
@@ -37,12 +38,12 @@ async function authenticateApiToken(token, req) {
   const tokenHash = hashToken(token);
   const [[row]] = await pool.query(
     `SELECT t.id AS token_id, t.user_id, t.scopes_json, u.email, u.username, u.role, u.permissions,
-            u.active, u.account_status, u.deleted_at
+            u.active, u.account_status, u.deleted_at, u.password_reset_required
      FROM user_api_tokens t JOIN users u ON u.id = t.user_id
      WHERE t.token_hash = ? AND t.revoked_at IS NULL AND t.expires_at > NOW() LIMIT 1`,
     [tokenHash]
   );
-  if (!row || Number(row.active) !== 1 || row.deleted_at || ['INVITED', 'PASSWORD_RESET_REQUIRED', 'LOCKED', 'SUSPENDED', 'DISABLED', 'TERMINATED'].includes(String(row.account_status).toUpperCase())) return null;
+  if (!canUseSession(row)) return null;
   const scopes = Array.isArray(row.scopes_json) ? row.scopes_json : JSON.parse(row.scopes_json || '[]');
   await pool.query(
     'UPDATE user_api_tokens SET last_used_at = NOW(), last_used_ip = ?, last_used_user_agent = ? WHERE id = ?',

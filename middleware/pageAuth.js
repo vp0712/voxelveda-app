@@ -9,6 +9,7 @@ const { ensureSecuritySchema } = require('../services/securitySchema');
 const { validateSession } = require('../services/sessionService');
 const { requiresMfa } = require('../services/mfaService');
 const { hasPermission } = require('../services/authorizationService');
+const { canUseSession } = require('../services/accountSecurityProofService');
 
 function parsePermissions(value) {
   if (!value) return [];
@@ -51,14 +52,13 @@ function pageAuth({ adminOnly = false, allowMfaSetup = false, signInEntry = fals
       const session = await validateSession(credential.token, decoded);
       if (!session) return rejectSession();
       const [[user]] = await pool.query(
-        `SELECT id, email, username, role, permissions, active, account_status, session_version, mfa_enabled
+        `SELECT id, email, username, role, permissions, active, account_status, session_version, mfa_enabled, password_reset_required
          FROM users
          WHERE id = ? AND deleted_at IS NULL
          LIMIT 1`,
         [decoded.id]
       );
-      const blocked = ['INVITED', 'PASSWORD_RESET_REQUIRED', 'LOCKED', 'SUSPENDED', 'DISABLED', 'TERMINATED'];
-      if (!user || Number(user.active) === 0 || blocked.includes(String(user.account_status).toUpperCase()) || Number(user.session_version) !== Number(session.session_version)) return rejectSession();
+      if (!canUseSession(user) || Number(user.session_version) !== Number(session.session_version)) return rejectSession();
 
       const role = String(user.role || decoded.role || 'staff').trim().toLowerCase();
       if (!allowMfaSetup && (requiresMfa(role) || Number(user.mfa_enabled) === 1) && Number(session.assurance_level || 1) < 2) {

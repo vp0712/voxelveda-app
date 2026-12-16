@@ -47,7 +47,8 @@
       let label = document.getElementById(id);
       if (!label) { label = document.createElement('span'); label.id = id; label.className = 'field-error'; field.after(label); }
       label.textContent = Array.isArray(message) ? message.join(' ') : String(message);
-      field.setAttribute('aria-describedby', id);
+      const ids = (field.getAttribute('aria-describedby') || '').split(/\s+/).filter(Boolean);
+      if (!ids.includes(id)) field.setAttribute('aria-describedby', [...ids, id].join(' '));
     }
     root.querySelector('[aria-invalid="true"]')?.focus();
   }
@@ -79,11 +80,18 @@
     if (!event.target.matches('input,textarea,select')) return;
     const field = event.target;
     field.setCustomValidity?.('');
-    if (field.getAttribute('aria-invalid') === 'true') {
+    if (field.getAttribute('aria-invalid') !== 'true') return;
+    const ids = (field.getAttribute('aria-describedby') || '').split(/\s+/).filter(Boolean);
+    const remaining = ids.filter(id => {
+      const label = document.getElementById(id);
+      if (!label?.matches('.field-error, .vv-validation-error')) return true;
+      label.remove();
+      return false;
+    });
+    if (remaining.length !== ids.length) {
       field.removeAttribute('aria-invalid');
-      const label = document.getElementById(field.getAttribute('aria-describedby'));
-      if (label?.classList.contains('field-error')||label?.classList.contains('vv-validation-error')) label.remove();
-      field.removeAttribute('aria-describedby');
+      if (remaining.length) field.setAttribute('aria-describedby', remaining.join(' '));
+      else field.removeAttribute('aria-describedby');
     }
   });
   document.addEventListener('DOMContentLoaded', () => {

@@ -103,6 +103,7 @@ async function checkRequestState(browser, entry, invitation) {
   await page.route('**' + endpoint, async route => {
     calls += 1;
     if (calls === 1) { await new Promise(resolve => setTimeout(resolve, 550)); await route.abort().catch(() => {}); }
+    else if (calls === 2) await route.fulfill({ status: 200, contentType: 'text/html', body: '<p>Synthetic gateway fallback</p>' });
     else await json(route, { message: invitation ? 'Invitation accepted.' : 'If your account is eligible, an email will be sent.' });
   });
   await page.goto(entry.url + (invitation ? '/accept-invite#token=' + 'T'.repeat(64) : '/forgot-password'));
@@ -115,9 +116,13 @@ async function checkRequestState(browser, entry, invitation) {
   await form.locator('button[aria-busy], button:disabled').first().waitFor();
   await page.getByRole('status').filter({ hasText: /timed out/ }).waitFor();
   assert.equal(calls, 1, 'Parallel clicks produce one request');
-  await form.getByRole('button', { name: invitation ? 'Activate account' : 'Send reset link' }).click();
+  const submit = form.getByRole('button', { name: invitation ? 'Activate account' : 'Send reset link' });
+  await submit.click();
+  await page.getByRole('status').filter({ hasText: /response could not be confirmed/ }).waitFor();
+  assert.equal(calls, 2, 'A non-JSON response does not complete the form');
+  await submit.click();
   await page.getByRole('status').filter({ hasText: invitation ? 'Invitation accepted' : 'email will be sent' }).waitFor();
-  assert.equal(calls, 2, 'Timeout retry admits a new attempt');
+  assert.equal(calls, 3, 'Timeout and malformed response leave the form retryable');
   await page.close();
 }
 

@@ -127,11 +127,27 @@ async function checkMfaAndAccountState(admin) {
   const [first, second] = await Promise.all([auth('/mfa/setup/start', {}, setupLogin.jar), auth('/mfa/setup/start', {}, setupLogin.jar)]);
   const secret = status(first,200).data.manual_key;
   assert.equal(status(second,200).data.manual_key,secret);
-  const answers = await Promise.all([auth('/mfa/setup/confirm',{code:totp(secret)},setupLogin.jar),auth('/mfa/setup/confirm',{code:totp(secret)},setupLogin.jar)]);
+  const normalQuery = pool.query;
+  let failedTelemetry = 0;
+  pool.query = function (sql, params) {
+    if ((sql.startsWith('UPDATE users SET failed_login_count = 0') && params?.[0] === staff.id) ||
+        (sql.includes('INSERT INTO security_events') && params?.[1] === staff.id && params?.[2] === 'MFA_ENABLED')) {
+      failedTelemetry++;
+      return Promise.reject(Object.assign(new Error('Synthetic telemetry outage'), { code: 'TEST_TELEMETRY_OFFLINE' }));
+    }
+    return normalQuery.call(this, sql, params);
+  };
+  let answers;
+  try {
+    const confirm = () => auth('/mfa/setup/confirm', { code: totp(secret) }, setupLogin.jar);
+    answers = await Promise.all([confirm(), confirm()]);
+  } finally { pool.query = normalQuery; }
   assert.deepEqual(answers.map(value => value.status).sort(),[200,400]);
+  assert.equal(failedTelemetry, 2, 'Committed enrollment responds even when both sign-in telemetry writes fail');
   const enrolled = answers.find(value => value.status === 200);
   assert.equal(enrolled.data.recovery_codes.length, 10);
   await validSession(enrolled.jar);
+  status(await auth('/mfa/enroll/start', { current_password: formerPassword }, enrolled.jar), 409);
   const challenge = status(await login(staff),202);
   status(await auth('/mfa/verify', { challenge_token: challenge.data.challenge_token, code: totp(secret) }), 400);
   const verify = () => auth('/mfa/verify', { code: enrolled.data.recovery_codes[0] }, challenge.jar);
@@ -196,6 +212,26 @@ async function checkInvitationsAndCounter() {
   assert.equal((await loadStats()).failed_login_count,0);
 }
 
+async function checkLegacyResetFlag() {
+  const user = await fixtureUser();
+  const existing = status(await login(user), 200);
+  const token = await require('../services/apiTokenService').createApiToken({
+    user: { ...user, permissions: ['VIEW_ATTENDANCE'] }, name: 'Synthetic legacy reset fixture',
+    scopes: ['VIEW_ATTENDANCE'], expiresAt: new Date(Date.now() + 600000), createdBy: user.id
+  });
+  await pool.query('UPDATE users SET password_reset_required=1 WHERE id=?', [user.id]);
+  status(await login(user), 401);
+  await validSession(existing.jar, 401);
+  assert.equal(await require('../services/apiTokenService').authenticateApiToken(token.token, {}), null);
+  const directSession = await createAuthenticatedSession({ user, req: { secure: true, headers: {}, get: () => 'AUTH PROOF FIXTURE' },
+    res: { cookie: () => assert.fail('Reset-required account issued a session') } });
+  assert.equal(directSession, null);
+  const recovery = await issueReset(user);
+  assert.ok(recovery, 'An active legacy account can still request password recovery');
+  status(await reset(recovery), 200);
+  status(await login(user, newPassword), 200);
+}
+
 async function main() {
   assert.equal((await pool.query('SELECT DATABASE() AS name'))[0][0].name,db.database);
   await require('../services/retainedMigrationRunner').runRetainedMigrations({pool,logger:{info(){},log(){},warn(){},error(){}}});
@@ -207,7 +243,8 @@ async function main() {
     await checkPasswordChanges();
     await checkMfaAndAccountState(await adminSession());
     await checkInvitationsAndCounter();
-    console.log('PASS real MySQL and HTTP password change/reset/invitation, expired/replayed/stale proofs, parallel MFA recovery and counter, suspension, forced reset, cookie handoff and session generation. No provider contacted.');
+    await checkLegacyResetFlag();
+    console.log('PASS real MySQL and HTTP password reset and invitation, stale and replayed proofs, parallel MFA and login attempts, forced reset and legacy reset flags, recovery-code delivery during telemetry failure, suspension and session generation.');
   } finally { await new Promise(resolve => server.close(resolve)); }
 }
 main().catch(error=>{ console.error(error); process.exitCode=1; }).finally(()=>pool.end());

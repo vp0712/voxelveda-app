@@ -48,6 +48,111 @@ function fixture({profile=false,bellId='staffNotificationBell',search=''}={}) {
 }
 const item=(id,title)=>({id,title,message:'Protected record notification',is_read:0,created_at:'2026-10-13T01:00:00Z'});
 const listing=(id,title,unread=1)=>({notifications:[item(id,title)],page:1,pages:1,unread});
+async function removeNotification() {
+  const f=fixture();
+  const panel=f.panel;
+  const row=id=>panel.querySelector(`[data-notification-id="${id}"]`);
+  const remove=id=>panel.querySelector(`[data-notification-remove="${id}"]`);
+  const undo=()=>panel.querySelector('[data-notification-undo]');
+  const pageUrl='/api/notifications?page=1&limit=30';
+  const fullList={...listing(501,'First notification',2),notifications:[item(501,'First notification'),item(502,'Second notification')]};
+  function clickRemove(id) {
+    const button=remove(id);
+    assert.ok(button,`Notification ${id} has a Remove control`);
+    const event=new Event('click',{bubbles:true});
+    Object.defineProperty(event,'target',{value:button});
+    const parent=panel.querySelector('[data-notification-list]');
+    button.dispatchEvent(event);
+    if(!event.cancelBubble && parent.contains(button))parent.dispatchEvent(event);
+  }
+  f.start();
+  f.next('/api/notifications/unread-count').resolve({unread:2});
+  f.next('/api/ai-team/status').resolve({eligible:false});
+  await flush();
+  const opening=f.window.VoxelNotificationCenter.open(f.bell);
+  f.next(pageUrl).resolve(fullList);
+  await opening;
+  assert.equal(row(501).parentElement,remove(501).parentElement,'Remove is separate from the open button.');
+
+  remove(501).focus();
+  clickRemove(501);
+  const deletion=f.next('/api/notifications/501');
+  assert.equal(deletion.options.method,'DELETE');
+  assert.equal(deletion.options.credentials,'same-origin');
+  assert.equal(deletion.options.headers.Authorization,'Bearer account-A');
+  assert.doesNotThrow(()=>JSON.parse(deletion.options.body));
+  clickRemove(501);
+  assert.equal(f.requests.filter(request=>request.options.method==='DELETE').length,1,'A second click during removal cannot send another write.');
+  assert.ok(!f.requests.some(request=>request.url==='/api/notifications/501/open'),'Removing a notification does not open or mark it read.');
+  deletion.resolve({message:'Notification moved to Trash',undo_available:true,trash_uuid:'fixture-trash'});
+  await flush();
+  f.next(pageUrl).resolve(listing(502,'Second notification'));
+  await flush();
+  assert.equal(row(501),null,'The removed notification stays gone after a server refresh.');
+  assert.ok(row(502),'Removing one notification leaves its neighbor visible.');
+  assert.equal(f.badge.textContent,'1');
+  assert.ok(undo()&&!undo().hidden&&!undo().disabled,'Undo remains available after the list refresh.');
+  assert.equal(f.document.activeElement,undo(),'Focus moves from the removed row to Undo.');
+
+  undo().dispatchEvent(new Event('click'));
+  const restoration=f.next('/api/notifications/501/restore');
+  assert.equal(restoration.options.method,'POST');
+  restoration.resolve({message:'Notification restored',restored:true,entity_id:501});
+  await flush();
+  f.next(pageUrl).resolve(fullList);
+  await flush();
+  assert.ok(row(501),'Undo restores the notification through a server refresh.');
+  assert.equal(f.badge.textContent,'2');
+  assert.ok(!undo()||undo().hidden||undo().parentElement.hidden,'A completed Undo is cleared.');
+  assert.equal(f.document.activeElement,row(501),'Undo returns focus to the restored notification.');
+
+  remove(502).focus();
+  clickRemove(502);
+  const declined=f.next('/api/notifications/502');
+  declined.resolve({message:'Removal temporarily unavailable.'},503);
+  await flush();
+  assert.ok(row(502),'A failed removal keeps the notification visible.');
+  assert.match(panel.textContent,/Removal temporarily unavailable\./);
+  assert.equal(f.badge.textContent,'2');
+  assert.equal(remove(502).disabled,false,'The user can retry after a failed removal.');
+  assert.equal(f.document.activeElement,remove(502),'A failed removal returns focus to its retryable control.');
+
+  f.window.VoxelNotificationCenter.close();
+  void f.window.VoxelNotificationCenter.refreshCount();
+  const staleCount=f.next('/api/notifications/unread-count');
+  const reopening=f.window.VoxelNotificationCenter.open(f.bell);
+  f.next(pageUrl).resolve(fullList);
+  await reopening;
+  clickRemove(502);
+  const deletionDuringClose=f.next('/api/notifications/502');
+  f.window.VoxelNotificationCenter.close();
+  deletionDuringClose.resolve({undo_available:true});
+  await flush();
+  staleCount.resolve({unread:2});
+  await flush();
+  f.next('/api/notifications/unread-count').resolve({unread:1});
+  await flush();
+  assert.equal(f.badge.textContent,'1','A closed panel refreshes the unread count after a stale request settles.');
+  const afterClose=f.window.VoxelNotificationCenter.open(f.bell);
+  f.next(pageUrl).resolve(listing(501,'First notification'));
+  await afterClose;
+  clickRemove(501);
+  const lateDeletion=f.next('/api/notifications/501');
+  f.switchTo('B',2);
+  assert.ok(lateDeletion.options.signal.aborted);
+  lateDeletion.resolve({message:'Notification moved to Trash',undo_available:true,trash_uuid:'old-account-trash'});
+  const countB=f.next('/api/notifications/unread-count');
+  countB.resolve({unread:1});
+  await flush();
+  const openingB=f.window.VoxelNotificationCenter.open(f.bell);
+  f.next(pageUrl).resolve(listing(601,'Current account notification'));
+  await openingB;
+  assert.ok(row(601));
+  assert.equal(row(501),null);
+  assert.ok(!undo()||undo().hidden||undo().parentElement.hidden,'A late remove result cannot offer Undo on a different account.');
+  for(const request of f.requests)if(!request.done)request.resolve({unread:0});
+  await flush();
+}
 async function accountSwitch() {
   const f=fixture();f.start();const countA=f.next('/api/notifications/unread-count'),openA=f.window.VoxelNotificationCenter.open(f.bell);f.next('/api/notifications?page=1&limit=30').resolve(listing(101,'Account A',2));await openA;assert.equal(f.badge.textContent,'2');assert.match(f.panel.textContent,/Account A/);
   f.window.dispatchEvent(new CustomEvent('vv:avatar-profile',{detail:{profile:{id:1}}}));await flush();assert.equal(f.panel.hidden,false,'An initial verified same-account profile does not clear the center.');assert.equal(f.badge.textContent,'2');
@@ -217,4 +322,4 @@ async function automationViews() {
   for(const row of f.requests)if(!row.done)row.resolve({unread:0});
   await flush();
 }
-(async()=>{await accountSwitch();await profilePreferences();await navigationClearsNotifications();await aiTeamFeed();await inventoryView();await inventoryPushPrivacy();await automationViews();console.log('PASS notification isolation, navigation cleanup, read/poll serialization, preferences and both AI Team bell anchors; inventory filters and sanitized push; separate automation group filters, scoped marking and access removal.');})().catch(error=>{console.error(error.stack);process.exitCode=1;});
+(async()=>{await removeNotification();await accountSwitch();await profilePreferences();await navigationClearsNotifications();await aiTeamFeed();await inventoryView();await inventoryPushPrivacy();await automationViews();console.log('PASS notification removal, undo, retry and account isolation; navigation cleanup, read/poll serialization, preferences, AI Team bell anchors, inventory filters and sanitized push, and scoped automation group controls.');})().catch(error=>{console.error(error.stack);process.exitCode=1;});

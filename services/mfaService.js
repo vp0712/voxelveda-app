@@ -248,7 +248,8 @@ async function beginAuthenticatedSetup(userId, sessionId, expectedSessionVersion
   await ensureSecuritySchema();
   return inSecurityTransaction(async (db) => {
     const user = await lockSecurityAccount(db, userId);
-    if (!user || Number(user.session_version) !== Number(expectedSessionVersion) || !await hasLiveSession(db, user, sessionId)) return null;
+    if (!user || Number(user.mfa_enabled) === 1 || Number(user.session_version) !== Number(expectedSessionVersion) ||
+        !await hasLiveSession(db, user, sessionId)) return null;
     return savePendingSecret(db, user);
   });
 }
@@ -257,7 +258,7 @@ async function completeAuthenticatedSetup(userId, code, sessionId) {
   await ensureSecuritySchema();
   return inSecurityTransaction(async (db) => {
     const user = await lockSecurityAccount(db, userId);
-    if (!await hasLiveSession(db, user, sessionId)) return null;
+    if (Number(user?.mfa_enabled) === 1 || !await hasLiveSession(db, user, sessionId)) return null;
     const secret = await pendingAuthenticator(db, user, null);
     const step = secret ? matchingTotpStep(secret, code) : null;
     return step === null ? null : activateAuthenticator(db, user, step);

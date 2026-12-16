@@ -1,7 +1,8 @@
 'use strict';
 const assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm');
 let owner='11',calls=0,uncertain=0,releases=[],rejections=[],fieldWrites=[];
-const field={name:'reason',id:'reason',setAttribute(name,value){fieldWrites.push([name,value]);},focus(){fieldWrites.push(['focus']);}};
+const fieldAttributes=new Map([['aria-describedby','reason-help']]);
+const field={name:'reason',id:'reason',getAttribute(name){return fieldAttributes.get(name)??null;},setAttribute(name,value){fieldAttributes.set(name,value);fieldWrites.push([name,value]);},focus(){fieldWrites.push(['focus']);}};
 const fieldLabel={set textContent(value){fieldWrites.push(['message',value]);}};
 const fieldRoot={querySelectorAll(){return[field];},querySelector(){return field;}};
 const sandbox={Request,Response,AbortController,setTimeout,clearTimeout,localStorage:{getItem(key){return key==='user'?JSON.stringify({id:owner}):'fixture-'+owner;}},document:{addEventListener(){},querySelector(){return fieldRoot;},querySelectorAll(){return[];},getElementById(){return fieldLabel;}},window:{fetch:async()=>{calls++;return new Promise((resolve,reject)=>{releases.push(resolve);rejections.push(reject);});},VoxelDialog:{markUncertain(){uncertain++;}}}};
@@ -90,7 +91,7 @@ async function staleWriteEffects(){
  owner='A';pending=sandbox.window.fetch('/api/late-rejection',{method:'POST',body:'{}'});owner='B';rejections.at(-1)(new Error('Synthetic old-account rejection'));await assert.rejects(pending,/old-account rejection/);assert.equal(uncertain,before);
  owner='A';const invalidBody=defer(),invalidStarted=defer(),invalidResponse=new Response('null',{headers:{'Content-Type':'application/json'}});invalidResponse.clone=()=>({json:()=>{invalidStarted.resolve();return invalidBody.promise;}});pending=sandbox.window.fetch('/api/late-json',{method:'POST',body:'{}'});releases.at(-1)(invalidResponse);await invalidStarted.promise;owner='B';invalidBody.resolve(null);assert.equal((await pending).status,502,'The original caller retains its uncertain response');assert.equal(uncertain,before,'Delayed old JSON cannot mark another account form uncertain');
  owner='A';const errors=defer(),errorsStarted=defer(),response=Response.json({fields:{reason:'Previous account validation'}},{status:422});response.clone=()=>({json:()=>{errorsStarted.resolve();return errors.promise;}});fieldWrites=[];pending=sandbox.window.fetch('/api/late-validation',{method:'POST',body:'{}'});releases.at(-1)(response);await errorsStarted.promise;owner='B';errors.resolve({fields:{reason:'Previous account validation'}});const original=await pending;assert.equal(original.status,422);assert.deepEqual((await original.json()).fields,{reason:'Previous account validation'});assert.equal(fieldWrites.length,0,'Old fields are never painted into the new account form');
- pending=sandbox.window.fetch('/api/current-validation',{method:'POST',body:'{}'});releases.at(-1)(Response.json({fields:{reason:'Current account validation'}},{status:422}));await pending;assert(fieldWrites.length>0,'Current-owner field validation still appears');assert.equal(uncertain,before);
+ pending=sandbox.window.fetch('/api/current-validation',{method:'POST',body:'{}'});releases.at(-1)(Response.json({fields:{reason:'Current account validation'}},{status:422}));await pending;assert(fieldWrites.length>0,'Current-owner field validation still appears');assert.equal(field.getAttribute('aria-describedby'),'reason-help reason-error');assert.equal(uncertain,before);
 }
 (async()=>{
  const one=sandbox.window.fetch('/api/record',{method:'POST',body:'{"request_id":"same"}'}),same=sandbox.window.fetch('/api/record',{method:'POST',body:'{"request_id":"same"}'});assert.equal(calls,1);

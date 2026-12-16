@@ -1,5 +1,6 @@
 (() => {
  'use strict';let current=null,running=null,validationSequence=0;
+ const fieldValidation=new WeakMap();
  const fields=body=>JSON.stringify([...body.querySelectorAll('input,select,textarea')].map(n=>[n.name||n.type,n.type==='checkbox'||n.type==='radio'?n.checked:n.value,n.type==='file'?[...n.files].map(f=>[f.name,f.size,f.lastModified]):null]));
  function mayClose(reason){
   if(!current||['completed','confirmed-discard','navigation-unload','account-change'].includes(reason))return true;
@@ -13,10 +14,40 @@
  function close(id,options={}){if(!current||current.id!==id)return false;const reason=options.user?'dismiss':'completed';if(window.VoxelOverlay?.active===id)return window.VoxelOverlay.close(id,reason);if(window.VoxelFeedback?.active)return false;if(!mayClose(reason))return false;cleanup();return true;}
  function validate(body,extra=[]){
   if(!body)return false;if(body.matches?.('input,select,textarea'))body=body.closest('form,.dialog-panel')||body.parentElement||body;
-  body.querySelectorAll('.vv-validation-error').forEach(n=>n.remove());body.querySelectorAll('[aria-invalid]').forEach(n=>{n.removeAttribute('aria-invalid');n.removeAttribute('aria-describedby');});
-  const issues=[...extra];for(const field of [...(body.matches?.('input,select,textarea')?[body]:[]),...body.querySelectorAll('input,select,textarea')])if(!field.disabled&&field.willValidate&&!field.checkValidity())issues.push({field,message:field.validationMessage||'Enter a valid value.'});
+  const inputs=[...(body.matches?.('input,select,textarea')?[body]:[]),...body.querySelectorAll('input,select,textarea')];
+  const issues=[...extra];
+  for(const field of inputs){
+   const previous=fieldValidation.get(field);
+   if(previous){
+    const ids=(field.getAttribute('aria-describedby')||'').split(/\s+/).filter(id=>id&&id!==previous.note.id);
+    if(ids.length)field.setAttribute('aria-describedby',ids.join(' '));else field.removeAttribute('aria-describedby');
+    if(previous.invalid===null)field.removeAttribute('aria-invalid');else field.setAttribute('aria-invalid',previous.invalid);
+    previous.note.remove();
+    fieldValidation.delete(field);
+   }
+   if(!field.disabled&&field.willValidate&&!field.checkValidity())issues.push({field,message:field.validationMessage||'Enter a valid value.'});
+  }
   if(!issues.length)return true;
-  const items=[];let first=null;for(const issue of issues){const field=typeof issue.field==='string'?document.getElementById(issue.field):issue.field;if(!field)continue;first ||= field;const name=field.labels?.[0]?.childNodes[0]?.textContent?.trim()||field.getAttribute('aria-label')||field.name||'Field';const id=(field.id ||= 'vvField-'+(++validationSequence))+'-validation';field.setAttribute('aria-invalid','true');field.setAttribute('aria-describedby',id);const note=document.createElement('span');note.className='vv-validation-error';note.id=id;note.textContent=issue.message;field.after(note);items.push(name+': '+issue.message);}
+  const items=[];let first=null;
+  for(const issue of issues){
+   const field=typeof issue.field==='string'?document.getElementById(issue.field):issue.field;
+   if(!inputs.includes(field))continue;
+   first ||= field;
+   const name=field.labels?.[0]?.childNodes[0]?.textContent?.trim()||field.getAttribute('aria-label')||field.name||'Field';
+   const existing=fieldValidation.get(field);
+   if(existing){existing.note.append(' '+issue.message);}
+   else{
+    const note=document.createElement('span');
+    note.className='vv-validation-error';
+    note.id=(field.id||'vvField-'+(++validationSequence))+'-validation';
+    note.textContent=issue.message;
+    fieldValidation.set(field,{note,invalid:field.getAttribute('aria-invalid')});
+    field.setAttribute('aria-invalid','true');
+    field.setAttribute('aria-describedby',[field.getAttribute('aria-describedby')?.trim(),note.id].filter(Boolean).join(' '));
+    field.after(note);
+   }
+   items.push(name+': '+issue.message);
+  }
   void window.VoxelFeedback?.show({kind:'error',title:'Check the required information',message:'Correct the highlighted fields. Your values have been kept.',items,actions:[{label:'Return to form',run:()=>{first?.focus({preventScroll:true});first?.scrollIntoView({block:'nearest'});}}]});return false;
  }
  function open(config){
