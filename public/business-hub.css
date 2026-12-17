@@ -548,8 +548,8 @@ body[data-vv-theme="navy-blue"] .hub-companion-content.career-workspace .pipelin
 
 @media screen and (max-width:1023px) {
   body[data-vv-theme][data-vv-shell="business-hub"] .app-shell .topbar { gap:8px !important; }
-  /* Only the individual controls float over the page. The space between
-     them stays clear and lets taps and scrolling reach the content. */
+  /* Keep one rounded frame around the controls. The clear gaps let taps
+     and scrolling reach the content underneath. */
   body[data-vv-theme][data-vv-shell] .mobile-bottom-nav {
     inset:auto 10px max(8px, env(safe-area-inset-bottom)) !important;
     width:auto !important;
@@ -560,7 +560,8 @@ body[data-vv-theme="navy-blue"] .hub-companion-content.career-workspace .pipelin
     padding:6px !important;
     pointer-events:none !important;
     background:transparent !important;
-    border:0 !important;
+    border:1px solid var(--vv-glass-border) !important;
+    border-radius:26px !important;
     box-shadow:none !important;
     -webkit-backdrop-filter:none !important;
     backdrop-filter:none !important;
