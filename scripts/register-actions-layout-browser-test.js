@@ -198,10 +198,12 @@ async function main() {
               const panel = await bottomBar.evaluate(nav => {
                 const style = getComputedStyle(nav);
                 return [style.backgroundColor, style.backgroundImage, style.boxShadow,
-                  style.backdropFilter || style.webkitBackdropFilter || 'none', style.borderTopWidth];
+                  style.backdropFilter || style.webkitBackdropFilter || 'none',
+                  style.borderWidth, style.borderStyle, style.borderRadius, style.borderColor];
               });
-              assert.deepEqual(panel, ['rgba(0, 0, 0, 0)', 'none', 'none', 'none', '0px'],
-                'Bottom navigation has no visible or blurred strip behind the buttons');
+              assert.deepEqual(panel.slice(0, 7), ['rgba(0, 0, 0, 0)', 'none', 'none', 'none', '1px', 'solid', '26px'],
+                'Bottom navigation retains its rounded frame with a transparent, unblurred background');
+              assert.notEqual(panel[7], 'rgba(0, 0, 0, 0)', 'The shared border remains visible');
               const homeButton = bottomBar.locator('[data-section="dashboardSection"]');
               assert.equal(await homeButton.getAttribute('aria-current'), 'page');
               await bottomBar.locator('[data-section="taskSection"]').click();
