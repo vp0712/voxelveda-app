@@ -1,9 +1,11 @@
-application-release: 20261215-voxel-double-rfq
-candidate-commit: abc5feb39c67b21d72ca13f2181bcc868c54343a
-merged-commit: ee1bf31d3d3b40a2a650f149b8c5f657ea895151
+application-release: 20261217-glass-transparent-navigation
+candidate-commit: 08540be440cab3dff3f847ba526483580d00595c
+merged-commit: f031ffa2859024c57d885d9c5cf587a5f31e17ef
 production-branch: main
-previous-live-commit: 6882da54ffe841955c73734235993d81925c3f78
-scope: Release the read-only Voxel Veda connector for The Double, admin setup controls and customer-reviewed quote links.
+previous-live-commit: dfc1d01c7565fc686aa9ed5922adcea055e38b38
+scope: Release shared Liquid Glass controls, transparent mobile navigation and the summary-only Operations Home from PR #380.
+mobile-navigation: Five separate glass buttons. The panel behind them is transparent and gaps pass touches through to the underlying page.
+glass-home: Role-scoped totals, summaries and four existing charts. Module routes and expense chart actions stay available. No changes to database schema, authorization, credentials or native distribution.
 authentication: New standard and MFA-verified admin sessions last up to 30 days with fixed existing expiry and short access and step-up credentials. Revocation and same-session push authorization remain enforced.
 preserved: unchanged-original-logo-ea69c23f603a79ae6e077798e7ceea6186f139ad2433e364591b1f4054b68312; navy-light-dark-theme; existing-records-IDs-attachments-audit-encryption-keys-security-domain-and-startup-guards
 notifications: single-focused-responsive-centre; authorised-unread-count-and-specific-record-links; durable-per-recipient-read-state-and-event-version-deduplication; retained-original-invoice-expense-events; retired-links-blocked; mixed-schema-collations-compatible; profile-preferences-only
