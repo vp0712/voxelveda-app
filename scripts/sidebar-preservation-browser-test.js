@@ -107,8 +107,30 @@ async function collect(page) {
     return {sidebar_count:document.querySelectorAll('.sidebar').length,root:{rect:rootRect,style:style(sidebar)},nodes,backdrops,scroll:{top:nav?.scrollTop||0,height:nav?.scrollHeight||0,client:nav?.clientHeight||0},visible_count:nodes.filter(node=>node.visible&&node.classes.includes('nav-btn')).length,permission_leaks:[...sidebar.querySelectorAll('[hidden],.hidden-section')].filter(node=>getComputedStyle(node).display!=='none').map(node=>node.textContent.trim())};
   });
 }
+// Only the new control finish and the staff search icon intentionally differ
+// from the pinned rail. Derive expectations from the reference, never the candidate.
+function expectedSidebar(before) {
+  const expected = structuredClone(before);
+  const staff = expected.nodes.some(node => node.classes.includes('staff-sidebar-profile'));
+  expected.nodes.forEach(({ classes, style, rect }, index, nodes) => {
+    if (classes.some(name => ['nav-btn','nav-group-toggle','logout-btn'].includes(name))) {
+      style['border-radius'] = '12px';
+    }
+    if (classes.includes('nav-btn') && classes.includes('active')) {
+      style['background-image'] = 'linear-gradient(158deg, rgba(255, 255, 255, 0.11), rgba(0, 0, 0, 0) 60%)';
+      style['box-shadow'] = 'rgba(255, 255, 255, 0.19) 0px 1px 0px 0px inset, rgba(0, 0, 0, 0.133) 0px -1px 0px 0px inset';
+    }
+    if (staff && classes.includes('hub-nav-icon') && nodes[index-1]?.classes.includes('portal-nav-search')) {
+      const input = nodes[index+1].rect;
+      rect.x = Number((input.x + 12).toFixed(3));
+      rect.y = Number((input.y + (input.height - rect.height) / 2).toFixed(3));
+    }
+  });
+  if (before.restored) expected.restored = expectedSidebar(before.restored);
+  return expected;
+}
 function compare(before,after,caseInfo,state) {
-  try { assert.deepEqual(after,before,'Current sidebar preserved: '+JSON.stringify(caseInfo)+' '+state); }
+  try { assert.deepEqual(after,expectedSidebar(before),'Current sidebar preserved with glass controls: '+JSON.stringify(caseInfo)+' '+state); }
   catch(error) {fs.writeFileSync(path.join(out,'mismatch.json'),JSON.stringify({case:caseInfo,state,before,after},null,2));throw error;}
   return {state,before_sha256:digest(JSON.stringify(before)),after_sha256:digest(JSON.stringify(after)),visible_items:after.visible_count};
 }

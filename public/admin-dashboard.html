@@ -114,11 +114,10 @@
         </button>
         <div class="topbar-title">
           <span class="topbar-kicker">Voxel Veda Operations</span>
-          <h2 id="activePageTitle">Operational Dashboard</h2>
+          <h2 id="activePageTitle">Dashboard</h2>
           <p id="adminInfo">Loading user...</p>
         </div>
         <div class="topbar-actions">
-          <button class="topbar-quick-action" data-permission="invoices_input" type="button" onclick="return goSection('invoiceSection')">New Invoice</button>
           <div class="notification-center">
             <button id="notificationBell" class="notification-bell" data-notification-toggle type="button" aria-label="Open notifications" aria-expanded="false" onclick="return toggleNotificationPanel(event)">
               <span class="bell-mark" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9Z"/><path d="M10 21h4"/></svg></span>
@@ -136,220 +135,121 @@
 
 
       <!-- OVERVIEW -->
-      <section id="dashboardSection" class="page-section">
-        <div class="admin-home-heading">
-          <img class="vv-workspace-mark" src="/logo.png" alt="Voxel Veda" width="44" height="44">
-          <h1>Operations home</h1>
-        </div>
-        <section id="operationsPriorities" class="operations-priorities" aria-labelledby="operationsPrioritiesTitle" hidden>
-          <h2 id="operationsPrioritiesTitle">Work overview</h2>
+      <section id="dashboardSection" class="page-section" aria-labelledby="activePageTitle">
+        <section id="operationsPriorities" class="operations-priorities" aria-label="Work summary" hidden>
           <div class="operations-priority-grid">
-            <button type="button" class="operations-priority" data-operation-section="approvalsSection" data-permission="approvals">
-              <span class="operations-priority-label">Pending approvals</span>
-              <strong id="operationsApprovalCount" aria-live="polite">Loading…</strong>
-              <span class="operations-priority-link">View approvals</span>
-            </button>
-            <button type="button" class="operations-priority" data-operation-section="taskSection" data-permission="tasks">
-              <span class="operations-priority-label">Outstanding tasks</span>
-              <strong id="operationsTaskCount" aria-live="polite">Loading…</strong>
-              <span class="operations-priority-link">View tasks</span>
-            </button>
-            <button type="button" class="operations-priority" data-operation-section="attendanceSection" data-permission="attendance_input">
-              <span class="operations-priority-label">Open clock-ins</span>
-              <strong id="operationsClockCount" aria-live="polite">Loading…</strong>
-              <span class="operations-priority-link">View attendance</span>
-            </button>
+            <div class="operations-priority" data-permission="approvals">
+              <span>Pending approvals</span>
+              <strong id="operationsApprovalCount" aria-live="polite" class="count-status">Loading…</strong>
+            </div>
+            <div class="operations-priority" data-permission="tasks">
+              <span>Outstanding tasks</span>
+              <strong id="operationsTaskCount" aria-live="polite" class="count-status">Loading…</strong>
+            </div>
+            <div class="operations-priority" data-permission="attendance_input">
+              <span>Clocked in</span>
+              <strong id="operationsClockCount" aria-live="polite" class="count-status">Loading…</strong>
+            </div>
           </div>
         </section>
-        <nav class="operations-register-links" aria-label="Quick access to registers">
-          <button type="button" data-workspace-section="invoiceSection" onclick="return goSection('invoiceSection')">Invoices</button>
-          <button type="button" data-workspace-section="rfqSection" onclick="return goSection('rfqSection')">RFQs</button>
-          <button type="button" data-workspace-section="stockSection" onclick="return goSection('stockSection')">Stock</button>
-          <button type="button" data-workspace-section="rawMaterialSection" onclick="return goSection('rawMaterialSection')">Raw materials</button>
-          <button type="button" data-workspace-section="customerSection" onclick="return goSection('customerSection')">Customers</button>
-          <button type="button" data-workspace-section="supplierSection" onclick="return goSection('supplierSection')">Suppliers</button>
-          <button type="button" data-workspace-section="expenseSection" onclick="return goSection('expenseSection')">Expenses</button>
-          <button type="button" data-workspace-section="competitorSection" onclick="return goSection('competitorSection')">Competitors</button>
-          <button type="button" data-workspace-section="staffSection" onclick="return goSection('staffSection')">Staff &amp; access</button>
-        </nav>
 
-        <details class="vv-suite-panel admin-suite-panel"><summary>More operational tools</summary>
-          <div class="vv-suite-head">
-            <div>
-              <span class="panel-kicker">Operations</span>
-              <h2>Workforce tools</h2>
-              <p>Open the existing workforce and document workflows.</p>
-            </div>
-            <button class="secondary-btn" type="button" data-workspace-section="staffSection" onclick="return goSection('staffSection')">Manage Access</button>
-          </div>
-          <div class="vv-suite-grid">
-            <button type="button" class="vv-suite-card" data-workspace-section="attendanceSection" onclick="return goSection('attendanceSection')"><span>Time Clock</span><strong>Timesheet records</strong><small>Recorded work, automatic weekly finalisation and authorised corrections.</small></button>
-            <button type="button" class="vv-suite-card" data-workspace-section="rosterSection" onclick="return goSection('rosterSection')"><span>Rostering</span><strong>Shift planning</strong><small>Publish shifts, locations, notes and staff coverage.</small></button>
-            <button type="button" class="vv-suite-card" data-workspace-section="taskSection" onclick="return goSection('taskSection')"><span>Tasks</span><strong>Quick task control</strong><small>Assign work, announcements and production updates.</small></button>
-            <button type="button" class="vv-suite-card" data-workspace-section="staffSection" onclick="return goSection('staffSection')"><span>Staff Directory</span><strong>Access and profiles</strong><small>Users, permissions, QR bypass, documents and messages.</small></button>
-            <button type="button" class="vv-suite-card" onclick="return openAdminWorkHub('forms')"><span>Forms</span><strong>Checklists</strong><small>Quality, safety, joining and inspection records.</small></button>
-            <button type="button" class="vv-suite-card" onclick="return openAdminWorkHub('documents')"><span>Documents</span><strong>Knowledge base</strong><small>Policies, SOPs, licences and controlled files.</small></button>
-            <button type="button" class="vv-suite-card" onclick="return openAdminWorkHub('messages')"><span>Messages</span><strong>Help desk inbox</strong><small>Staff updates, requests and admin review actions.</small></button>
-            <button type="button" class="vv-suite-card" data-workspace-section="complianceSection" onclick="return goSection('complianceSection')"><span>Compliance</span><strong>Licence reminders</strong><small>Council, government, safety and expiry tracking.</small></button>
-            <button type="button" class="vv-suite-card" data-workspace-section="meetingSection" onclick="return goSection('meetingSection')"><span>Events</span><strong>Meetings & inspections</strong><small>Visitors, conference, audits and reminder schedule.</small></button>
-            <button type="button" class="vv-suite-card" data-workspace-section="companyFormsSection" onclick="return goSection('companyFormsSection')"><span>HR & Training</span><strong>Forms, training, recognition</strong><small>Company records, onboarding packs and staff milestones.</small></button>
-          </div>
-        </details>
         <div class="metric-grid command-status-grid">
-          <div class="card command-status-card">
+          <div class="card command-status-card" data-permission="rfqs">
             <h3>RFQs</h3>
-            <p id="rfqStatus">Loading...</p>
-            <span id="homeRfqSignal">RFQ status</span>
+            <p id="rfqStatus">Loading…</p>
+            <span id="homeRfqSignal"></span>
           </div>
-
-          <div class="card command-status-card">
+          <div class="card command-status-card" data-permission="finance">
             <h3>Invoices</h3>
-            <p id="invoiceStatus">Loading...</p>
-            <span id="homeInvoiceSignal">Invoice status</span>
+            <p id="invoiceStatus">Loading…</p>
+            <span id="homeInvoiceSignal"></span>
           </div>
         </div>
 
         <div class="metric-grid dashboard-kpis">
-          <div class="card kpi-teal">
-            <h3>Invoice Value</h3>
-            <p><button type="button" class="vv-summary-link" onclick="return openRecordRegister('invoices',{})"><strong id="dashboardInvoiceValue">Loading…</strong></button></p>
+          <div class="card" data-permission="finance">
+            <h3>Invoice value</h3>
+            <p><strong id="dashboardInvoiceValue">Loading…</strong></p>
             <span>All active invoices · gross AUD</span>
           </div>
-          <div class="card kpi-blue">
-            <h3>Stock Worth</h3>
+          <div class="card" data-permission="stock">
+            <h3>Stock value</h3>
             <p><strong id="dashboardStockWorth">Loading…</strong></p>
-            <span>Finished inventory left</span>
+            <span>Finished inventory</span>
           </div>
-          <div class="card kpi-green">
-            <h3>Raw + Packaging</h3>
+          <div class="card" data-permission="stock">
+            <h3>Materials</h3>
             <p><strong id="dashboardMaterialWorth">Loading…</strong></p>
-            <span>Material value left</span>
+            <span>Raw materials and packaging</span>
           </div>
-          <div class="card kpi-blue">
+          <div class="card" data-permission="finance">
+            <h3>Payments received</h3>
+            <p><strong id="homeCashPulse">Loading…</strong></p>
+            <span>Recorded this FY</span>
+          </div>
+          <div class="card" data-permission="finance">
             <h3>Revenue</h3>
-            <p><button type="button" class="vv-summary-link" onclick="return openDashboardRegister('invoices','issued')"><strong id="dashboardRevenueValue">Loading…</strong></button></p>
-            <span>Issued invoices · gross AUD this FY</span>
+            <p><strong id="dashboardRevenueValue">Loading…</strong></p>
+            <span>Issued invoices · gross this FY</span>
           </div>
-          <div class="card kpi-teal">
+          <div class="card" data-permission="finance">
             <h3>Expenses</h3>
-            <p><button type="button" class="vv-summary-link" onclick="return openDashboardRegister('expenses')"><strong id="dashboardExpenseValue">Loading…</strong></button></p>
-            <span>Recorded bills · gross AUD this FY</span>
+            <p><strong id="dashboardExpenseValue">Loading…</strong></p>
+            <span>Recorded bills · gross this FY</span>
           </div>
-          <div class="card kpi-green">
-            <h3>Net Result</h3>
-            <p><button type="button" class="vv-summary-link" onclick="return openFinancialResult()"><strong id="dashboardNetWorthValue">Loading…</strong></button></p>
+          <div class="card" data-permission="finance">
+            <h3>Net result</h3>
+            <p><strong id="dashboardNetWorthValue">Loading…</strong></p>
             <span>Revenue minus expenses</span>
           </div>
-        </div>
-
-        <div class="command-insight-strip">
-          <button type="button" class="command-insight-card" onclick="return goSection('invoiceSection')">
-            <span>Recorded payments</span>
-            <strong id="homeCashPulse">Loading…</strong>
-            <small>Recorded entries this FY</small>
-          </button>
-          <button type="button" class="command-insight-card" onclick="return goSection('stockSection')">
-            <span>Stock value</span>
-            <strong id="homeInventoryPulse">Loading…</strong>
-            <small>Finished stock worth</small>
-          </button>
-          <button type="button" class="command-insight-card danger-signal" onclick="return goSection('expenseSection')">
-            <span>Outstanding supplier bills</span>
-            <strong id="homeSupplierRisk">Loading…</strong>
-            <small id="homeSupplierRiskNote">Unpaid bills</small>
-          </button>
-          <button type="button" class="command-insight-card" onclick="return goSection('complianceSection')">
-            <span>Compliance</span>
-            <strong>Forms</strong>
-            <small>Licences, records and company documents</small>
-          </button>
+          <div class="card" data-permission="finance">
+            <h3>Supplier bills due</h3>
+            <p><strong id="supplierPendingValue">Loading…</strong></p>
+            <span id="supplierPendingCount"></span>
+          </div>
         </div>
 
         <div class="chart-grid">
-          <div class="card command-chart-card">
-            <div class="mini-head">
-              <h3>RFQ Status</h3>
-              <span>Quote signal</span>
-            </div>
+          <div class="card command-chart-card" data-permission="rfqs">
+            <div class="mini-head"><h3>RFQ status</h3></div>
             <canvas id="rfqChart"></canvas>
           </div>
-
-          <div class="card command-chart-card">
-            <div class="mini-head">
-              <h3>Saved invoice statuses</h3>
-              <span>Register flow</span>
-            </div>
+          <div class="card command-chart-card" data-permission="finance">
+            <div class="mini-head"><h3>Invoice status</h3></div>
             <canvas id="invoiceChart"></canvas>
           </div>
-          <div class="card finance-chart-card command-chart-card">
-            <div class="mini-head">
-              <h3>Revenue vs Expenses</h3>
-              <span>Financial year</span>
-            </div>
+          <div class="card finance-chart-card command-chart-card" data-permission="finance">
+            <div class="mini-head"><h3>Revenue vs expenses</h3></div>
             <canvas id="financeChart"></canvas>
           </div>
         </div>
 
-        <div class="card supplier-intelligence-card">
+        <div class="card supplier-intelligence-card" data-permission="finance">
           <div class="supplier-intelligence-head">
-            <div>
-              <span class="panel-kicker">Supplier Payables</span>
-              <h3>Supplier Payments</h3>
-              <p>Pending bills, paid supplier value and upcoming payment pressure across raw material, packaging and operating suppliers.</p>
-            </div>
-            <div class="supplier-head-actions">
-              <span id="supplierPressurePill">Ledger clean</span>
-              <button class="secondary-btn" onclick="return goSection('expenseSection')">Expense Register</button>
-            </div>
+            <h3>Supplier payments</h3>
+            <span id="supplierFyLabel"></span>
           </div>
-
           <div class="supplier-intelligence-grid">
             <div class="supplier-orbit-card">
-                <div class="vv-payable-summary" style="display:grid; gap:4px; margin-bottom:12px;">
-                  <span>Pending</span>
-                  <button type="button" class="vv-summary-link" onclick="return openDashboardRegister('expenses','pending')"><strong id="supplierPendingValue">$0.00</strong></button>
-                  <small id="supplierPendingCount">0 bills</small>
-                </div>
               <div class="supplier-chart-content">
                 <canvas id="supplierDebtChart"></canvas>
-
-              </div>
-              <div class="supplier-orbit-stats">
-                <div>
-                  <span>Paid</span>
-                  <button type="button" class="vv-summary-link" onclick="return openDashboardRegister('expenses','settled')"><strong id="supplierPaidValue">$0.00</strong></button>
-                </div>
-                <div>
-                  <span>Overdue</span>
-                  <button type="button" class="vv-summary-link" onclick="return openDashboardRegister('expenses','overdue')"><strong id="supplierOverdueValue">$0.00</strong></button>
-                </div>
-                <div>
-                  <span>Next Payment</span>
-                  <strong id="supplierNextPaymentValue">$0.00</strong>
-                </div>
               </div>
             </div>
-
             <div class="supplier-flow-card">
-              <div class="mini-head">
-                <h4>Category payments</h4>
-                <span id="supplierFyLabel">FY</span>
-              </div>
+              <div class="mini-head"><h4>Category payments</h4></div>
               <div id="supplierCategoryFlows" class="supplier-flow-list"></div>
             </div>
-
-            <div class="supplier-queue-card">
-              <div class="mini-head">
-                <h4>Next Supplier Payments</h4>
-                <span id="supplierCountLabel">0 suppliers</span>
-              </div>
-              <div id="supplierUpcomingList" class="supplier-upcoming-list"></div>
+            <div class="supplier-totals">
+              <div class="mini-head"><h4>Payment summary</h4></div>
+              <dl>
+                <div><dt>Suppliers</dt><dd id="supplierCountLabel">Loading…</dd></div>
+                <div><dt>Paid</dt><dd id="supplierPaidValue">Loading…</dd></div>
+                <div><dt>Overdue</dt><dd id="supplierOverdueValue">Loading…</dd></div>
+                <div><dt>Next payment</dt><dd id="supplierNextPaymentValue">Loading…</dd></div>
+              </dl>
             </div>
           </div>
-
-          <div id="supplierExposureList" class="supplier-exposure-strip"></div>
         </div>
-
       </section>
 
       <!-- RFQ -->
@@ -1549,7 +1449,7 @@
 
 
   <nav class="mobile-bottom-nav admin-mobile-bottom-nav" aria-label="Admin mobile quick navigation">
-    <button type="button" class="nav-btn" data-section="dashboardSection" data-vv-action-icon="home">Home</button>
+    <button type="button" class="nav-btn active" data-section="dashboardSection" data-vv-action-icon="home" aria-current="page">Home</button>
     <button type="button" class="nav-btn" data-section="attendanceSection" data-vv-action-icon="users">Workforce</button>
     <button type="button" class="nav-btn" data-section="taskSection" data-vv-action-icon="tasks">Tasks</button>
     <button type="button" data-notification-toggle data-vv-action-icon="bell" onclick="return toggleNotificationPanel(event)">Alerts</button>

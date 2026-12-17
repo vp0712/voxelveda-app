@@ -231,9 +231,9 @@ function syncTopbarUser(user = currentUser) {
 }
 
 function setActivePageTitle(btn) {
-  const title = btn?.dataset?.title || btn?.textContent?.trim() || 'Operational Dashboard';
+  const title = btn?.dataset?.title || btn?.textContent?.trim() || 'Dashboard';
   const titleEl = document.getElementById('activePageTitle');
-  if (titleEl) titleEl.innerText = title === 'Home' ? 'Operational Dashboard' : title;
+  if (titleEl) titleEl.innerText = btn?.dataset?.section === 'dashboardSection' ? 'Dashboard' : title;
 }
 
 function closeNotificationPanel() {
@@ -777,19 +777,6 @@ function openRecordRegister(kind,filters={}) {
   if(registerPagerState[kind])registerPagerState[kind].page=1;
   goSection(registerSections[kind]);
 }
-function dashboardPeriodFilters(kind,status) {
-  const fy=String(dashboardStatsCache?.finance?.financial_year||'').slice(0,4);
-  const filters=fy?(kind==='expenses'?{fy}:{from:fy+'-07-01',to:(Number(fy)+1)+'-06-30'}):{};
-  return {...filters,...(status?{status}:{})};
-}
-function openDashboardRegister(kind,status) { openRecordRegister(kind,dashboardPeriodFilters(kind,status)); }
-function openFinancialResult(month) {
-  const filters=month?{from:month+'-01',to:new Date(Number(month.slice(0,4)),Number(month.slice(5,7)),0).toISOString().slice(0,10)}:dashboardPeriodFilters('invoices');
-  const label=month||('FY '+(dashboardStatsCache?.finance?.financial_year||''));
-  showDialog('Net result · '+label,'<p>Gross issued invoices minus recorded bills · AUD. Open each source register to reconcile this result.</p><div class="vv-result-actions"><button type="button" id="vvResultRevenue">Issued invoices</button><button type="button" id="vvResultExpenses">Recorded bills</button></div>',()=>hideDialog(),'Close');
-  document.getElementById('vvResultRevenue').onclick=()=>{hideDialog();openRecordRegister('invoices',{...filters,status:'issued'});};
-  document.getElementById('vvResultExpenses').onclick=()=>{hideDialog();openRecordRegister('expenses',filters);};
-}
 function registerFilterBanner(kind,counts='') {
   const section=document.getElementById(registerSections[kind]);if(!section)return;
   section.querySelector('.vv-filter-context')?.remove();
@@ -1009,8 +996,8 @@ function hideDialog(user=false){return window.VoxelDialog?.close('record-dialog'
 function closeDialog(event){if(event?.target?.id==='dialogBackdrop')hideDialog(true);}
 
 function setupNavigation() {
-  document.querySelectorAll('.nav-btn').forEach((btn) => {
-    if (!btn.dataset.section) return;
+  const sectionButtons = document.querySelectorAll('.nav-btn[data-section]');
+  sectionButtons.forEach((btn) => {
     btn.onclick = () => {
       if(currentUser&&!canAccessAdminSection(btn.dataset.section))return showToast('You do not have access to this section', {kind:'error'});
       const targetSection = document.getElementById(btn.dataset.section);
@@ -1019,8 +1006,14 @@ function setupNavigation() {
         return;
       }
 
-      document.querySelectorAll('.nav-btn').forEach((b) => b.classList.remove('active'));
-      btn.classList.add('active');
+      sectionButtons.forEach((item) => {
+        const active = item.dataset.section === btn.dataset.section;
+        item.classList.toggle('active', active);
+        if (item.closest('.mobile-bottom-nav')) {
+          if (active) item.setAttribute('aria-current', 'page');
+          else item.removeAttribute('aria-current');
+        }
+      });
       setActivePageTitle(btn);
       closeNotificationPanel();
 
@@ -1063,16 +1056,6 @@ function goSection(sectionId) {
     return;
   }
   btn.click();
-}
-
-function openOperationsSection(sectionId) {
-  if (!canAccessAdminSection(sectionId)) return;
-  goSection(sectionId);
-  const heading = document.querySelector('#' + sectionId + ':not(.hidden-section) h2');
-  if (heading) {
-    heading.tabIndex = -1;
-    heading.focus();
-  }
 }
 
 function openAdminViewFromUrl() {
@@ -1575,7 +1558,7 @@ function showOperationsCount(id, count) {
   const available = Number.isSafeInteger(count) && count >= 0;
   const display = available ? count.toLocaleString() : 'Unavailable';
   if (value.textContent !== display) value.textContent = display;
-  value.closest('.operations-priority').dataset.hasItems = String(available && count > 0);
+  value.classList.toggle('count-status', !available);
 }
 
 function loadOperationsApprovals() {
@@ -1617,15 +1600,12 @@ function configureRestrictedWorkspaceView() {
   document.querySelectorAll('[data-permission]').forEach((btn) => {
     btn.classList.toggle('hidden-section', !hasCurrentPermission(btn.dataset.permission));
   });
-  document.querySelectorAll('[data-workspace-section]').forEach((button) => {
-    button.classList.toggle('hidden-section', !canAccessAdminSection(button.dataset.workspaceSection));
-  });
   document.querySelectorAll('[data-permission="MANAGE_TRASH"]').forEach((element) => {
     element.classList.toggle('hidden-section', !hasCurrentPermission('MANAGE_TRASH'));
   });
   const priorities = document.getElementById('operationsPriorities');
   if (priorities) {
-    const attendance = priorities.querySelector('[data-operation-section="attendanceSection"]');
+    const attendance = priorities.querySelector('[data-permission="attendance_input"]');
     attendance.classList.toggle('hidden-section', !canAccessAdminSection('attendanceSection') || !hasCurrentPermission('attendance_input'));
     priorities.hidden = !priorities.querySelector('.operations-priority:not(.hidden-section)');
   }
@@ -1647,10 +1627,6 @@ function configureRestrictedWorkspaceView() {
     label.classList.toggle('hidden-section', !hasVisibleItem);
   });
 
-  document.querySelector('.topbar-quick-action')?.classList.toggle(
-    'hidden-section',
-    !hasCurrentPermission('invoices_input')
-  );
   // Own-account access is independent of permission to manage the staff
   // directory. The menu only links to the authenticated user's profile/security.
   document.querySelector('.profile-chip')?.classList.remove('hidden-section');
@@ -1726,12 +1702,22 @@ async function loadRestrictedWorkspaceData() {
 }
 
 async function loadDashboardStats() {
-  const res = await fetch('/api/dashboard/stats', {
+  const response = await fetch('/api/dashboard/stats', {
     headers: { Authorization: `Bearer ${token}` }
-  });
-
-  const data = await safeJson(res);
-  if (!res.ok) {for(const id of ['rfqStatus','invoiceStatus','homeRfqSignal','homeInvoiceSignal','homePipelineSignal','dashboardRevenueValue','dashboardExpenseValue','dashboardNetWorthValue','homeCashPulse','dashInvoiceValue'])setText(id,'Not available');return;}
+  }).catch(() => null);
+  const data = response && await safeJson(response);
+  if (!response?.ok || !data?.rfqs || !data?.invoices) {
+    const home = document.getElementById('dashboardSection');
+    home.querySelectorAll('.command-status-card p, .dashboard-kpis strong, .supplier-totals dd')
+      .forEach(value => { value.textContent = 'Not available'; });
+    home.querySelectorAll('.command-status-card span, #supplierPendingCount')
+      .forEach(value => { value.textContent = ''; });
+    home.querySelector('.chart-grid').hidden = true;
+    home.querySelector('.supplier-intelligence-card').hidden = true;
+    return;
+  }
+  document.querySelector('#dashboardSection .chart-grid').hidden = false;
+  document.querySelector('#dashboardSection .supplier-intelligence-card').hidden = false;
   dashboardStatsCache = data;
   renderNotificationDropdown();
 
@@ -1749,8 +1735,6 @@ async function loadDashboardStats() {
       `${data.invoices.total_invoices || 0} total | ${formatMoney(data.invoices.paid_revenue)} paid`;
   }
   setText('homeInvoiceSignal', `${data.invoices.sent_invoices ?? '—'} sent | ${data.invoices.paid_invoices ?? '—'} verified paid${Number(data.invoices.payment_review_count)>0?' | '+Number(data.invoices.payment_review_count)+' require review':''}`);
-  setText('homePipelineSignal', `FY ${data.finance?.financial_year || '-'} | GST position ${formatMoney(data.finance?.gst_position || 0)}`);
-
   setText('dashboardRevenueValue', formatMoney(data.finance?.revenue));
   setText('dashboardExpenseValue', formatMoney(data.finance?.expenses));
   setText('dashboardNetWorthValue', formatMoney(data.finance?.net_result));
@@ -1762,110 +1746,83 @@ async function loadDashboardStats() {
 }
 
 async function loadDashboardWidgets() {
-  try {
-    const [invoiceRes, stockRes, rawRes, packagingRes] = await Promise.all([
-      fetch('/api/invoice', { headers: { Authorization: `Bearer ${token}` } }),
-      fetchCompleteRegister('/api/stock','stock'),
-      fetchCompleteRegister('/api/materials?type=raw_material','materials'),
-      fetchCompleteRegister('/api/materials?type=packaging','materials')
-    ]);
-
-    const invoiceData = await safeJson(invoiceRes);
-    const stockData = stockRes.data;
-    const rawData = rawRes.data;
-    const packagingData = packagingRes.data;
-
-    const invoices = invoiceData.invoices || [];
-    const stock = stockData.stock || [];
-    const raw = rawData.materials || [];
-    const packaging = packagingData.materials || [];
-
-    const invoiceValue = invoiceRes.ok?invoiceData.summary?.total_value:null;
-    const valueOf=rows=>rows.some(row=>row.current_value===null||row.current_value===undefined||!Number.isFinite(Number(row.current_value)))?null:rows.reduce((sum,row)=>sum+Number(row.current_value),0);
-    const stockWorth=stockRes.res.ok?valueOf(stock):null;
-    const materialWorth=rawRes.res.ok&&packagingRes.res.ok?valueOf([...raw,...packaging]):null;
-
-    const invoiceValueEl = document.getElementById('dashboardInvoiceValue');
-    const stockWorthEl = document.getElementById('dashboardStockWorth');
-    const materialWorthEl = document.getElementById('dashboardMaterialWorth');
-
-    if (invoiceValueEl) invoiceValueEl.innerText = formatMoney(invoiceValue);
-    if (stockWorthEl) stockWorthEl.innerText = formatMoney(stockWorth);
-    if (materialWorthEl) materialWorthEl.innerText = formatMoney(materialWorth);
-    setText('homeInventoryPulse', formatMoney(stockWorth));
-
-  } catch {
-    // Dashboard widgets are secondary; keep the main page usable if one feed fails.
-  }
-}
-
-function renderTopInventory(stock) {
-  const list = document.getElementById('topInventoryList');
-  if (!list) return;
-
-  const top = [...stock]
-    .sort((a, b) => Number(b.current_value || 0) - Number(a.current_value || 0))
-    .slice(0, 5);
-
-  if (!top.length) {
-    list.innerHTML = `<div class="empty-state">No inventory value yet.</div>`;
-    return;
+  async function loadInvoiceValue() {
+    const response = await fetch('/api/invoice', { headers: { Authorization: `Bearer ${token}` } }).catch(() => null);
+    const data = response && await safeJson(response);
+    setText('dashboardInvoiceValue', formatMoney(response?.ok ? data?.summary?.total_value : null));
   }
 
-  list.innerHTML = top.map((item, index) => `
-    <div class="rank-item">
-      <div class="rank-no">${index + 1}</div>
-      <div>
-        <strong>${escapeHtml(item.product_name || '-')}</strong><br>
-        <span>${escapeHtml(item.current_unit_qty || 0)} pcs left</span>
-      </div>
-      <strong>${escapeHtml(formatMoney(item.current_value))}</strong>
-    </div>
-  `).join('');
-}
-
-function renderLastOrders(invoices) {
-  const tbody = document.getElementById('lastOrdersTableBody');
-  if (!tbody) return;
-
-  const rows = [...invoices].slice(-10).reverse();
-
-  if (!rows.length) {
-    tbody.innerHTML = `<tr><td colspan="6">No invoice activity yet.</td></tr>`;
-    return;
+  async function loadInventoryValue(id, key, endpoints) {
+    const registers = await Promise.all(endpoints.map(endpoint => fetchCompleteRegister(endpoint, key)));
+    if (registers.some(({ res }) => !res.ok)) {
+      setText(id, 'Not available');
+      return;
+    }
+    const rows = registers.flatMap(({ data }) => data[key]);
+    const valid = rows.every(row => row.current_value != null && Number.isFinite(Number(row.current_value)));
+    const total = valid ? rows.reduce((sum, row) => sum + Number(row.current_value), 0) : null;
+    setText(id, formatMoney(total));
   }
 
-  tbody.innerHTML = rows.map((invoice) => `
-    <tr>
-      <td><span class="badge">Invoice</span></td>
-      <td>${escapeHtml(invoice.invoice_no || '-')}</td>
-      <td>${escapeHtml(formatDate(invoice.created_at))}</td>
-      <td>${escapeHtml(invoice.customer_name || '-')}</td>
-      <td>${escapeHtml(formatMoney(invoice.total))}</td>
-      <td><div class="vv-action-toolbar"><button data-vv-action-icon="pdf" class="icon-btn" onclick="return openInvoicePdf(${invoice.id})">View</button></div></td>
-    </tr>
-  `).join('');
+  const jobs = [];
+  if (hasCurrentPermission('finance')) jobs.push(loadInvoiceValue());
+  if (hasCurrentPermission('stock')) {
+    jobs.push(loadInventoryValue('dashboardStockWorth', 'stock', ['/api/stock']));
+    jobs.push(loadInventoryValue('dashboardMaterialWorth', 'materials', [
+      '/api/materials?type=raw_material', '/api/materials?type=packaging'
+    ]));
+  }
+  await Promise.all(jobs);
 }
 
 function renderCharts(data) {
-  const chart=window.VoxelCharts; if(!chart)return;
-  const statuses=(stats,kind)=>{
-    const rows=(stats.statuses||[]).map(row=>({label:String(row.status||'unknown').replace(/_/g,' '),status:row.status,value:Number(row.count||0)}));
-    chart.render(kind==='rfqs'?'rfqChart':'invoiceChart',{title:kind==='rfqs'?'RFQ status':'Invoice status',context:`All active records · ${rows.reduce((sum,row)=>sum+row.value,0)} ${kind} · count`,type:kind==='rfqs'?'doughnut':'bar',horizontal:kind==='invoices',legend:false,
-      labels:rows.map(row=>row.label),datasets:[{label:'Records',data:rows.map(row=>row.value),colourByValue:true}],rows,
-      center:kind==='rfqs'?{value:stats.total_rfqs||0,label:'RFQs'}:null,
-      open:row=>openRecordRegister(kind,{status:row.status}),chartOpen:index=>openRecordRegister(kind,{status:rows[index].status})});
-  };
-  statuses(data.rfqs||{},'rfqs');statuses(data.invoices||{},'invoices');
-  const finance=data.finance||{},months=finance.months||[];
-  const open=(index,dataset)=>{const month=months[index]?.month_key;if(!month)return;const start=month+'-01',end=new Date(Number(month.slice(0,4)),Number(month.slice(5,7)),0).toISOString().slice(0,10);
-    if(dataset===2)return openFinancialResult(month);
-    openRecordRegister(dataset===1?'expenses':'invoices',{from:start,to:end,...(dataset===1?{}:{status:'issued'})});};
-  chart.render('financeChart',{title:'Revenue, expenses and net result',context:`FY ${finance.financial_year||'—'} · ${finance.currency||'AUD'} · ${finance.basis||'Issued invoices and recorded bills'} · Revenue ${formatMoney(finance.revenue)}, expenses ${formatMoney(finance.expenses)}, net ${formatMoney(finance.net_result)}`,
-    labels:months.map(row=>row.month_key),type:'bar',currency:true,format:formatMoney,collapsible:true,
-    datasets:[{label:'Revenue',data:months.map(row=>row.revenue)},{label:'Expenses',data:months.map(row=>row.expenses)},{type:'line',label:'Net result',data:months.map(row=>Number(row.revenue)-Number(row.expenses))}],
-    rows:months.flatMap((row,index)=>[{label:row.month_key+' revenue',display:formatMoney(row.revenue),index,dataset:0},{label:row.month_key+' expenses',display:formatMoney(row.expenses),index,dataset:1},{label:row.month_key+' net result',display:formatMoney(Number(row.revenue)-Number(row.expenses)),index,dataset:2}]),
-    open:row=>open(row.index,row.dataset),chartOpen:open});
+  const chart = window.VoxelCharts;
+  if (!chart) return;
+
+  function renderStatuses(stats, kind) {
+    const rows = (stats.statuses || []).map(row => ({
+      label: String(row.status || 'unknown').replace(/_/g, ' '),
+      value: Number(row.count || 0)
+    }));
+    const total = rows.reduce((sum, row) => sum + row.value, 0);
+    const rfqs = kind === 'rfqs';
+    chart.render(rfqs ? 'rfqChart' : 'invoiceChart', {
+      title: rfqs ? 'RFQ status' : 'Invoice status',
+      context: `All active records · ${total} ${rfqs ? 'RFQs' : 'invoices'}`,
+      type: rfqs ? 'doughnut' : 'bar',
+      horizontal: !rfqs,
+      legend: false,
+      labels: rows.map(row => row.label),
+      datasets: [{ label: 'Records', data: rows.map(row => row.value), colourByValue: true }],
+      rows,
+      center: rfqs ? { value: stats.total_rfqs || 0, label: 'RFQs' } : null
+    });
+  }
+
+  renderStatuses(data.rfqs || {}, 'rfqs');
+  renderStatuses(data.invoices || {}, 'invoices');
+  const finance = data.finance || {};
+  const months = finance.months || [];
+  const net = row => Number(row.revenue) - Number(row.expenses);
+  chart.render('financeChart', {
+    title: 'Revenue, expenses and net result',
+    context: `FY ${finance.financial_year || '—'} · ${finance.currency || 'AUD'} · ${finance.basis || 'Issued invoices and recorded bills'}`,
+    labels: months.map(row => row.month_key),
+    type: 'bar',
+    currency: true,
+    format: formatMoney,
+    collapsible: true,
+    datasets: [
+      { label: 'Revenue', data: months.map(row => row.revenue) },
+      { label: 'Expenses', data: months.map(row => row.expenses) },
+      { type: 'line', label: 'Net result', data: months.map(net) }
+    ],
+    rows: months.flatMap(row => [
+      { label: row.month_key + ' revenue', display: formatMoney(row.revenue) },
+      { label: row.month_key + ' expenses', display: formatMoney(row.expenses) },
+      { label: row.month_key + ' net result', display: formatMoney(net(row)) }
+    ])
+  });
 }
 
 function renderSupplierPayables(payables) {
@@ -1880,20 +1837,27 @@ function renderSupplierPayables(payables) {
   setText('supplierPaidValue', formatMoney(paidValue));
   setText('supplierOverdueValue', formatMoney(overdueValue));
   setText('supplierNextPaymentValue', formatMoney(nextPaymentValue));
-  setText('supplierPendingCount', `${pendingCount} pending bill${pendingCount === 1 ? '' : 's'}`);
-  setText('supplierCountLabel', `${supplierCount} supplier${supplierCount === 1 ? '' : 's'}`);
-  setText('supplierFyLabel', payables.financial_year ? `FY ${payables.financial_year}` : 'FY');
-  setText('homeSupplierRisk', formatMoney(pendingValue));
-  setText('homeSupplierRiskNote', pendingCount > 0 ? `${pendingCount} payable item${pendingCount === 1 ? '' : 's'} open` : 'No pending supplier debt');
-  setText('supplierPressurePill', pendingValue > 0 ? `${formatMoney(pendingValue)} pending` : 'Ledger clean');
+  setText('supplierPendingCount', `${pendingCount} pending bill${pendingCount === 1 ? '' : 's'} this FY`);
+  setText('supplierCountLabel', supplierCount.toLocaleString());
+  setText('supplierFyLabel', payables.financial_year ? `FY ${payables.financial_year}` : '');
 
-  const rows=[{label:'Paid',value:paidValue,status:'settled'},{label:'Pending (not overdue)',value:Math.max(0,pendingValue-overdueValue),status:'upcoming'},{label:'Overdue',value:overdueValue,status:'overdue'}];
-  window.VoxelCharts?.render('supplierDebtChart',{title:'Supplier payments',context:`FY ${payables.financial_year||'—'} · AUD · settled payments and remaining bills`,type:'doughnut',legend:false,labels:rows.map(row=>row.label),datasets:[{label:'Supplier payments',data:rows.map(row=>row.value),colourByValue:true}],format:formatMoney,
-    rows:rows.map(row=>({...row,display:formatMoney(row.value)})),open:row=>openRecordRegister('expenses',{status:row.status,fy:String(payables.financial_year||'').slice(0,4)}),chartOpen:index=>openRecordRegister('expenses',{status:rows[index].status,fy:String(payables.financial_year||'').slice(0,4)})});
+  const rows = [
+    { label: 'Paid', value: paidValue },
+    { label: 'Pending (not overdue)', value: Math.max(0, pendingValue - overdueValue) },
+    { label: 'Overdue', value: overdueValue }
+  ];
+  window.VoxelCharts?.render('supplierDebtChart', {
+    title: 'Supplier payments',
+    context: `FY ${payables.financial_year || '—'} · AUD · settled payments and remaining bills`,
+    type: 'doughnut',
+    legend: false,
+    labels: rows.map(row => row.label),
+    datasets: [{ label: 'Supplier payments', data: rows.map(row => row.value), colourByValue: true }],
+    format: formatMoney,
+    rows: rows.map(row => ({ ...row, display: formatMoney(row.value) }))
+  });
 
   renderSupplierCategoryFlows(payables.categories || []);
-  renderSupplierUpcoming(payables.upcoming || []);
-  renderSupplierExposure(payables.suppliers || []);
 }
 
 function renderSupplierCategoryFlows(categories) {
@@ -1905,70 +1869,25 @@ function renderSupplierCategoryFlows(categories) {
     return;
   }
 
-  container.innerHTML=categories.map(row=>{
-    const paid=Number(row.paid_value||0),pending=Number(row.pending_value||0),total=paid+pending;
-    const ratio=total>0?Math.max(0,Math.min(100,paid/total*100)):0;
-    return `<button type="button" class="supplier-flow-row" data-payable-category="${escapeHtml(row.category||'Uncategorised')}"><span class="supplier-flow-label"><strong>${escapeHtml(row.category||'Uncategorised')}</strong><span>${Number(row.bill_count||0)} bills · Total ${formatMoney(total)}</span></span><span class="supplier-flow-track" role="img" aria-label="${ratio.toFixed(1)} percent settled"><span class="supplier-flow-fill" style="width:${ratio.toFixed(2)}%"></span></span><span class="supplier-flow-money"><span>Paid ${formatMoney(paid)}</span><strong>Outstanding ${formatMoney(pending)}</strong></span></button>`;
+  container.innerHTML = categories.map(row => {
+    const paid = Number(row.paid_value || 0);
+    const pending = Number(row.pending_value || 0);
+    const total = paid + pending;
+    const ratio = total > 0 ? Math.max(0, Math.min(100, paid / total * 100)) : 0;
+    return `<div class="supplier-flow-row">
+      <span class="supplier-flow-label">
+        <strong>${escapeHtml(row.category || 'Uncategorised')}</strong>
+        <span>${Number(row.bill_count || 0)} ${Number(row.bill_count) === 1 ? 'bill' : 'bills'} · Total ${formatMoney(total)}</span>
+      </span>
+      <span class="supplier-flow-track" role="img" aria-label="${ratio.toFixed(1)} percent settled">
+        <span class="supplier-flow-fill" style="width:${ratio.toFixed(2)}%"></span>
+      </span>
+      <span class="supplier-flow-money">
+        <span>Paid ${formatMoney(paid)}</span>
+        <strong>Outstanding ${formatMoney(pending)}</strong>
+      </span>
+    </div>`;
   }).join('');
-  container.querySelectorAll('[data-payable-category]').forEach(button=>button.onclick=()=>openRecordRegister('expenses',{category:button.dataset.payableCategory,fy:String(dashboardStatsCache?.finance?.financial_year||'').slice(0,4)}));
-
-}
-
-function renderSupplierUpcoming(upcoming) {
-  const container = document.getElementById('supplierUpcomingList');
-  if (!container) return;
-
-  if (!upcoming.length) {
-    container.innerHTML = '<div class="empty-state compact-empty">No upcoming supplier payments. Clean ledger.</div>';
-    return;
-  }
-
-  container.innerHTML = upcoming.map((row, index) => {
-    const due = row.due_date ? formatDate(row.due_date) : 'not supplied';
-    return `
-      <button type="button" class="supplier-upcoming-item" data-payable-id="${Number(row.id)}">
-        <span class="supplier-payment-rank">${index + 1}</span>
-        <div>
-          <strong>${escapeHtml(row.supplier_name || 'Supplier')}</strong>
-          <span>${escapeHtml(row.category || 'Other')} | ${escapeHtml(row.invoice_no || 'No invoice ref')}</span>
-        </div>
-        <div>
-          <strong>${escapeHtml(formatMoney(row.balance_due))}</strong>
-          <span>Due ${escapeHtml(due)}</span>
-        </div>
-      </button>
-    `;
-  }).join('');
-  container.querySelectorAll('[data-payable-id]').forEach(button=>button.onclick=()=>openRecordRegister('expenses',{id:button.dataset.payableId}));
-}
-
-function renderSupplierExposure(suppliers) {
-  const container = document.getElementById('supplierExposureList');
-  if (!container) return;
-
-  if (!suppliers.length) {
-    container.innerHTML = `
-      <div class="supplier-exposure-card">
-        <span>No supplier exposure yet</span>
-        <strong>Add supplier bills in Expenses</strong>
-      </button>
-    `;
-    return;
-  }
-
-  container.innerHTML = suppliers.map((supplier) => {
-    const pending = Number(supplier.pending_value || 0);
-    const paid = Number(supplier.paid_value || 0);
-    const dueDate = supplier.next_due_date ? formatDate(supplier.next_due_date) : 'No due bill';
-    return `
-      <button type="button" class="supplier-exposure-card" data-payable-supplier="${escapeHtml(supplier.supplier_name)}">
-        <span>${escapeHtml(supplier.supplier_name || 'Supplier')}</span>
-        <strong>${escapeHtml(formatMoney(pending))}</strong>
-        <small>Paid ${escapeHtml(formatMoney(paid))} | Next ${escapeHtml(dueDate)}</small>
-      </button>
-    `;
-  }).join('');
-  container.querySelectorAll('[data-payable-supplier]').forEach(button=>button.onclick=()=>openRecordRegister('expenses',{supplier:button.dataset.payableSupplier,fy:String(dashboardStatsCache?.finance?.financial_year||'').slice(0,4)}));
 }
 
 function todayISO(offsetDays = 0) {
@@ -7791,10 +7710,6 @@ async function bootAdminDashboard() {
     installMobileShellControls();
     normalizeActionButtons();
     setupNavigation();
-    document.getElementById('operationsPriorities')?.addEventListener('click', (event) => {
-      const button = event.target.closest('[data-operation-section]');
-      if (button) openOperationsSection(button.dataset.operationSection);
-    });
     startResponsiveTableObserver();
 
     const user = await loadMe();
