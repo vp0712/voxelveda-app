@@ -1,214 +1,240 @@
-#dashboardSection .admin-home-heading {
-  display:flex;
-  align-items:center;
-  gap:12px;
-  margin:0 0 18px;
+#dashboardSection {
+  --home-gap: 14px;
+  padding-block: 0 !important;
 }
 
-#dashboardSection .admin-home-heading h1 {
-  margin:0;
-  color:var(--text-primary);
-  font-size:clamp(22px,3vw,28px);
-  font-weight:700;
-  line-height:1.2;
+#dashboardSection > :is(.operations-priorities, .metric-grid, .chart-grid) {
+  margin: 0 0 var(--home-gap) !important;
 }
 
-#dashboardSection .admin-home-heading .vv-workspace-mark {
-  width:44px;
-  height:44px;
+#dashboardSection > :is([hidden], .hidden-section),
+#dashboardSection .hidden-section,
+#dashboardSection :is(.metric-grid, .chart-grid):not(:has(> .card:not(.hidden-section))) {
+  display: none !important;
 }
 
-.operations-priorities {
-  margin-bottom:14px;
+#dashboardSection :is(.operations-priority, .card) {
+  background: var(--vv-glass-surface, var(--surface)) !important;
+  border: 1px solid var(--vv-glass-border, var(--border)) !important;
+  border-radius: var(--vv-glass-radius, var(--radius)) !important;
+  box-shadow: var(--vv-glass-shadow, var(--shadow)) !important;
+  color: var(--text-primary);
+  transform: none !important;
 }
 
-.operations-priorities h2 {
-  margin:0 0 9px;
-  color:var(--text-primary);
-  font-size:16px;
-  font-weight:700;
-  line-height:1.35;
+#dashboardSection .card::before,
+#dashboardSection .card::after {
+  content: none !important;
+}
+
+#dashboardSection :is(.operations-priority-grid, .metric-grid) {
+  display: grid;
+  gap: var(--home-gap) !important;
 }
 
 .operations-priority-grid {
-  display:grid;
-  grid-template-columns:repeat(auto-fit,minmax(min(100%,192px),1fr));
-  gap:10px;
+  grid-template-columns: repeat(auto-fit, minmax(26%, 1fr));
 }
 
 .operations-priority {
-  display:grid;
-  grid-template-columns:minmax(0,1fr) auto;
-  align-items:center;
-  gap:2px 12px;
-  min-width:0;
-  min-height:72px;
-  padding:10px 14px;
-  background:var(--surface);
-  color:var(--text-primary);
-  border:1px solid var(--border);
-  border-radius:var(--radius);
-  text-align:left;
-  cursor:pointer;
-}
-
-.operations-priority:hover {
-  background:var(--surface-muted);
-  border-color:var(--control-border);
-}
-
-.operations-priority[data-operation-section="approvalsSection"][data-has-items="true"] {
-  border-inline-start:3px solid var(--primary) !important;
-  padding-inline-start:12px;
-}
-
-.operations-priority-label {
-  font-size:14px;
-  font-weight:700;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+  padding: 12px 16px;
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.35;
 }
 
 .operations-priority strong {
-  grid-column:2;
-  grid-row:1 / span 2;
-  justify-self:end;
-  color:var(--text-primary);
-  font-size:clamp(16px,2.3vw,24px);
-  font-variant-numeric:tabular-nums;
-  line-height:1.1;
-  overflow-wrap:anywhere;
+  color: var(--primary);
+  font-size: 20px;
+  line-height: 1.2;
 }
 
-.operations-priority:not([data-has-items="true"]) strong {
-  color:var(--text-secondary);
+.operations-priority .count-status {
+  color: var(--text-secondary);
+  font-size: 13px;
+  font-weight: 500;
 }
 
-.operations-priority-link {
-  color:var(--primary);
-  font-size:13px;
-  font-weight:600;
+#dashboardSection .metric-grid {
+  grid-template-columns: repeat(auto-fit, minmax(40%, 1fr)) !important;
 }
 
-.operations-priority:hover .operations-priority-link {
-  text-decoration:underline;
+@media (min-width: 880px) and (max-width: 1023px), (min-width: 1160px) {
+  #dashboardSection .dashboard-kpis {
+    grid-template-columns: repeat(auto-fit, minmax(21%, 1fr)) !important;
+  }
+
+  #dashboardSection .dashboard-kpis:not(:has([data-permission="stock"]:not(.hidden-section))) {
+    grid-template-columns: repeat(3, minmax(0, 1fr)) !important;
+  }
 }
 
-.operations-register-links {
-  display:flex;
-  flex-wrap:wrap;
-  gap:4px 14px;
-  margin:0 0 14px;
+#dashboardSection .metric-grid .card {
+  display: grid;
+  align-content: start;
+  gap: 6px;
+  min-height: 0 !important;
+  margin: 0 !important;
+  padding: 16px !important;
 }
 
-.operations-register-links button {
-  min-height:44px;
-  padding:0 4px;
-  border:0;
-  border-radius:4px;
-  background:none;
-  color:var(--primary);
-  font-size:14px;
-  font-weight:600;
-  cursor:pointer;
+@supports (grid-template-rows: subgrid) {
+  #dashboardSection .metric-grid > .card {
+    grid-row: span 3;
+    grid-template-rows: subgrid;
+  }
 }
 
-.operations-register-links button:hover {
-  text-decoration:underline;
+#dashboardSection .metric-grid :is(h3, p, span) {
+  margin: 0 !important;
+  line-height: 1.35 !important;
+  overflow-wrap: anywhere;
 }
 
-#dashboardSection :is(.command-status-grid,.dashboard-kpis) {
-  gap:10px !important;
+#dashboardSection .metric-grid h3 {
+  color: var(--text-primary) !important;
+  font-size: 14px !important;
+  font-weight: 600;
+  text-transform: none !important;
 }
 
-#dashboardSection .command-status-grid {
-  grid-template-columns:repeat(auto-fit,minmax(min(100%,240px),1fr)) !important;
+#dashboardSection .metric-grid p {
+  font-size: clamp(17px, 1.5vw, 21px) !important;
+  font-weight: 600;
 }
 
-#dashboardSection :is(.command-status-card,.dashboard-kpis .card,.command-insight-card,.admin-suite-panel),
-#dashboardSection :is(.command-status-card,.dashboard-kpis .card,.command-insight-card,.admin-suite-panel):hover {
-  box-shadow:none !important;
+#dashboardSection .dashboard-kpis strong {
+  font-size: clamp(18px, 1.8vw, 28px) !important;
+  font-weight: 700;
+  letter-spacing: -.03em;
 }
 
-#dashboardSection :is(.command-status-card,.dashboard-kpis .card) {
-  min-height:0 !important;
-  padding:13px 15px !important;
-  border:1px solid var(--border) !important;
-  background:var(--surface) !important;
-  border-radius:var(--radius) !important;
+#dashboardSection .metric-grid span {
+  color: var(--text-secondary) !important;
+  font-size: 13px !important;
+  font-weight: 500;
 }
 
-#dashboardSection :is(.command-status-card,.dashboard-kpis .card)::before {
-  content:none !important;
+#dashboardSection :is(strong, p, dd) {
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
 }
 
-#dashboardSection :is(.command-status-card,.dashboard-kpis .card) h3 {
-  margin:0 0 5px !important;
-  color:var(--text-primary) !important;
-  font-weight:700;
-  text-transform:none !important;
+#dashboardSection :is(.vv-chart-value, .supplier-totals dl > div) {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 4px 10px;
+  padding-block: 8px;
+  font-size: 14px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+  border-top: 1px solid var(--border);
 }
 
-#dashboardSection :is(.command-status-card,.dashboard-kpis .card) span {
-  margin-top:4px !important;
-  color:var(--text-secondary) !important;
-  font-weight:500;
+#dashboardSection .vv-chart-details > summary {
+  min-height: 44px;
+  padding-block: 10px;
+  color: var(--primary);
+  font-weight: 600;
+  cursor: pointer;
 }
 
-#dashboardSection :is(.command-status-card p,.dashboard-kpis strong,.command-insight-card strong) {
-  font-variant-numeric:tabular-nums;
-  overflow-wrap:anywhere;
+#dashboardSection .supplier-intelligence-card {
+  margin: 0 !important;
 }
 
-#dashboardSection .dashboard-kpis .vv-summary-link {
-  min-height:44px;
-  padding:0;
-  border:0;
-  border-radius:4px;
-  background:transparent;
-  text-align:left;
-  text-decoration:underline;
-  text-underline-offset:.14em;
+#dashboardSection .chart-grid > .card { margin-block: 0 !important; }
+
+/* Keep the existing chart column width and use the space beside it for
+   both summaries. On narrow screens the sections follow the reading order. */
+@media (min-width: 601px) {
+  #dashboardSection .supplier-orbit-card { grid-row: span 2; }
+  #dashboardSection :is(.supplier-flow-card, .supplier-totals) { grid-column: 2 / -1; }
+  #dashboardSection .supplier-totals dl {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr));
+    column-gap: 24px;
+  }
+  #dashboardSection .supplier-flow-list {
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 290px), 1fr));
+    max-height: 26rem;
+    overflow-y: auto;
+  }
+}
+@media (min-width: 601px) and (max-width: 740px) {
+  #dashboardSection .supplier-flow-row {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-areas: "label" "money" "track";
+  }
+  #dashboardSection .supplier-flow-money { text-align: left; }
 }
 
-#dashboardSection .command-insight-card {
-  min-height:86px;
-  border-radius:var(--radius);
-  padding:12px 14px;
-  gap:4px;
+#dashboardSection .supplier-intelligence-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+  margin-bottom: var(--home-gap);
 }
 
-#dashboardSection .command-insight-card:hover {
-  transform:none;
+#dashboardSection .supplier-intelligence-head :is(h3, span) {
+  margin: 0;
 }
 
-#dashboardSection .command-insight-card::after {
-  content:none;
+#dashboardSection :is(.supplier-flow-card, .supplier-orbit-card, .supplier-totals) {
+  min-width: 0;
+  background: var(--vv-glass-surface, var(--surface));
+  border: 1px solid var(--vv-glass-border, var(--border));
+  box-shadow: none;
+  border-radius: var(--radius);
 }
 
-#dashboardSection .command-insight-card :is(span,small) {
-  color:var(--text-secondary);
-  font-size:13px;
-  font-weight:600;
-  text-transform:none;
+.supplier-totals {
+  padding: 18px;
 }
 
-.admin-suite-panel>summary {
-  display:list-item;
-  list-style-position:inside;
-  min-height:44px;
-  align-content:center;
-  font-size:14px;
-  font-weight:600;
-  cursor:pointer;
+.supplier-totals :is(dl, dd) {
+  margin: 0;
 }
 
-#dashboardSection .admin-suite-panel:not([open]) { padding-block:4px !important; }
-.admin-suite-panel[open]>.vv-suite-head { margin-top:12px; }
-.vv-topbar :is(.topbar-kicker,.live-pill,.topbar-quick-action) { display:none; }
-.vv-topbar #adminInfo { margin:3px 0 0; font-size:12px; }
+.supplier-totals dd {
+  font-weight: 700;
+}
 
-@media (max-width:560px) {
-  #dashboardSection .admin-home-heading { margin-bottom:14px; }
-  .operations-priority-grid { grid-template-columns:1fr; gap:7px; }
-  .operations-priority { min-height:59px; }
-  .operations-register-links { gap:0 10px; }
+.vv-topbar :is(.topbar-kicker, .live-pill) { display: none; }
+.vv-topbar #adminInfo { margin: 3px 0 0; font-size: 12px; }
+
+@media (max-width: 720px) {
+  #dashboardSection { --home-gap: 10px; }
+
+  .operations-priority {
+    display: grid;
+    grid-template-rows: 1fr auto;
+    justify-content: stretch;
+    align-items: start;
+    gap: 6px;
+    font-size: 13px;
+    overflow-wrap: anywhere;
+    padding: 12px;
+  }
+
+  #dashboardSection .metric-grid .card { padding: 12px !important; }
+  #dashboardSection .dashboard-kpis strong { font-size: clamp(16px, 4.7vw, 22px) !important; }
+  #dashboardSection .metric-grid p { font-size: 16px !important; }
+}
+
+@media (max-width: 480px) {
+  #dashboardSection .command-status-grid { grid-template-columns: minmax(0, 1fr) !important; }
+}
+
+@media (max-width: 360px) {
+  .operations-priority-grid { grid-template-columns: minmax(0, 1fr); }
+  .operations-priority { display: flex; justify-content: space-between; padding: 8px 12px; }
 }

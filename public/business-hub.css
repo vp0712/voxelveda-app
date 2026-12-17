@@ -1,14 +1,23 @@
-/* Shared Business Hub presentation, adapted from the inspected hub.voxelveda.com
-   interface (27 October 2026). Voxel Veda keeps its blue actions, logo and readable
-   touch targets. Chart grids, frames, canvases and configuration are untouched. */
+/* Shared portal surfaces. Keep semantic colours separate from the reflective
+   layers so status, focus and disabled states work in both themes. */
 :root {
   --hub-sidebar:#0C1827;
   --hub-sidebar-hover:#19283A;
   --hub-sidebar-selected:#203B66;
   --hub-sidebar-muted:#B3C2D6;
-  --hub-radius:8px;
-  --hub-dialog-radius:12px;
-  --hub-panel-shadow:0 3px 12px rgba(9,19,31,.035);
+  --vv-glass-radius:18px;
+  --vv-control-radius:12px;
+  --vv-glass-surface:rgb(255 255 255 / .86);
+  --vv-glass-border:#c9d6e9;
+  --vv-glass-shadow:inset 0 1px 0 #fff, 0 2px 4px rgb(18 49 96 / .045), 0 10px 24px rgb(18 49 96 / .055);
+  --vv-chrome:rgb(250 253 255 / .86);
+  --vv-glint:rgb(255 255 255 / .78);
+  --vv-sheen:rgb(255 255 255 / .8);
+  --vv-tint:rgb(109 160 255 / .17);
+  --vv-lift:0 2px 3px rgb(17 42 86 / .13), 0 6px 14px rgb(17 42 86 / .08);
+  --hub-radius:var(--vv-glass-radius);
+  --hub-dialog-radius:20px;
+  --hub-panel-shadow:var(--vv-glass-shadow);
 }
 :root[data-color-mode="dark"] {
   --page:#09131F;
@@ -18,7 +27,14 @@
   --text-secondary:#B5C4D7;
   --border:#35475E;
   --control-border:#8A9DB6;
-  --hub-panel-shadow:0 3px 12px rgba(0,0,0,.09);
+  --vv-glass-surface:rgb(19 35 55 / .91);
+  --vv-glass-border:#354c67;
+  --vv-glass-shadow:inset 0 1px 0 rgb(255 255 255 / .065), 0 3px 5px #020a1424, 0 10px 24px #020a1433;
+  --vv-chrome:rgb(19 35 55 / .9);
+  --vv-glint:rgb(255 255 255 / .2);
+  --vv-sheen:rgb(172 206 255 / .14);
+  --vv-tint:rgb(63 119 206 / .19);
+  --vv-lift:0 2px 4px #02091945, 0 6px 14px #02091940;
 }
 body[data-vv-theme="navy-blue"] {
   -webkit-tap-highlight-color:transparent;
@@ -56,12 +72,6 @@ body[data-vv-theme="navy-blue"] .sidebar :is(.nav-btn,.nav-group-toggle,.logout-
   background:var(--hub-sidebar-hover)!important;
   color:#FFF!important;
 }
-body[data-vv-theme="navy-blue"] .sidebar .nav-btn.active {
-  background:var(--hub-sidebar-selected)!important;
-  color:#DCEAFF!important;
-  border-color:#547CB1!important;
-  box-shadow:inset 3px 0 0 #9EBBFF!important;
-}
 body[data-vv-theme="navy-blue"] .sidebar .nav-section-label {
   color:var(--hub-sidebar-muted)!important;
   font-size:.6875rem!important;
@@ -90,13 +100,10 @@ body[data-vv-theme="navy-blue"] :is(.card,.panel,.procurement-panel,.role-comman
   box-shadow:var(--hub-panel-shadow);
 }
 body[data-vv-theme="navy-blue"] :is(.primary-btn,.secondary-btn,.danger-btn,.icon-btn,.button,.vv-theme-toggle) {
-  border-radius:6px;
   font-weight:600;
-  /* Change foreground and background together when switching themes. */
-  transition:border-color .15s;
 }
 body[data-vv-theme="navy-blue"] :is(input:not([type="checkbox"]):not([type="radio"]):not([type="hidden"]),select,textarea) {
-  border-radius:6px;
+  border-radius:var(--vv-control-radius);
 }
 body[data-vv-theme="navy-blue"] :is(input:not([type="checkbox"]):not([type="radio"]),select,textarea):focus-visible {
   outline:2px solid var(--focus)!important;
@@ -123,11 +130,7 @@ body[data-vv-theme="navy-blue"] :is(.dialog-panel,.vv-feedback-panel,.portal-pro
   border-color:var(--border);
 }
 body[data-vv-theme="navy-blue"] .vv-managed-dialog>.dialog-actions {
-  background:var(--surface);
-}
-body[data-vv-theme="navy-blue"] .mobile-bottom-nav button { border-radius:6px; }
-@media(prefers-reduced-motion:reduce) {
-  body[data-vv-theme="navy-blue"] :is(.primary-btn,.secondary-btn,.danger-btn,.icon-btn,.button) { transition:none; }
+  background:transparent !important;
 }
 
 /* The complete shell, rather than a colour-only adaptation. The 260px desktop
@@ -136,7 +139,6 @@ body[data-vv-theme="navy-blue"] .mobile-bottom-nav button { border-radius:6px; }
   --hub-accent:#F2B651;
   --hub-sidebar-selected:#293445;
   --hub-sidebar-muted:#A9BAD0;
-  --hub-radius:9px;
 }
 body[data-vv-theme="navy-blue"][data-vv-shell="business-hub"] .sidebar .brand {
   align-items:center!important;
@@ -158,13 +160,15 @@ body[data-vv-theme="navy-blue"] .sidebar .brand :is(p,small) {
 body[data-vv-theme="navy-blue"][data-vv-shell="business-hub"] .sidebar :is(.nav-btn,.nav-group-toggle,.logout-btn) {
   display:flex!important;align-items:center!important;gap:11px!important;
   padding:10px 12px!important;font-size:13px!important;font-weight:500!important;
-  line-height:1.5!important;letter-spacing:0!important;border-radius:6px!important;
+  line-height:1.5!important;letter-spacing:0!important;border-radius:var(--vv-control-radius)!important;
   border:1px solid transparent!important;background:transparent!important;box-shadow:none!important;margin:0!important;
 }
 body[data-vv-theme="navy-blue"] .sidebar .sidebar-nav { gap:3px!important;scrollbar-width:thin;scrollbar-color:#3B506A transparent; }
 body[data-vv-theme="navy-blue"][data-vv-shell="business-hub"] .sidebar .nav-btn.active {
-  color:#FFD18A!important;background:var(--hub-sidebar-selected)!important;
-  border-color:transparent!important;box-shadow:none!important;
+  color:#FFD18A!important;
+  background:linear-gradient(158deg, #ffffff1c, transparent 60%) var(--hub-sidebar-selected)!important;
+  border-color:transparent!important;
+  box-shadow:inset 0 1px 0 #ffffff30, inset 0 -1px 0 #0002!important;
 }
 body[data-vv-theme="navy-blue"][data-vv-shell="business-hub"] .sidebar :is(.nav-btn,.nav-group-toggle,.logout-btn):hover {
   color:#FFF!important;background:var(--hub-sidebar-hover)!important;
@@ -183,6 +187,7 @@ body[data-vv-theme="navy-blue"] .sidebar .nav-section-label {
 body[data-vv-theme="navy-blue"][data-vv-shell="business-hub"] .sidebar .nav-submenu { margin-inline-start:20px!important;padding-inline-start:8px!important;border:0!important;border-inline-start:1px solid #2D4057!important;border-radius:0!important;background:transparent!important;box-shadow:none!important; }
 body[data-vv-theme="navy-blue"][data-vv-shell="business-hub"] .sidebar :is(.workspace-nav-search,.portal-nav-search) { position:relative;margin:0 3px 6px;color:#B3C2D6; }
 :is(.workspace-nav-search,.portal-nav-search)>.hub-nav-icon { position:absolute;left:12px;bottom:13px;width:16px;height:16px; }
+.staff-portal .sidebar .portal-nav-search > .hub-nav-icon { left:22px;bottom:23px; }
 body[data-vv-theme="navy-blue"][data-vv-shell="business-hub"] .sidebar :is(.workspace-nav-search,.portal-nav-search) input { padding-left:36px!important;font-size:12px!important;border-color:#3C536F!important;background:#152335!important;color:#EDF2F8!important; }
 body[data-vv-theme="navy-blue"][data-vv-shell="business-hub"] .sidebar :is(.workspace-nav-search,.portal-nav-search) input::placeholder { color:#B5C4D7!important; }
 body[data-vv-theme="navy-blue"][data-vv-shell="business-hub"] .sidebar .staff-sidebar-profile { border:0!important;border-bottom:1px solid #26384D!important;border-radius:0!important;background:transparent!important;box-shadow:none!important;padding:10px 5px 16px!important; }
@@ -190,8 +195,8 @@ body[data-vv-theme="navy-blue"][data-vv-shell="business-hub"] .sidebar .staff-si
 body[data-vv-theme="navy-blue"][data-vv-shell="business-hub"] .sidebar-footer { background:transparent!important;box-shadow:none!important; }
 .sidebar-footer { font-size:12px; }
 body[data-vv-theme="navy-blue"][data-vv-shell="business-hub"] .app-shell .topbar {
-  border:0!important;border-bottom:1px solid var(--border)!important;border-radius:0!important;
-  box-shadow:none!important;background:var(--surface)!important;gap:16px!important;
+  gap:16px!important;
+  align-items:center!important;
 }
 .hub-header-context { display:block;font-size:10px!important;letter-spacing:.1em;color:var(--text-secondary)!important;font-weight:550;line-height:1.5;margin-bottom:4px; }
 .topbar-title h2 { font-size:20px!important;font-weight:650!important;letter-spacing:-.035em; }
@@ -199,7 +204,7 @@ body[data-vv-theme="navy-blue"][data-vv-shell="business-hub"] .app-shell .topbar
 .staff-header-heading .hub-header-context { flex-basis:100%; }
 .hub-find-page { display:flex;align-items:center;gap:9px;flex:0 1 260px;min-width:170px;min-height:42px;padding:9px 12px;background:var(--surface-muted);border:1px solid var(--border);border-radius:6px;color:var(--text-secondary);font-size:12px;cursor:pointer; }
 .hub-find-page kbd { margin-left:auto;font-size:10px;border:1px solid var(--border);padding:2px 4px;border-radius:4px;font-family:inherit; }
-body[data-vv-theme="navy-blue"] .topbar .profile-chip { border:0!important;background:transparent!important;font-size:12px; }
+body[data-vv-theme="navy-blue"] .topbar .profile-chip { font-size:12px; }
 /* Legacy phone rules hid every span in the profile button, including its
    initials and private photo container. Keep each actual avatar state visible. */
 body[data-vv-theme="navy-blue"][data-vv-shell="business-hub"] :is(.topbar,.client-top) .profile-chip .profile-initial:not([hidden]) { display:grid!important;place-items:center;width:36px!important;height:36px!important;min-width:36px!important;border-radius:50%;overflow:hidden;background:var(--primary)!important;color:var(--on-primary)!important; }
@@ -207,7 +212,6 @@ body[data-vv-theme="navy-blue"][data-vv-shell="business-hub"] .profile-chip .pro
 body[data-vv-theme="navy-blue"][data-vv-shell="business-hub"] .profile-chip .profile-initial>.vv-avatar-photo:not([hidden]) { display:block!important; }
 body[data-vv-theme="navy-blue"] .admin-home-heading h1 { font-size:28px;letter-spacing:-.04em;font-weight:650; }
 body[data-vv-theme="navy-blue"] :is(.admin-home-heading,.section-head,.staff-home-greeting) .panel-kicker { font-size:10px;letter-spacing:.12em; }
-body[data-vv-theme="navy-blue"] :is(.admin-home-actions,.staff-role-actions) button { border-radius:7px!important;box-shadow:none!important; }
 body[data-vv-theme="navy-blue"] :is(.section-head,.register-control-panel,.procurement-toolbar) { border-radius:8px!important;box-shadow:none!important; }
 body[data-vv-theme="navy-blue"] :is(.page-section,.staff-page-section)>.card:not(.chart-card) { border-radius:9px; }
 body[data-vv-theme="navy-blue"] :is(.primary-btn,.secondary-btn,.small-btn,.danger-btn,.icon-btn,.button) {
@@ -229,8 +233,6 @@ body[data-vv-theme="navy-blue"] :is(.staff-home-shift-actions,.staff-role-action
 body[data-vv-theme="navy-blue"] .staff-home-timeline li { padding:12px 0;border-color:var(--border); }
 body[data-vv-theme="navy-blue"] :is(.timesheet-group,.staff-session-card,.staff-correction-card) { border-radius:8px;box-shadow:none; }
 body[data-vv-theme="navy-blue"] .timesheet-summary-card { border-radius:8px; }
-body[data-vv-theme="navy-blue"] .mobile-bottom-nav { box-shadow:0 -5px 20px rgb(9 19 31 / .035); }
-body[data-vv-theme="navy-blue"] .mobile-bottom-nav button { border-radius:6px!important;border-color:transparent!important;font-weight:550; }
 
 /* Existing client and dedicated operational/account pages use the same shell. */
 .hub-companion-sidebar { position:fixed!important;inset:0 auto 0 0;width:260px;height:100dvh;display:flex;flex-direction:column;gap:12px;padding:18px 14px;z-index:60;overflow:hidden; }
@@ -241,7 +243,6 @@ body.hub-companion-shell .hub-companion-content { margin-left:260px!important;ma
 body.hub-companion-shell>header { margin-left:260px;max-width:calc(100% - 260px);box-sizing:border-box; }
 .hub-companion-toggle,.hub-companion-backdrop { display:none; }
 body.hub-companion-shell .hub-companion-header { display:flex;align-items:center;gap:12px;min-width:0;margin-bottom:22px; }
-body[data-vv-theme="navy-blue"].hub-companion-shell .hub-companion-header { border-radius:0!important;box-shadow:none!important;border:0!important;border-bottom:1px solid var(--border)!important;background:var(--surface)!important; }
 body.hub-companion-shell #clientNavigation { display:none!important; }
 body.hub-companion-shell .client-top>.staff-icon-button { display:none; }
 body.hub-companion-shell :is(.client-card,.client-action,.client-record,.public-panel,.photoCard,.wrap>.top) { border-radius:9px;box-shadow:var(--hub-panel-shadow); }
@@ -367,4 +368,301 @@ body[data-vv-theme="navy-blue"] .hub-companion-content.career-workspace .pipelin
 @media print {
   .hub-companion-sidebar,.hub-companion-toggle,.hub-companion-backdrop,.hub-find-page { display:none!important; }
   body.hub-companion-shell .hub-companion-content { margin:0!important;width:100%!important;padding:0!important; }
+}
+
+@media screen {
+  body[data-vv-theme] {
+    --vv-glass-blur:blur(18px) saturate(155%);
+    --vv-control-shadow:inset 0 1px 0 var(--vv-glint), inset 0 -1px 0 #0b214918, var(--vv-lift);
+    --vv-control-finish:linear-gradient(158deg, var(--vv-sheen), transparent 38%),
+      linear-gradient(180deg, #ffffff0d, transparent 52%, #1338730b);
+    --vv-accent-finish:linear-gradient(158deg, #ffffff35, transparent 41%),
+      linear-gradient(180deg, #ffffff0c, transparent 52%, #0c205218);
+  }
+
+  body[data-vv-theme]:not(.vv-sign-in) {
+    background-image:radial-gradient(ellipse 84% 580px at 22% 0, var(--vv-tint), transparent),
+      radial-gradient(ellipse 56% 440px at 100% 38%, var(--vv-tint), transparent) !important;
+    background-repeat:no-repeat !important;
+  }
+
+  /* Light passes through panels without creating a separate compositing
+     layer for every record in a large register. */
+  body[data-vv-theme] :is(.card,.panel,.public-panel,.hub-security-card,
+    .client-hero,.client-card,.client-action,.client-record,.procurement-panel,.register-control-panel,.quality-register-filters,
+    .vv-invoice-folders,.staff-home-card,.staff-home-attendance,.staff-role-work,
+    .staff-work-card,.profile-block,.timesheet-group,.staff-session-card,.staff-correction-card) {
+    background-color:var(--vv-glass-surface) !important;
+    border-radius:var(--vv-glass-radius) !important;
+    box-shadow:var(--vv-glass-shadow) !important;
+  }
+  body[data-vv-theme] :is(.card,.panel,.client-card,.vv-invoice-folders,.register-control-panel) {
+    border-color:var(--vv-glass-border) !important;
+  }
+  body[data-vv-theme] :is(.login-card,.dialog-panel,.vv-feedback-panel,.vv-notification-panel,
+    .staff-profile-menu,.portal-profile-menu) {
+    background-color:var(--vv-chrome) !important;
+    box-shadow:inset 0 1px 0 var(--vv-glint), 0 16px 48px rgb(5 20 46 / .2) !important;
+  }
+  body[data-vv-theme] :is(.topbar,.hub-companion-header,.workspace-header) {
+    background:var(--vv-chrome) !important;
+    border:1px solid var(--vv-glass-border) !important;
+    border-radius:var(--vv-glass-radius) !important;
+    box-shadow:var(--vv-glass-shadow) !important;
+  }
+  body[data-vv-theme] .topbar::after { content:none !important; }
+  body[data-vv-theme] .app-shell .topbar.vv-topbar {
+    background-color:var(--surface) !important;
+    background-image:var(--vv-control-finish) !important;
+  }
+  body[data-vv-theme] :is(.login-card,.dialog-panel,.vv-feedback-panel,.vv-notification-panel,
+    .staff-profile-menu,.portal-profile-menu,.staff-home-topbar) {
+    -webkit-backdrop-filter:var(--vv-glass-blur) !important;
+    backdrop-filter:var(--vv-glass-blur) !important;
+  }
+
+  /* The finish is a background layer. SVG masks, labels, badges, focus
+     indicators and the existing hit areas remain independent. */
+  body[data-vv-theme] :is(.primary-btn,.secondary-btn,.danger-btn,.icon-btn,.small-btn,.btn,
+    .button,.login-btn,.vv-theme-toggle,.vv-icon-action,.hub-find-page,.hub-companion-toggle,
+    .staff-icon-button,.topbar-menu-btn,.notification-bell,.profile-chip,.vv-ai-team-trigger,
+    .register-heading button,.dialog-actions button,.vv-feedback-actions button,
+    .hub-content-controls button,.client-card button,.record-action-menu summary,
+    .staff-role-actions button,.staff-history-tabs button,.vv-notification-views button,
+    .workflow-tabs button,.timesheet-workflow-tabs button,.procurement-tabs button,
+    .quality-report-actions button,.reader-actions button,.public-panel button,.back,
+    .hub-companion-content .panel :where(button),.hub-companion-header .actions > :where(a,button),
+    .hub-companion-content .row :where(button),.hub-companion-content .hub-content-field + :where(button),
+    .hub-content-page-heading > button,.viewerClose,.staff-home-attendance button,
+    .vv-notification-preferences button,.vv-team-action,.staff-text-button) {
+    border-radius:22px !important;
+    background-image:var(--vv-control-finish) !important;
+    box-shadow:var(--vv-control-shadow) !important;
+    align-items:center;
+    vertical-align:middle;
+    min-height:44px;
+    transition:box-shadow .16s ease, border-color .16s ease;
+  }
+  body[data-vv-theme] :is(.primary-btn,.login-btn,.button:not(.button-secondary),.btn.primary,
+    .staff-home-shift-actions .primary-btn,button[aria-selected="true"],.mobile-bottom-nav .active) {
+    background-image:var(--vv-accent-finish) !important;
+  }
+  body[data-vv-theme] :is(.primary-btn,.secondary-btn,.danger-btn,.icon-btn,.small-btn,.btn,
+    .login-btn,.button,.vv-icon-action,.staff-icon-button,.notification-bell,.hub-find-page,
+    .topbar-menu-btn,.hub-companion-toggle,.profile-chip):hover:not(:disabled) {
+    box-shadow:inset 0 1px 0 var(--vv-glint), 0 0 0 1px var(--focus), var(--vv-lift) !important;
+  }
+  body[data-vv-theme] :is(button,a.button,.vv-icon-action):active:not(:disabled):not(.nav-btn) {
+    box-shadow:inset 0 2px 5px rgb(8 27 58 / .22) !important;
+  }
+  body[data-vv-theme] :is(button,.btn,.button):disabled {
+    background-image:none !important;
+    box-shadow:none !important;
+  }
+  body[data-vv-theme] :is(button,a,summary):focus-visible {
+    outline:2px solid var(--focus, currentColor) !important;
+    outline-offset:3px;
+  }
+  body[data-vv-theme] :is(input:not([type="hidden"],[type="checkbox"],[type="radio"],[type="range"],
+    [type="color"],[type="file"]),select,textarea):not(.sidebar *) {
+    border-radius:var(--vv-control-radius) !important;
+    box-shadow:inset 0 1px 3px rgb(12 34 75 / .07), 0 1px 0 var(--vv-glint) !important;
+  }
+  body[data-vv-theme] :is(.topbar,.hub-companion-header) :is(.notification-bell,.topbar-menu-btn,
+    .staff-icon-button,.hub-companion-toggle) {
+    width:44px !important;
+    min-width:44px !important;
+    height:44px !important;
+    min-height:44px !important;
+    padding:0 !important;
+    justify-content:center !important;
+    align-items:center !important;
+    line-height:1 !important;
+  }
+  body[data-vv-theme] .notification-bell .bell-mark {
+    display:grid !important;
+    place-items:center;
+    width:24px !important;
+    height:24px !important;
+    background:transparent !important;
+    box-shadow:none !important;
+  }
+  body[data-vv-theme] .notification-bell .notification-badge {
+    top:0 !important;
+    right:0 !important;
+    transform:none !important;
+    line-height:16px !important;
+  }
+  body[data-vv-theme] :is(button,a,summary) svg {
+    flex-shrink:0;
+    vertical-align:middle;
+    shape-rendering:geometricPrecision;
+  }
+  body[data-vv-theme] .topbar :is(.profile-chip,.notification-bell) {
+    min-height:44px !important;
+    height:auto !important;
+    border:1px solid var(--border) !important;
+    background-color:var(--surface) !important;
+  }
+  body[data-vv-theme] .topbar .profile-chip {
+    justify-content:center;
+    gap:8px;
+    padding:3px 12px 3px 4px !important;
+  }
+  body[data-vv-theme] :is(.staff-top-actions,.topbar-actions,.register-control-actions) {
+    gap:8px !important;
+  }
+  body[data-vv-theme] .topbar-title h2 { margin:0 !important; }
+  body[data-vv-theme] .staff-text-button {
+    padding-inline:14px;
+    background-color:var(--surface);
+    border:1px solid var(--vv-glass-border);
+    text-align:center;
+    justify-content:center;
+  }
+  body[data-vv-theme] .vv-invoice-folder-card {
+    background-image:var(--vv-control-finish) !important;
+    border-radius:14px !important;
+    box-shadow:var(--vv-glass-shadow) !important;
+  }
+  body[data-vv-theme] :is(.register-control-actions,.vv-invoice-folder-search) > .vv-icon-action {
+    align-self:end;
+  }
+  body[data-vv-theme] .vv-invoice-folder-search > button[type="submit"] {
+    background-image:var(--vv-control-finish) !important;
+  }
+  body[data-vv-theme] .register-search-controls { align-items:end; }
+  body[data-vv-theme] :is(#dialogBackdrop,#staffDialogBackdrop) .vv-managed-dialog {
+    border-radius:var(--hub-dialog-radius) !important;
+  }
+  body[data-vv-theme] :is(#dialogBackdrop,#staffDialogBackdrop) .vv-managed-dialog > h3 {
+    padding-inline:0 !important;
+  }
+}
+@media screen and (max-width:767px) {
+  body[data-vv-theme] :is(#dialogBackdrop,#staffDialogBackdrop) .vv-managed-dialog > .dialog-actions {
+    margin:0 !important;
+    width:auto !important;
+  }
+}
+
+@media screen and (max-width:1023px) {
+  body[data-vv-theme][data-vv-shell="business-hub"] .app-shell .topbar { gap:8px !important; }
+  /* Only the individual controls float over the page. The space between
+     them stays clear and lets taps and scrolling reach the content. */
+  body[data-vv-theme][data-vv-shell] .mobile-bottom-nav {
+    inset:auto 10px max(8px, env(safe-area-inset-bottom)) !important;
+    width:auto !important;
+    display:flex !important;
+    justify-content:space-around !important;
+    align-items:center !important;
+    gap:4px !important;
+    padding:6px !important;
+    pointer-events:none !important;
+    background:transparent !important;
+    border:0 !important;
+    box-shadow:none !important;
+    -webkit-backdrop-filter:none !important;
+    backdrop-filter:none !important;
+  }
+  body[data-vv-theme][data-vv-shell] .mobile-bottom-nav > button {
+    flex:0 0 44px !important;
+    width:44px !important;
+    height:44px !important;
+    min-height:44px !important;
+    background:var(--vv-control-finish) var(--vv-chrome) !important;
+    border:1px solid var(--vv-glass-border) !important;
+    box-shadow:var(--vv-control-shadow) !important;
+    border-radius:50% !important;
+    color:var(--text-primary) !important;
+    -webkit-backdrop-filter:var(--vv-glass-blur);
+    backdrop-filter:var(--vv-glass-blur);
+  }
+  body[data-vv-theme][data-vv-shell]:not(.mobile-menu-open) .mobile-bottom-nav > button {
+    pointer-events:auto;
+  }
+  body[data-vv-theme][data-vv-shell] .mobile-bottom-nav > button.vv-icon-action[data-vv-action-icon] {
+    border-color:var(--vv-glass-border) !important;
+  }
+  body[data-vv-theme][data-vv-shell] .mobile-bottom-nav > button.active {
+    background:var(--vv-accent-finish) var(--primary) !important;
+    color:var(--on-primary) !important;
+    box-shadow:var(--vv-control-shadow) !important;
+  }
+}
+@media screen and (max-width:760px) {
+  body[data-vv-theme] .topbar .profile-chip {
+    width:44px !important;
+    min-width:44px !important;
+    padding:3px !important;
+  }
+  body[data-vv-theme] .topbar.vv-topbar { padding:10px !important; }
+  body[data-vv-theme] .staff-top-actions { gap:6px !important;flex:0 0 auto;flex-wrap:nowrap !important; }
+  body[data-vv-theme] .app-shell .staff-home-topbar:not(:has(.vv-ai-team-trigger:not([hidden]))) {
+    grid-template-columns:minmax(0, 1fr) max-content !important;
+  }
+  body[data-vv-theme] .staff-header-heading { flex:1 1 0;min-width:0;flex-wrap:nowrap; }
+  body[data-vv-theme] .staff-header-heading h2 { flex:1 1 auto;min-width:0; }
+  body[data-vv-theme] .vv-profile-surface .hub-companion-header {
+    padding:10px !important;
+    gap:8px !important;
+  }
+  body[data-vv-theme] .vv-profile-surface .hub-companion-header .brand {
+    gap:8px;
+  }
+  body[data-vv-theme] .vv-profile-surface .back { display:inline-flex; }
+}
+@media screen and (max-width:395px) {
+  body[data-vv-theme] .vv-profile-surface .hub-companion-header .brand > div { display:none; }
+  /* With an extra header action, give the title a full row on narrow phones. */
+  body[data-vv-theme] .app-shell .topbar:has(.vv-ai-team-trigger:not([hidden])) {
+    display:grid !important;
+    grid-template-columns:44px minmax(0, 1fr) !important;
+  }
+  body[data-vv-theme] .topbar:has(.vv-ai-team-trigger:not([hidden])) .staff-header-heading {
+    display:contents !important;
+  }
+  body[data-vv-theme] .topbar:has(.vv-ai-team-trigger:not([hidden])) :is(.topbar-title,#staffPageTitle) {
+    grid-area:2 / 1 / 3 / -1;
+    margin:0;
+  }
+  body[data-vv-theme] .topbar:has(.vv-ai-team-trigger:not([hidden])) :is(.topbar-actions,.staff-top-actions) {
+    grid-area:1 / 2;
+    justify-self:end;
+  }
+}
+@media screen and (max-width:340px) {
+  body[data-vv-theme] .staff-header-heading h2 {
+    overflow:hidden !important;
+    text-overflow:ellipsis !important;
+    white-space:nowrap !important;
+    font-size:14px !important;
+  }
+}
+@supports not ((backdrop-filter:blur(1px)) or (-webkit-backdrop-filter:blur(1px))) {
+  body[data-vv-theme] { --vv-chrome:var(--surface); }
+}
+@media (prefers-reduced-motion:reduce) {
+  body[data-vv-theme] :is(button,a,summary) { transition:none !important; }
+}
+@media (forced-colors:active) {
+  body[data-vv-theme] .vv-icon-action::before {
+    forced-color-adjust:none;
+    background-color:ButtonText !important;
+  }
+  body[data-vv-theme] .vv-icon-action:disabled::before { background-color:GrayText !important; }
+  body[data-vv-theme] .mobile-bottom-nav > button.active { outline:2px solid Highlight; }
+}
+@media (prefers-reduced-transparency:reduce), (prefers-contrast:more), (forced-colors:active) {
+  body[data-vv-theme] {
+    --vv-glass-surface:var(--surface);
+    --vv-glass-border:var(--control-border);
+    --vv-chrome:var(--surface);
+    --vv-glass-blur:none;
+    --vv-glass-shadow:none;
+    --vv-control-shadow:none;
+    --vv-control-finish:none;
+    --vv-accent-finish:none;
+    --vv-tint:transparent;
+  }
 }

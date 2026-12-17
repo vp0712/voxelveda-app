@@ -1,8 +1,8 @@
 /* Shared presentation for registers, account pages and their work controls. */
 body[data-vv-theme="navy-blue"] :is(.page-section:not(#dashboardSection),.hub-companion-content) {
-  --hub-content-radius:12px;
+  --hub-content-radius:var(--vv-glass-radius, 12px);
   --hub-content-space:16px;
-  --hub-content-control-radius:8px;
+  --hub-content-control-radius:var(--vv-control-radius, 8px);
 }
 body[data-vv-theme="navy-blue"] .page-section:not(#dashboardSection)>:is(.section-head,.invoice-register-header) {
   display:flex;
@@ -48,11 +48,11 @@ body[data-vv-theme="navy-blue"] .page-section:not(#dashboardSection) .card>.sect
 body[data-vv-theme="navy-blue"] :is(.page-section:not(#dashboardSection),.hub-companion-content) :is(.form-grid,.procurement-form-grid,.formGrid) {
   align-items:start;
   column-gap:16px;
-  row-gap:18px;
+  row-gap:16px;
 }
 body[data-vv-theme="navy-blue"] :is(.page-section:not(#dashboardSection),.hub-companion-content) :is(.form-field,.form-grid>label,.procurement-form-grid>label,.formGrid .field,.hub-content-field) {
   display:grid;
-  gap:7px;
+  gap:8px;
   min-width:0;
   margin:0;
   color:var(--text-primary);
@@ -97,7 +97,7 @@ body[data-vv-theme="navy-blue"] :is(.page-section:not(#dashboardSection),.hub-co
 }
 body[data-vv-theme="navy-blue"] :is(.page-section:not(#dashboardSection),.hub-companion-content) :is(.register-control-actions,.quality-register-footer,.procurement-register-pagination,.career-pagination) {
   align-items:center;
-  gap:10px;
+  gap:8px;
 }
 body[data-vv-theme="navy-blue"] :is(.page-section:not(#dashboardSection),.hub-companion-content) :is(.table-wrap,.table-wrapper,.quality-table-wrap,.procurement-table-wrap) {
   min-width:0;
@@ -184,18 +184,24 @@ body[data-vv-theme="navy-blue"] .page-section#staffSection .admin-workhub-card {
   flex-direction:row;
   justify-content:space-between;
   align-items:center;
-  gap:6px;
+  gap:8px;
   min-height:44px !important;
   padding:8px !important;
   border:1px solid var(--border) !important;
   border-radius:var(--hub-content-radius) !important;
-  background:var(--surface) !important;
-  box-shadow:none !important;
+  background:var(--vv-control-finish, none) var(--surface) !important;
+  box-shadow:var(--vv-control-shadow, none) !important;
   overflow-wrap:anywhere;
 }
 body[data-vv-theme="navy-blue"] .page-section#staffSection .admin-workhub-card:hover {
-  background:var(--surface-muted) !important;
+  background-color:var(--surface-muted) !important;
   transform:none;
+}
+@media screen {
+  body[data-vv-theme] #invoiceTableBody td:last-child .secondary-btn:not(:disabled) {
+    background-image:var(--vv-control-finish) !important;
+    box-shadow:var(--vv-control-shadow) !important;
+  }
 }
 body[data-vv-theme="navy-blue"] .page-section#staffSection .admin-workhub-card strong {
   background:transparent !important;
@@ -345,7 +351,8 @@ body[data-vv-theme="navy-blue"] .register-heading button[data-vv-action-text] {
 }
 .register-list-heading { justify-content:space-between; }
 .register-list-heading h3 { margin:0; }
-.register-list-actions .privacy-check { margin:0; }
+.register-list-actions .privacy-check { margin:0; align-items:center; gap:8px; }
+.register-list-actions .privacy-check input { margin:0; }
 .stock-table-card > .register-list-actions { max-width:none; margin:0; }
 .stock-table-card > .register-list-actions > input { flex:0 1 320px; min-height:44px; }
 
@@ -365,7 +372,7 @@ body[data-vv-theme="navy-blue"] .compact-register-controls {
 .compact-register-controls .register-result-count { color:var(--text-secondary); }
 .compact-register-controls input[type="search"],
 .compact-register-controls select { min-height:44px; max-width:100%; min-width:0; }
-.compact-register-controls .register-control-actions {
+body[data-vv-theme] .page-section .compact-register-controls .register-control-actions {
   align-items:end;
   justify-content:flex-start;
   gap:8px !important;

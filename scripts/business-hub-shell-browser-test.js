@@ -44,10 +44,16 @@ const companionPages = { '/client':'client-portal.html', '/account':'workspace.h
       await page.waitForFunction(() => document.body.dataset.vvShell === 'business-hub' && Number(JSON.parse(localStorage.getItem('user') || '{}').id)>0);
       await page.waitForFunction(() => !document.getElementById('vvGlobalBrandLoader')?.classList.contains('is-visible'));
       if (['finance_admin','finance_user','accountant'].includes(role)) {
+        const widgetRequests = [];
+        page.on('request', request => widgetRequests.push(new URL(request.url()).pathname));
+        await page.evaluate(() => loadDashboardWidgets());
+        assert(widgetRequests.includes('/api/invoice'), role+' requests permitted invoice totals');
+        assert(!widgetRequests.some(pathname => ['/api/stock','/api/materials'].includes(pathname)), role+' skips prohibited inventory reads');
+        assert.equal(await page.locator('#dashboardSection .dashboard-kpis [data-permission="stock"]:visible').count(), 0);
         assert.equal(await page.getByRole('button',{name:'Staff & access',exact:true}).count(),0,role+' does not advertise staff management');
-        await page.locator('.admin-suite-panel').evaluate(node=>{node.open=true;});
+        assert.equal(await page.locator('#dashboardSection .admin-suite-panel').count(),0,role+' has no secondary tools drawer on Home');
         assert.equal(await page.getByRole('button',{name:'Manage Access',exact:true}).count(),0,role+' does not advertise the staff directory');
-        await page.locator('.admin-suite-panel').evaluate(node=>{node.open=false;});
+        assert.equal(await page.locator('.sidebar [data-section="staffSection"]:visible').count(),0,role+' cannot navigate to staff management');
         assert(await page.locator('.profile-chip').isVisible(),role+' retains its own account menu');
       }
       if (client) {

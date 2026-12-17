@@ -37,7 +37,7 @@ const expense = { id: 812, supplier_name: supplier.supplier_name, expense_date: 
 const delayedExpenseSearch = 'Older expense filter';
 const latestExpenseSearch = 'Current expense filter';
 const pages = [
-  ['', 'dashboardSection', '#rfqChart', ['.admin-home-heading', '.operations-priority-grid', '.operations-register-links']],
+  ['', 'dashboardSection', '#rfqChart', ['.operations-priority-grid', '.command-status-grid', '.dashboard-kpis', '.chart-grid']],
   ['rfqs', 'rfqSection', '#rfqTableBody .register-action-cell', ['.section-head', '.register-control-panel', '#rfqTableBody .vv-action-toolbar', '#rfqCustomerName', '.register-list-heading']],
   ['invoices', 'invoiceSection', '[data-invoice-id="803"]', ['.invoice-register-header', '.invoice-register-actions', '.vv-invoice-folder-actions', '.register-control-panel', '.invoice-actions']],
   ['staff', 'staffSection', '#staffTableBody .staff-account-actions', ['.section-head', '.admin-workhub-grid', '.admin-workhub-control', '.register-control-panel', '.staff-account-actions']],
@@ -79,6 +79,9 @@ async function main() {
   let releaseDelayedExpense;
   const delayedExpense = new Promise(resolve => { releaseDelayedExpense = resolve; });
   const instance = await fixtures.makeServer(assets, fs.readFileSync(path.join(assets, 'logo.png')), (app, { auth }) => {
+    app.get('/vendor/chart.umd.js', (_req, res) => res.sendFile(path.join(project, 'node_modules/chart.js/dist/chart.umd.js')));
+    app.get('/api/tasks', auth, (_req, res) => res.json({ tasks: [] }));
+    app.get('/api/attendance/all', auth, (_req, res) => res.json({ attendance: [] }));
     app.get('/api/rfq', auth, (_req, res) => res.json({ rfqs, total: rfqs.length }));
     app.post('/api/rfq', auth, async (req, res) => {
       writes++;
@@ -112,8 +115,13 @@ async function main() {
       res.json({ expenses: matches ? [expense] : [], total: matches ? 1 : 0, page: 1, limit: 25,
         summary: { total_expense: expense.total_amount, outstanding_debt: expense.balance_due } });
     });
-    app.get('/api/dashboard/stats', auth, (_req, res) => res.json({ rfqs: { total_rfqs: 1, pending_rfqs: 1 },
-      invoices: { total_invoices: 1, paid_revenue: 0 }, finance: { revenue: 30, expenses: 10, net_result: 20 } }));
+    app.get('/api/dashboard/stats', auth, (_req, res) => res.json({
+      rfqs: { total_rfqs: 1, pending_rfqs: 1, statuses: [{ status: 'pending', count: 1 }] },
+      invoices: { total_invoices: 1, paid_revenue: 0, statuses: [{ status: 'draft', count: 1 }] },
+      finance: { revenue: 30, expenses: 10, net_result: 20, collected_revenue: 0, months: [{ month_key: '2026-11', revenue: 30, expenses: 10 }] },
+      supplier_payables: { pending_count: 1, pending_value: 10, categories: [{ category: 'Materials', pending_value: 10, bill_count: 1 }],
+        upcoming: [expense], suppliers: [supplier] }
+    }));
   });
 
   let browser;
@@ -138,6 +146,72 @@ async function main() {
         assert.equal(measurements.sidebarCount, 1);
         assert(measurements.scrollWidth <= width + 1, `${view} has horizontal page overflow at ${width}`);
         if (!before) {
+          if (view === 'invoices') {
+            const alignment = await page.locator('#invoiceSection').evaluate(section => {
+              const box = selector => section.querySelector(selector).getBoundingClientRect();
+              const middle = selector => {
+                const { y, height } = box(selector);
+                return y + height / 2;
+              };
+              return {
+                folder: Math.abs(middle('[data-invoice-folder]') - middle('.vv-invoice-folder-glyph svg')),
+                search: Math.abs(middle('[data-invoice-folder-search]') - middle('.vv-invoice-folder-search button'))
+              };
+            });
+            assert(alignment.folder <= 1, 'Folder glyph stays centred at ' + width);
+            assert(alignment.search <= 1, 'Search action aligns with the field at ' + width);
+          }
+          if (section === 'dashboardSection') {
+            const home = page.locator('#dashboardSection');
+            await page.waitForFunction(() => !document.querySelector('#dashboardSection .dashboard-kpis').textContent.includes('Loading'));
+            assert.match(await home.locator('#dashboardInvoiceValue').innerText(), /30\.00/);
+            assert.match(await home.locator('#dashboardStockWorth').innerText(), /50\.00/);
+            assert.match(await home.locator('#dashboardMaterialWorth').innerText(), /40\.00/);
+            assert.equal(await home.locator('a, button, nav, [role="button"], [onclick]').count(), 0, 'Home only shows report data');
+            assert.equal(await page.locator('.topbar-quick-action').count(), 0, 'No header invoice shortcut');
+            assert.equal(await home.locator('.dashboard-kpis .card:visible').count(), 8);
+            const aligned = await home.locator('.dashboard-kpis .card:visible').evaluateAll(cards => {
+              const rows = new Map();
+              for (const card of cards) {
+                const top = card.getBoundingClientRect().top;
+                const positions = ['h3', 'p', 'span'].map(tag => card.querySelector(tag).getBoundingClientRect().top);
+                if (rows.has(top) && positions.some((value, i) => Math.abs(value - rows.get(top)[i]) > 1)) return false;
+                rows.set(top, positions);
+              }
+              return rows.size === (innerWidth < 480 ? 4 : 2);
+            });
+            assert(aligned, 'KPI titles, totals and descriptions align at ' + width);
+            assert.equal(await home.locator('canvas:visible').count(), 4);
+            assert.equal(await home.locator('.vv-chart-data').count(), 4, 'All four Home charts rendered their values');
+            assert.match(await home.locator('#dashboardNetWorthValue').innerText(), /20\.00/);
+            assert.match(await home.locator('#supplierPendingValue').innerText(), /10\.00/);
+            assert.equal(await page.locator('.sidebar [data-section="invoiceSection"]').count(), 1);
+            if (width === 320) {
+              await page.route('**/api/invoice', route => route.abort(), { times: 1 });
+              await page.evaluate(() => loadDashboardWidgets());
+              assert.equal(await home.locator('#dashboardInvoiceValue').innerText(), 'Not available');
+              assert.match(await home.locator('#dashboardStockWorth').innerText(), /50\.00/);
+              assert.match(await home.locator('#dashboardMaterialWorth').innerText(), /40\.00/);
+            }
+            if (width < 1024) {
+              const bottomBar = page.locator('.admin-mobile-bottom-nav');
+              const panel = await bottomBar.evaluate(nav => {
+                const style = getComputedStyle(nav);
+                return [style.backgroundColor, style.backgroundImage, style.boxShadow,
+                  style.backdropFilter || style.webkitBackdropFilter || 'none', style.borderTopWidth];
+              });
+              assert.deepEqual(panel, ['rgba(0, 0, 0, 0)', 'none', 'none', 'none', '0px'],
+                'Bottom navigation has no visible or blurred strip behind the buttons');
+              const homeButton = bottomBar.locator('[data-section="dashboardSection"]');
+              assert.equal(await homeButton.getAttribute('aria-current'), 'page');
+              await bottomBar.locator('[data-section="taskSection"]').click();
+              assert.equal(await homeButton.getAttribute('aria-current'), null);
+              await homeButton.click();
+              assert.equal(await homeButton.getAttribute('aria-current'), 'page');
+              assert.equal(await page.locator('#activePageTitle').innerText(), 'Dashboard');
+              assert.equal(await page.locator('.sidebar .nav-btn.active').getAttribute('data-section'), 'dashboardSection');
+            }
+          }
           const heading = measurements.areas['.section-head'] || measurements.areas['.invoice-register-header'];
           for (const action of heading?.actions || []) {
             assert(action.label && action.width >= 43 && action.height >= 43, `${view}/${width}: named heading target`);
@@ -209,6 +283,10 @@ async function main() {
         await dialog.waitFor();
         const createLayout = await recordLayout(page, '#dialogBackdrop', ['.dialog-panel', '#dialogBody', '.dialog-actions']);
         const footer = createLayout.areas['.dialog-actions'];
+        const panel = createLayout.areas['.dialog-panel'];
+        const leftInset = footer.actions[0].x - panel.x;
+        const rightInset = panel.x + panel.width - footer.actions[1].x - footer.actions[1].width;
+        assert(leftInset >= 8 && Math.abs(leftInset - rightInset) <= 1, 'Dialog actions have equal, unclipped side insets');
         assert.deepEqual(footer.actions.map(button => button.label), ['Cancel', 'Save RFQ']);
         assert(footer.actions.every(button => button.height >= 43 && button.bottom <= 900), 'Both form actions remain reachable');
         assert.equal(Math.round(footer.actions[0].y), Math.round(footer.actions[1].y), 'Form decisions stay in one row');

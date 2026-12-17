@@ -13,22 +13,38 @@
     let frame = canvas.closest('.vv-chart-frame');
     if (!frame) { frame = document.createElement('div'); frame.className='vv-chart-frame'; canvas.replaceWith(frame); frame.append(canvas); }
     canvas.setAttribute('role','img');
-    canvas.setAttribute('aria-label', spec.title + '. ' + spec.context + '. Values and record links follow the chart.');
+    const hasLinks = typeof spec.open === 'function';
+    const description = hasLinks ? 'Values and record links follow the chart.' : 'Values follow the chart.';
+    canvas.setAttribute('aria-label', spec.title + '. ' + spec.context + '. ' + description);
     const card = frame.parentElement;
     card.querySelectorAll(':scope > .vv-chart-context, :scope > .vv-chart-data, :scope > .vv-chart-details, :scope > .vv-chart-empty').forEach(e=>e.remove());
     const context = document.createElement('p'); context.className='vv-chart-context'; context.textContent=spec.context;
     frame.before(context);
     const list = document.createElement('ul'); list.className='vv-chart-data';
     (spec.rows || []).forEach(row => {
-      const item=document.createElement('li'), button=document.createElement('button'), label=document.createElement('span'), value=document.createElement('strong');
-      button.type='button'; label.textContent=row.label; value.textContent=row.display ?? text(row.value);
-      button.append(label,value); button.onclick=()=>spec.open?.(row);
-      if (!spec.open) { button.disabled=true; button.setAttribute('aria-label',row.label+': '+value.textContent); }
-      item.append(button); list.append(item);
+      const item = document.createElement('li');
+      const label = document.createElement('span');
+      const value = document.createElement('strong');
+      label.textContent = row.label;
+      value.textContent = row.display ?? text(row.value);
+      if (hasLinks) {
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.append(label, value);
+        button.onclick = () => spec.open(row);
+        item.append(button);
+      } else {
+        item.className = 'vv-chart-value';
+        item.append(label, value);
+      }
+      list.append(item);
     });
     if (spec.collapsible) {
       const details=document.createElement('details'); details.className='vv-chart-details';
-      const summary=document.createElement('summary'); summary.textContent='View chart values and records'; details.append(summary,list); frame.after(details);
+      const summary = document.createElement('summary');
+      summary.textContent = hasLinks ? 'View chart values and records' : 'View chart values';
+      details.append(summary, list);
+      frame.after(details);
     } else frame.after(list);
     const datasets = spec.datasets.map((dataset,index)=>({ ...dataset, data:dataset.data.map(finite), backgroundColor:dataset.colourByValue ? dataset.data.map((_,i)=>tokens.series[i%tokens.series.length]) : tokens.series[index%tokens.series.length], borderColor:dataset.type==='line' ? tokens.series[index%tokens.series.length] : tokens.surface, borderWidth:spec.type==='doughnut'?2:1, borderRadius:spec.type==='doughnut'?0:4, pointBackgroundColor:tokens.series[index%tokens.series.length], pointBorderColor:tokens.surface, tension:0, minBarLength:0 }));
     const empty = !datasets.some(dataset=>dataset.data.some(value=>value!==0));
