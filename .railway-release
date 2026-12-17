@@ -1,10 +1,10 @@
-application-release: 20261217-glass-transparent-navigation
-candidate-commit: 08540be440cab3dff3f847ba526483580d00595c
-merged-commit: f031ffa2859024c57d885d9c5cf587a5f31e17ef
+application-release: 20261217-mobile-outline
+candidate-commit: 86329f29d7f9860beb5c8ae3489ca5c8a30dc863
+merged-commit: 16912c4c60d6ea8741476f1b7972a6977aa8486e
 production-branch: main
-previous-live-commit: dfc1d01c7565fc686aa9ed5922adcea055e38b38
-scope: Release shared Liquid Glass controls, transparent mobile navigation and the summary-only Operations Home from PR #380.
-mobile-navigation: Five separate glass buttons. The panel behind them is transparent and gaps pass touches through to the underlying page.
+previous-live-commit: aa540aac7241cb1862907b2af7b40f8c972debc4
+scope: Restore the original rounded border around the transparent admin and staff navigation panel from PR #381.
+mobile-navigation: A single 1px outline with 26px corners surrounds five glass buttons. The panel fill is fully transparent and the gaps pass touches through to the underlying page.
 glass-home: Role-scoped totals, summaries and four existing charts. Module routes and expense chart actions stay available. No changes to database schema, authorization, credentials or native distribution.
 authentication: New standard and MFA-verified admin sessions last up to 30 days with fixed existing expiry and short access and step-up credentials. Revocation and same-session push authorization remain enforced.
 preserved: unchanged-original-logo-ea69c23f603a79ae6e077798e7ceea6186f139ad2433e364591b1f4054b68312; navy-light-dark-theme; existing-records-IDs-attachments-audit-encryption-keys-security-domain-and-startup-guards
