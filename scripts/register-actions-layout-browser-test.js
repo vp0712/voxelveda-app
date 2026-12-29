@@ -74,6 +74,45 @@ async function recordLayout(page, selector, views) {
   }, views);
 }
 
+async function checkHeaderInsets(browser, origin, actor, pathname) {
+  const portrait = { width: 393, height: 852 };
+  const context = await browser.newContext({ viewport: portrait, isMobile: true, hasTouch: true, reducedMotion: 'reduce' });
+  try {
+    await context.route('**/*', route => route.request().url().startsWith(origin + '/') ? route.continue() : route.abort());
+    await context.addCookies([{ url: origin, name: 'vv_session', value: session(actor), httpOnly: true }]);
+    const page = await context.newPage();
+    const cdp = await context.newCDPSession(page);
+    const header = page.locator('.main > .topbar');
+    const menu = header.locator('.topbar-menu-btn');
+    await page.goto(origin + pathname);
+    await page.locator('#dashboardSection').waitFor();
+    for (const [viewport, insets] of [
+      [portrait, { top: 59, left: 0, right: 0, bottom: 34 }],
+      [{ width: 852, height: 393 }, { top: 0, left: 59, right: 59, bottom: 21 }],
+      [portrait, { top: 0, left: 0, right: 0, bottom: 0 }]
+    ]) {
+      await page.setViewportSize(viewport);
+      await cdp.send('Emulation.setSafeAreaInsetsOverride', { insets });
+      await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+      const box = await header.boundingBox();
+      assert(box.y >= insets.top && box.y <= insets.top + 16, pathname + ': header clears the status bar without double spacing');
+      assert(box.x >= insets.left && box.x + box.width <= viewport.width - insets.right, pathname + ': header clears side cutouts');
+      assert((await page.locator('#dashboardSection').boundingBox()).y >= box.y + box.height, pathname + ': header clears the first section');
+      if (insets.top && actor.role === 'staff') {
+        await page.evaluate(() => window.scrollTo({ top: 270, behavior: 'instant' }));
+        assert(await page.evaluate(() => window.scrollY > 0));
+        assert((await header.boundingBox()).y >= insets.top, 'Sticky staff header stays clear while scrolling');
+      }
+      await menu.tap();
+      await page.locator('.sidebar .sidebar-close').tap();
+      await page.locator('.sidebar').waitFor({ state: 'hidden' });
+      await page.evaluate(() => window.scrollTo({ top: 0, behavior: 'instant' }));
+    }
+  } finally {
+    await context.close();
+  }
+}
+
 async function main() {
   let writes = 0;
   let releaseDelayedExpense;
@@ -129,6 +168,10 @@ async function main() {
   try {
     fs.mkdirSync(reportDirectory, { recursive: true });
     browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH || undefined, args: ['--no-sandbox'] });
+    if (!before) {
+      await checkHeaderInsets(browser, instance.origin, admin, '/admin');
+      await checkHeaderInsets(browser, instance.origin, fixtures.identities.get(9401), '/portal/staff');
+    }
     for (const width of [320, 390, 1440]) {
       const context = await browser.newContext({ viewport: { width, height: 900 }, reducedMotion: 'reduce' });
       await context.route('**/*', route => route.request().url().startsWith(instance.origin + '/') ? route.continue() : route.abort());

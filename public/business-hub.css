@@ -381,7 +381,8 @@ body[data-vv-theme="navy-blue"] .hub-companion-content.career-workspace .pipelin
   }
 
   body[data-vv-theme]:not(.vv-sign-in) {
-    background-image:radial-gradient(ellipse 84% 580px at 22% 0, var(--vv-tint), transparent),
+    --vv-top-glow:radial-gradient(ellipse 84% 580px at 22% 0, var(--vv-tint), transparent);
+    background-image:var(--vv-top-glow),
       radial-gradient(ellipse 56% 440px at 100% 38%, var(--vv-tint), transparent) !important;
     background-repeat:no-repeat !important;
   }
@@ -547,6 +548,37 @@ body[data-vv-theme="navy-blue"] .hub-companion-content.career-workspace .pipelin
 }
 
 @media screen and (max-width:1023px) {
+  html:has(body[data-vv-entry-surface] > .app-shell, body.hub-companion-shell) {
+    scroll-padding-top:calc(24px + env(safe-area-inset-top, 0px));
+  }
+  /* Keep the header and the first section in the same safe area. Moving
+     only the sticky staff header would cover the start of its content. */
+  body[data-vv-entry-surface] > .app-shell,
+  body.hub-companion-shell {
+    box-sizing:border-box;
+    padding-top:env(safe-area-inset-top, 0px);
+    padding-left:env(safe-area-inset-left, 0px);
+    padding-right:env(safe-area-inset-right, 0px);
+  }
+  body.hub-companion-shell > .hub-companion-header.top {
+    top:env(safe-area-inset-top, 0px);
+  }
+  /* Keep scrolling text out of the clock and camera area, below drawers. */
+  body[data-vv-entry-surface] > .app-shell::before,
+  body.hub-companion-shell .hub-companion-content::before {
+    content:"";
+    position:fixed;
+    inset:0 0 auto;
+    height:env(safe-area-inset-top, 0px);
+    background:var(--vv-top-glow, none) var(--page);
+    z-index:40;
+    pointer-events:none;
+  }
+  /* Fixed drawers sit outside the shell's padded flow. */
+  body[data-vv-entry-surface] .app-shell > .sidebar,
+  body.hub-companion-shell .hub-companion-sidebar {
+    padding-left:calc(14px + env(safe-area-inset-left, 0px)) !important;
+  }
   body[data-vv-theme][data-vv-shell="business-hub"] .app-shell .topbar { gap:8px !important; }
   /* Keep one rounded frame around the controls. The clear gaps let taps
      and scrolling reach the content underneath. */
