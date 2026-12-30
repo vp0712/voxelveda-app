@@ -1,18 +1,37 @@
 /* Compact presentation only. Original labels, handlers, permissions and states stay authoritative. */
+/*!
+ * Lucide 1.91.0 SVG geometry, ISC License.
+ * Copyright (c) 2026 Lucide Icons and Contributors
+ *
+ * Permission to use, copy, modify, and/or distribute this software for any
+ * purpose with or without fee is hereby granted, provided that the above
+ * copyright notice and this permission notice appear in all copies.
+ *
+ * THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
+ * WITH REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF
+ * MERCHANTABILITY AND FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR
+ * ANY SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
+ * WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN
+ * ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
+ * OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
+ */
 (() => {
   'use strict';
+  // SVG geometry from Lucide 1.91.0. See docs/licenses/LUCIDE.txt.
+  const lucideIcons = Object.freeze({
+    view: '<path d="M2.062 12.348a1 1 0 0 1 0-.696 10.75 10.75 0 0 1 19.876 0 1 1 0 0 1 0 .696 10.75 10.75 0 0 1-19.876 0" /><circle cx="12" cy="12" r="3" />',
+    email: '<path d="m22 7-8.991 5.727a2 2 0 0 1-2.009 0L2 7" /><rect x="2" y="4" width="20" height="16" rx="2" />',
+    payment: '<rect width="20" height="14" x="2" y="5" rx="2" /><line x1="2" x2="22" y1="10" y2="10" /><path d="M6 14h2" />',
+    edit: '<path d="M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z" /><path d="m15 5 4 4" />',
+    qr: '<rect width="5" height="5" x="3" y="3" rx="1" /><rect width="5" height="5" x="16" y="3" rx="1" /><rect width="5" height="5" x="3" y="16" rx="1" /><path d="M21 16h-3a2 2 0 0 0-2 2v3" /><path d="M21 21v.01" /><path d="M12 7v3a2 2 0 0 1-2 2H7" /><path d="M3 12h.01" /><path d="M12 3h.01" /><path d="M12 16v.01" /><path d="M16 12h1" /><path d="M21 12v.01" /><path d="M12 21v-1" />',
+    archive: '<rect width="20" height="5" x="2" y="3" rx="1" /><path d="M4 8v11a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8" /><path d="M10 12h4" />',
+    approve: '<path d="M21.801 10A10 10 0 1 1 17 3.335" /><path d="m9 11 3 3L22 4" />',
+  });
   const paths = Object.freeze({
-    view: 'M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z M15 12a3 3 0 1 1-6 0 3 3 0 0 1 6 0',
     document: 'M14 3H5v18h14V8ZM14 3v5h5M8 12h8M8 16h6',
     pdf: 'M14 2H5v20h14V7ZM14 2v5h5M8 11h8',
-    email: 'M4 5h16a1 1 0 0 1 1 1v12a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1ZM3 6l9 7 9-7',
-    payment: 'M3 5h18v14H3ZM3 9h18M6 14h4M16 12v5M14 13h3a1 1 0 0 1 0 2h-3',
-    edit: 'm15 4 5 5M4 20l5-1L21 7a2 2 0 0 0-5-5L4 14Z',
-    qr: 'M3 3h6v6H3ZM15 3h6v6h-6ZM3 15h6v6H3ZM15 15h2v2h-2ZM19 13h2v4M13 19h4v2M19 19h2v2',
-    archive: 'M3 4h18v4H3ZM5 8v12h14V8M9 12h6',
     restore: 'M3 10a9 9 0 1 1 1 8M3 4v6h6M12 7v6l4 2',
     delete: 'M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7M14 10v7',
-    approve: 'M21 12a9 9 0 1 1-5-8M8 11l4 4L22 4',
     reject: 'M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0M8 8l8 8M16 8l-8 8',
     history: 'M3 10a9 9 0 1 1 1 8M3 4v6h6M12 7v5l4 2',
     download: 'M12 3v12M7 10l5 5 5-5M4 16v5h16v-5',
@@ -70,10 +89,12 @@
     return null;
   }
   function glyph(name) {
-    if (!Object.hasOwn(paths, name)) return null;
     if (glyphs.has(name)) return glyphs.get(name);
+    const geometry = Object.hasOwn(lucideIcons, name) ? lucideIcons[name]
+      : Object.hasOwn(paths, name) ? '<path d="' + paths[name] + '"/>' : null;
+    if (!geometry) return null;
     const stamp = name === 'pdf' ? '<text x="12" y="19" text-anchor="middle" stroke="none" fill="black" font-family="Arial,sans-serif" font-size="6" font-weight="bold">PDF</text>' : '';
-    const value = 'url("data:image/svg+xml,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="black" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="' + paths[name] + '"/>' + stamp + '</svg>') + '")';
+    const value = 'url("data:image/svg+xml,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="black" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">' + geometry + stamp + '</svg>') + '")';
     glyphs.set(name, value); return value;
   }
   function set(node, name, value) { if (node.getAttribute(name) !== value) node.setAttribute(name, value); }
@@ -134,6 +155,6 @@
     document.addEventListener('keydown', event => { if (event.key === 'Escape') hide(); });
     window.addEventListener('resize', hide); document.addEventListener('scroll', hide, true); window.addEventListener('vv:auth-changed', hide);
   }
-  window.VoxelActionIcons = Object.freeze({ enhance, infer, names: Object.freeze(Object.keys(paths)) });
+  window.VoxelActionIcons = Object.freeze({ enhance, infer, names: Object.freeze([...Object.keys(lucideIcons), ...Object.keys(paths)]) });
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start, { once: true }); else start();
 })();

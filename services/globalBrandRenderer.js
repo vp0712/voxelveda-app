@@ -9,7 +9,7 @@ const BUSINESS_HUB_JS = '/business-hub-shell.js?v=20261028-shell';
 const DOCUMENT_EMAIL_CSS = '/document-email.css?v=20261112';
 const DOCUMENT_EMAIL_JS = '/document-email.js?v=20261112';
 const ACTION_ICONS_CSS = '/action-icons.css?v=20261113';
-const ACTION_ICONS_JS = '/action-icons.js?v=20261113';
+const ACTION_ICONS_JS = '/action-icons.js?v=20261213-lucide';
 const CANONICAL_LOGO = '/logo.png';
 
 function canonicalizeLogoPaths(html) {
